@@ -4,8 +4,33 @@
 //        webhook On Registration → webhook On Deposit → activation BV
 // ============================================================
 import { Hono } from 'hono'
+import { isWbc, validWbcOrder } from '../lib/wbc.js'
+import { creditNewMemberDreamiles } from '../lib/dreamiles-acquisition.js'
 import { verifyJWT, generateId } from '../lib/auth.js'
-import { activateAndReward, createNotification, checkSubscriptionAccess, walletOperation } from '../lib/mlm.js'
+import { activateAndReward, createNotification, checkSubscriptionAccess, walletOperation, creditSubscriptionRewards, reverseBVEvent, syncToLuxia } from '../lib/mlm.js'
+
+// Les inscriptions Trio antérieures au retrait restent honorées après la fermeture
+// des offres à la vente. Aucune nouvelle inscription n'est éligible à cette exception.
+const RETIRED_TRIO_PACKAGE_IDS = [
+  'pkg-trio-production', 'pkg-trio-developpement',
+  'pkg-trio-pinacle', 'pkg-trio-influence',
+]
+
+async function canFulfillRetiredTrioRegistration(
+  db: D1Database, registrationId: string, memberId: string
+): Promise<boolean> {
+  const eligible = await db.prepare(
+    `SELECT br.id FROM broker_registrations br
+     JOIN system_config cfg ON cfg.key = 'synex_trio_catalog_retired_at'
+     WHERE br.id = ? AND br.member_id = ? AND br.broker = 'triomarkets'
+       AND br.broker_type = 'standard'
+       AND br.package_id IN ('pkg-trio-production','pkg-trio-developpement',
+                             'pkg-trio-pinacle','pkg-trio-influence')
+       AND br.status IN ('pending', 'registered', 'deposited', 'deposited_insufficient')
+       AND datetime(br.created_at) <= datetime(cfg.value)`
+  ).bind(registrationId, memberId).first()
+  return !!eligible
+}
 
 // ── Utilitaire interne : crée un package_order validated + appelle activateAndReward ──
 // activateAndReward attend un orderId (pas un memberId) — il faut créer la commande d'abord.
@@ -14,18 +39,24 @@ async function activateBrokerPackage(
   db: D1Database,
   memberId: string,
   packageId: string,
-  source: string   // pour les logs — ex: 'broker_triomarkets' | 'broker_triomarkets_admin'
+  source: string,   // pour les logs — ex: 'broker_triomarkets' | 'broker_triomarkets_admin'
+  env?: any,
+  legacyRegistrationId?: string
 ): Promise<{ success: boolean; orderId: string }> {
   const pkg = await db.prepare(
-    `SELECT id, name, price_usd, bv_value, type, pricing_type, payment_mode, duration_years, includes_license
-     FROM packages WHERE id = ? AND is_active = 1 AND deleted_at IS NULL`
+    `SELECT id, name, price_usd, bv_value, type, pricing_type, payment_mode, duration_years, includes_license, is_active
+     FROM packages WHERE id = ? AND deleted_at IS NULL`
   ).bind(packageId).first() as any
-  if (!pkg) throw new Error(`Package introuvable: ${packageId}`)
+  if (!pkg || (!pkg.is_active && !(
+    legacyRegistrationId && RETIRED_TRIO_PACKAGE_IDS.includes(packageId) &&
+    await canFulfillRetiredTrioRegistration(db, legacyRegistrationId, memberId)
+  ))) throw new Error(`Package introuvable: ${packageId}`)
 
   // Vérifier si le membre a déjà un package_order validated+activated pour ce package (idempotence)
   const existingOrder = await db.prepare(
     `SELECT id FROM package_orders
      WHERE member_id = ? AND package_id = ? AND status = 'validated' AND activation_done = 1
+       AND COALESCE(payment_method,'')!='admin_grant'
      LIMIT 1`
   ).bind(memberId, packageId).first() as any
   if (existingOrder) {
@@ -39,6 +70,7 @@ async function activateBrokerPackage(
      FROM package_orders po
      JOIN packages p ON p.id = po.package_id
      WHERE po.member_id = ? AND po.status = 'validated' AND po.activation_done = 1
+       AND COALESCE(po.payment_method,'')!='admin_grant'
        AND p.type != 'licence'
      ORDER BY po.created_at DESC LIMIT 1`
   ).bind(memberId).first() as any
@@ -69,7 +101,7 @@ async function activateBrokerPackage(
   ).run()
 
   // Appeler activateAndReward avec le bon orderId
-  const result = await activateAndReward(db, orderId)
+  const result = await activateAndReward(db, orderId, source, env)
   console.log(`[activateBrokerPackage] ${source} member=${memberId} pkg=${packageId} order=${orderId} → ${result.message}`)
   return { success: result.success, orderId }
 }
@@ -88,6 +120,44 @@ const memberAuth = async (c: any, next: any) => {
   if (!payload?.sub) return c.json({ error: 'Token invalide' }, 401)
   c.set('memberId', payload.sub)
   await next()
+}
+
+// Only validated, unexpired one-time coaching orders can use broker links,
+// and only when the purchased tier explicitly includes that broker benefit.
+async function getWbcBrokerPackage(db: D1Database, memberId: string, broker: 'synex-libre' | 'kronex'): Promise<string | null> {
+  const rows = await db.prepare(`SELECT po.package_id, p.leader_entitlements
+    FROM package_orders po JOIN packages p ON p.id=po.package_id
+    WHERE po.member_id=? AND po.package_id LIKE 'pkg-wbc-%' AND ${validWbcOrder}
+    ORDER BY po.activated_at DESC`).bind(memberId).all()
+  for (const row of rows.results as any[]) {
+    if (!isWbc(row.package_id)) continue
+    try {
+      const rights = JSON.parse(row.leader_entitlements || '{}')
+      if (broker === 'synex-libre' ? !!rights.synex : Number(rights.kronex) > 0) return row.package_id
+    } catch { /* Invalid entitlements grant no broker rights. */ }
+  }
+  return null
+}
+
+// A direct administrative LEADER entitlement is neither a paid monthly order
+// nor WBC-funded coverage. Read its own active grant and catalogue benefits.
+async function getGrantedBrokerPackage(db: D1Database, memberId: string, broker: 'synex-libre' | 'kronex'): Promise<string | null> {
+  const rows = await db.prepare(`SELECT g.package_id,p.leader_entitlements
+    FROM admin_package_grants g
+    JOIN package_orders po ON po.id=g.order_id AND po.member_id=g.member_id
+      AND po.package_id=g.package_id AND po.payment_method='admin_grant'
+    JOIN packages p ON p.id=g.package_id AND p.payment_mode='subscription'
+    WHERE g.member_id=? AND g.status='active' AND po.status='validated' AND po.activation_done=1
+      AND datetime(g.effective_at)<=datetime('now')
+      AND (g.expires_at IS NULL OR datetime(g.expires_at)>datetime('now'))
+    ORDER BY g.created_at DESC`).bind(memberId).all()
+  for (const row of rows.results as any[]) {
+    try {
+      const rights = JSON.parse(row.leader_entitlements || '{}')
+      if (broker === 'synex-libre' ? !!rights.synex : Number(rights.kronex)>0) return row.package_id
+    } catch { /* Invalid entitlements grant no broker rights. */ }
+  }
+  return null
 }
 
 // ── GET /api/broker/config — Config broker visible côté membre ────────────────
@@ -223,17 +293,19 @@ broker.get('/triomarkets/webhook', async (c) => {
     // ── 3. Déterminer le package à activer selon le montant déposé ───────────
     // Règle : package le plus cher dont price_usd <= montant déposé
     // Fonctionne avec TOUS les packages broker présents et futurs (pas hardcodé)
+    const legacyRegistration = await canFulfillRetiredTrioRegistration(c.env.DB, reg.id, reg.m_id)
     const bestPkg = await c.env.DB.prepare(
       `SELECT p.id, p.name, p.price_usd, p.bv_value
        FROM packages p
        JOIN package_categories cat ON cat.id = p.category_id
        WHERE p.payment_mode = 'broker'
-         AND p.is_active = 1
+         AND (p.is_active = 1 OR (? = 1 AND p.id IN
+           ('pkg-trio-production','pkg-trio-developpement','pkg-trio-pinacle','pkg-trio-influence')))
          AND p.deleted_at IS NULL
          AND p.price_usd <= ?
        ORDER BY p.price_usd DESC
        LIMIT 1`
-    ).bind(amount).first() as any
+    ).bind(legacyRegistration ? 1 : 0, amount).first() as any
 
     // ── 4a. Aucun package ne correspond — dépôt insuffisant ──────────────────
     if (!bestPkg) {
@@ -274,7 +346,7 @@ broker.get('/triomarkets/webhook', async (c) => {
     ).bind(bestPkg.id, click_id).run()
 
     // Activer et déployer les BV (crée un package_order validated + appelle activateAndReward)
-    await activateBrokerPackage(c.env.DB, reg.m_id, bestPkg.id, 'broker_triomarkets')
+    await activateBrokerPackage(c.env.DB, reg.m_id, bestPkg.id, 'broker_triomarkets', c.env, reg.id)
 
     // Marquer comme activé
     await c.env.DB.prepare(
@@ -447,9 +519,12 @@ brokerAdmin.patch('/registrations/:id/assign-package', async (c) => {
 
   // Vérifier que le package cible existe et est broker
   const pkg = await c.env.DB.prepare(
-    `SELECT id, name, bv_value, price_usd FROM packages WHERE id=? AND is_active=1 AND deleted_at IS NULL`
+    `SELECT id, name, bv_value, price_usd, is_active FROM packages WHERE id=? AND deleted_at IS NULL`
   ).bind(package_id).first() as any
-  if (!pkg) return c.json({ error: 'Package introuvable' }, 404)
+  if (!pkg || (!pkg.is_active && !(
+    RETIRED_TRIO_PACKAGE_IDS.includes(package_id) &&
+    await canFulfillRetiredTrioRegistration(c.env.DB, regId, reg.m_id)
+  ))) return c.json({ error: 'Package introuvable' }, 404)
 
   // Si déjà activé → désactiver l'ancien package avant de ré-activer
   // Mettre à jour le package de la registration avant activation
@@ -461,7 +536,7 @@ brokerAdmin.patch('/registrations/:id/assign-package', async (c) => {
 
   try {
     // Créer un package_order validated + appeler activateAndReward correctement
-    await activateBrokerPackage(c.env.DB, reg.m_id, package_id, 'broker_triomarkets_admin')
+    await activateBrokerPackage(c.env.DB, reg.m_id, package_id, 'broker_triomarkets_admin', c.env, regId)
   } catch (err: any) {
     console.error(`[broker admin assign ERROR] member=${reg.m_id} pkg=${package_id}:`, err?.message || err)
     // Remettre le statut de la registration
@@ -534,6 +609,17 @@ brokerAdmin.patch('/registrations/:id/cancel', async (c) => {
        FROM bv_logs WHERE package_order_id = ?`
     ).bind(orderId).all()
     const logs = (bvLogs.results || []) as any[]
+    // Historical propagated logs lack the ancestor leg; stop before any write.
+    if (logs.some(log => log.bv_type === 'propagated' && !log.id.startsWith('bve-')))
+      return c.json({ error: 'BV historiques : rapprochement manuel des jambes requis' }, 409)
+    const newEvent = await db.prepare(`SELECT id FROM bv_events WHERE id=?`).bind(`purchase-${orderId}`).first()
+    if ((await db.prepare(`SELECT bv_propagated FROM package_orders WHERE id=?`).bind(orderId).first() as any)?.bv_propagated && !newEvent)
+      return c.json({ error: 'Propagation historique vers ROOT : rapprochement requis' }, 409)
+    const paidRenewal = await db.prepare(`SELECT id FROM subscription_renewals
+      WHERE package_order_id=? AND status IN ('paid_wallet','paid_cb','trio_confirmed') LIMIT 1`
+    ).bind(orderId).first()
+    if (paidRenewal) return c.json({ error: 'Renouvellement payé : rapprochement manuel requis' }, 409)
+    await reverseBVEvent(db,`purchase-${orderId}`)
 
     // ── 3. Soustraire les BV de chaque membre concerné ───────────────────────
     // personal_purchase → soustraire personal_bv_monthly + personal_bv_total de l'acheteur
@@ -552,32 +638,7 @@ brokerAdmin.patch('/registrations/:id/cancel', async (c) => {
         rollbackSummary.bv_reversed += log.bv_amount
 
       } else if (log.bv_type === 'propagated') {
-        // La position (L/R) est stockée dans members.binary_position de l'enfant
-        // On cherche le premier enfant de log.member_id dont le source_member_id = memberId
-        // → le membre acheteur est dans l'un des deux sous-arbres
-        // Approche sûre : lire binary_position du membre acheteur (memberId) dans l'arbre
-        const posRow = await db.prepare(
-          `SELECT binary_position FROM members WHERE id = ? LIMIT 1`
-        ).bind(memberId).first() as any
-        const side = posRow?.binary_position || 'L'
-
-        if (side === 'L') {
-          bvStmts.push(db.prepare(
-            `UPDATE members SET
-               left_bv_monthly = MAX(0, left_bv_monthly - ?),
-               left_bv_total   = MAX(0, left_bv_total - ?),
-               updated_at = datetime('now')
-             WHERE id = ?`
-          ).bind(log.bv_amount, log.bv_amount, log.member_id))
-        } else {
-          bvStmts.push(db.prepare(
-            `UPDATE members SET
-               right_bv_monthly = MAX(0, right_bv_monthly - ?),
-               right_bv_total   = MAX(0, right_bv_total - ?),
-               updated_at = datetime('now')
-             WHERE id = ?`
-          ).bind(log.bv_amount, log.bv_amount, log.member_id))
-        }
+        // Les attributions nouvelles ont déjà été compensées par le trigger.
         rollbackSummary.bv_reversed += log.bv_amount
 
       } else if (log.bv_type === 'fast_start_contribution') {
@@ -718,10 +779,14 @@ broker.post('/synex-libre/redirect', memberAuth, async (c) => {
   const memberId = c.get('memberId')
   const db = c.env.DB
 
-  // Vérifier que le membre a un abonnement actif
   const access = await checkSubscriptionAccess(db, memberId)
-  if (!access.active) {
-    return c.json({ error: 'Accès refusé — ' + access.reason }, 403)
+  const monthlyAccess = access.active && !access.coverage
+  const grantedPackageId = await getGrantedBrokerPackage(db, memberId, 'synex-libre')
+  // A prepaid WBC coverage must still satisfy the WBC package's own broker
+  // entitlement; it must not turn START/ACCESS into unrestricted broker access.
+  const wbcPackageId = monthlyAccess || grantedPackageId ? null : await getWbcBrokerPackage(db, memberId, 'synex-libre')
+  if (!monthlyAccess && !grantedPackageId && !wbcPackageId) {
+    return c.json({ error: 'Accès refusé — aucun abonnement ou droit Will Be Coaching valide' }, 403)
   }
 
   // Lire la config Synex Libre depuis system_config
@@ -750,11 +815,14 @@ broker.post('/synex-libre/redirect', memberAuth, async (c) => {
      JOIN packages p ON p.id = po.package_id
      WHERE po.member_id = ? AND po.status = 'validated' AND po.activation_done = 1
        AND p.payment_mode = 'subscription' AND p.pricing_type = 'monthly'
+       AND (COALESCE(po.payment_method,'')!='admin_grant' OR
+         (datetime(po.activated_at)<=datetime('now') AND
+          (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
      ORDER BY po.created_at DESC LIMIT 1`
   ).bind(memberId).first() as any
   // packageId issu de la DB uniquement — aucun fallback hardcodé
-  const packageId = activeOrder?.package_id || null
-  if (!packageId) return c.json({ error: 'Aucun abonnement actif trouvé' }, 403)
+  const packageId = grantedPackageId || (monthlyAccess ? activeOrder?.package_id : wbcPackageId) || null
+  if (!packageId) return c.json({ error: 'Aucun abonnement ou droit Will Be Coaching actif trouvé' }, 403)
 
   // Idempotence : vérifier si déjà une registration active pour synex-libre
   const existing = await db.prepare(
@@ -791,10 +859,12 @@ broker.post('/kronex/redirect', memberAuth, async (c) => {
   const memberId = c.get('memberId')
   const db = c.env.DB
 
-  // Vérifier que le membre a un abonnement actif
   const access = await checkSubscriptionAccess(db, memberId)
-  if (!access.active) {
-    return c.json({ error: 'Accès refusé — ' + access.reason }, 403)
+  const monthlyAccess = access.active && !access.coverage
+  const grantedPackageId = await getGrantedBrokerPackage(db, memberId, 'kronex')
+  const wbcPackageId = monthlyAccess || grantedPackageId ? null : await getWbcBrokerPackage(db, memberId, 'kronex')
+  if (!monthlyAccess && !grantedPackageId && !wbcPackageId) {
+    return c.json({ error: 'Accès refusé — aucun abonnement ou droit Will Be Coaching valide' }, 403)
   }
 
   // Lire la config Kronex depuis system_config
@@ -821,11 +891,14 @@ broker.post('/kronex/redirect', memberAuth, async (c) => {
      JOIN packages p ON p.id = po.package_id
      WHERE po.member_id = ? AND po.status = 'validated' AND po.activation_done = 1
        AND p.payment_mode = 'subscription' AND p.pricing_type = 'monthly'
+       AND (COALESCE(po.payment_method,'')!='admin_grant' OR
+         (datetime(po.activated_at)<=datetime('now') AND
+          (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
      ORDER BY po.created_at DESC LIMIT 1`
   ).bind(memberId).first() as any
   // packageId issu de la DB uniquement — aucun fallback hardcodé
-  const packageId = activeOrder?.package_id || null
-  if (!packageId) return c.json({ error: 'Aucun abonnement actif trouvé' }, 403)
+  const packageId = grantedPackageId || (monthlyAccess ? activeOrder?.package_id : wbcPackageId) || null
+  if (!packageId) return c.json({ error: 'Aucun abonnement ou droit Will Be Coaching actif trouvé' }, 403)
 
   const existing = await db.prepare(
     `SELECT id, status FROM broker_registrations
@@ -878,6 +951,9 @@ broker.get('/subscription/status', memberAuth, async (c) => {
      JOIN packages p ON p.id = po.package_id
      WHERE po.member_id = ? AND po.status = 'validated' AND po.activation_done = 1
        AND p.payment_mode = 'subscription' AND p.pricing_type = 'monthly'
+       AND (COALESCE(po.payment_method,'')!='admin_grant' OR
+         (datetime(po.activated_at)<=datetime('now') AND
+          (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
      ORDER BY po.created_at DESC LIMIT 1`
   ).bind(memberId).first() as any
 
@@ -1041,10 +1117,14 @@ brokerAdmin.post('/subscriptions/trio-confirm/:id', async (c) => {
   const notes          = body.notes || null
 
   const renewal = await c.env.DB.prepare(
-    `SELECT sr.*, m.first_name, m.last_name, p.name as pkg_name
+    `SELECT sr.*, m.first_name, m.last_name, m.email,
+            p.name as pkg_name, p.bv_per_payment, p.bv_value,
+            p.dreamiles_per_payment,
+            po.id as order_id
      FROM subscription_renewals sr
-     JOIN members m ON m.id = sr.member_id
-     JOIN packages p ON p.id = sr.package_id
+     JOIN members       m  ON m.id  = sr.member_id
+     JOIN packages      p  ON p.id  = sr.package_id
+     JOIN package_orders po ON po.id = sr.package_order_id
      WHERE sr.id = ?`
   ).bind(renewalId).first() as any
 
@@ -1054,6 +1134,7 @@ brokerAdmin.post('/subscriptions/trio-confirm/:id', async (c) => {
     return c.json({ error: `Statut ${renewal.status} — confirmation impossible` }, 400)
   }
 
+  // 1. Marquer comme confirmé
   await c.env.DB.prepare(
     `UPDATE subscription_renewals
      SET status='trio_confirmed', payment_method='trio_manual',
@@ -1061,15 +1142,76 @@ brokerAdmin.post('/subscriptions/trio-confirm/:id', async (c) => {
          trio_amount_received=?, notes=?,
          updated_at=datetime('now')
      WHERE id=?`
-  ).bind(adminId, amountReceived, notes, renewalId).run()
+  ).bind(adminId, amountReceived ?? renewal.amount_due, notes, renewalId).run()
 
-  // Notification membre
+  // 2. Mode ROLLING : avancer la prochaine date de facturation +30j
+  if ((renewal.billing_mode || 'fixed') === 'rolling') {
+    const billingDate = renewal.billing_date || new Date().toISOString().substring(0, 10)
+    const nextBillingD = new Date(billingDate + 'T00:00:00Z')
+    nextBillingD.setUTCDate(nextBillingD.getUTCDate() + 30)
+    const nextBillingStr = nextBillingD.toISOString().substring(0, 10)
+    await c.env.DB.prepare(
+      `UPDATE package_orders
+       SET subscription_next_billing_date = ?,
+           subscription_last_billed_date  = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).bind(nextBillingStr, billingDate, renewal.order_id).run()
+  }
+
+  // 3. Créditer les BV du renouvellement
+  const bvAmount = (renewal.bv_per_payment > 0 ? renewal.bv_per_payment : renewal.bv_value) || 0
+  if (bvAmount > 0) await creditSubscriptionRewards(c.env.DB,renewalId,
+    {...renewal,id:renewal.order_id},c.env)
+
+  // 4. Créditer les Dreamiles du renouvellement (fire-and-forget)
+  const drmAmount = Number(renewal.dreamiles_per_payment || 0)
+  if (drmAmount > 0 && renewal.email && !await creditNewMemberDreamiles(c.env.DB, 'renewal', renewalId)) {
+    try {
+      const idemKey = `sub_renewal_${renewalId}`
+      const alreadyDrm = await c.env.DB.prepare(
+        `SELECT id FROM dreamiles_transactions WHERE idempotency_key = ? LIMIT 1`
+      ).bind(idemKey).first() as any
+
+      if (!alreadyDrm) {
+        await c.env.DB.prepare(
+          `INSERT OR IGNORE INTO dreamiles_wallet (id, member_id) VALUES (lower(hex(randomblob(16))), ?)`
+        ).bind(renewal.member_id).run()
+
+        const expiresAt = new Date()
+        expiresAt.setMonth(expiresAt.getMonth() + 24)
+
+        await c.env.DB.prepare(
+          `UPDATE dreamiles_wallet
+           SET dreamiles = dreamiles + ?, total_earned = total_earned + ?, updated_at = datetime('now')
+           WHERE member_id = ?`
+        ).bind(drmAmount, drmAmount, renewal.member_id).run()
+
+        await c.env.DB.prepare(
+          `INSERT INTO dreamiles_transactions
+             (id, member_id, type, dreamiles, usd_amount, description, expires_at, status, idempotency_key)
+           VALUES (lower(hex(randomblob(16))), ?, 'credit', ?, ?, ?, ?, 'completed', ?)`
+        ).bind(renewal.member_id, drmAmount, drmAmount,
+          `Renouvellement abonnement Trio — ${drmAmount} Dreamiles`,
+          expiresAt.toISOString(), idemKey).run()
+
+        // Delivery is persisted by the Dreamiles transaction trigger.
+        syncToLuxia(c.env, renewal.email, drmAmount, 'credit',
+          `Renouvellement abonnement Leader Network — ${renewal.period}`, idemKey).catch(() => {})
+        console.log(`[broker trio-confirm] ${drmAmount} DRM crédités — member=${renewal.member_id} renewal=${renewalId}`)
+      }
+    } catch (drmErr: any) {
+      console.error('[broker trio-confirm] Erreur crédit DRM (non bloquant):', drmErr?.message)
+    }
+  }
+
+  // 5. Notification membre
   await createNotification(c.env.DB, renewal.member_id,
-    ' Abonnement renouvelé',
-    `Votre paiement Triomarkets pour l'abonnement ${renewal.pkg_name} (${renewal.amount_due}$) a été confirmé pour la période ${renewal.period}.`,
+    '✅ Abonnement renouvelé',
+    `Votre paiement Triomarkets pour l'abonnement ${renewal.pkg_name} (${renewal.amount_due}$) a été confirmé pour la période ${renewal.period}.${bvAmount > 0 ? ` ${bvAmount} BV crédités.` : ''}${drmAmount > 0 ? ` ${drmAmount} Dreamiles crédités.` : ''}`,
     'success')
 
-  return c.json({ success: true, renewal_id: renewalId })
+  return c.json({ success: true, renewal_id: renewalId, bv_credited: bvAmount, drm_credited: drmAmount })
 })
 
 // ── POST /api/admin/broker/subscriptions/trio-import ──────────────────────────
@@ -1088,7 +1230,16 @@ brokerAdmin.post('/subscriptions/trio-import', async (c) => {
   for (const item of body.confirmations) {
     try {
       const renewal = await c.env.DB.prepare(
-        `SELECT id, status, member_id, package_id, amount_due FROM subscription_renewals WHERE id = ?`
+        `SELECT sr.*,
+                m.email,
+                p.name as pkg_name, p.bv_per_payment, p.bv_value,
+                p.dreamiles_per_payment,
+                po.id as order_id
+         FROM subscription_renewals sr
+         JOIN members       m  ON m.id  = sr.member_id
+         JOIN packages       p  ON p.id  = sr.package_id
+         JOIN package_orders po ON po.id = sr.package_order_id
+         WHERE sr.id = ?`
       ).bind(item.id).first() as any
 
       if (!renewal) { errors.push(`${item.id}: introuvable`); skipped++; continue }
@@ -1097,6 +1248,7 @@ brokerAdmin.post('/subscriptions/trio-import', async (c) => {
         errors.push(`${item.id}: statut ${renewal.status} invalide`); skipped++; continue
       }
 
+      // 1. Marquer comme confirmé
       await c.env.DB.prepare(
         `UPDATE subscription_renewals
          SET status='trio_confirmed', payment_method='trio_manual',
@@ -1104,11 +1256,73 @@ brokerAdmin.post('/subscriptions/trio-import', async (c) => {
              trio_amount_received=?, notes=?,
              updated_at=datetime('now')
          WHERE id=?`
-      ).bind(adminId, item.amount_received || renewal.amount_due, item.notes || 'Import JSON', item.id).run()
+      ).bind(adminId, item.amount_received ?? renewal.amount_due, item.notes || 'Import JSON', item.id).run()
 
+      // 2. Mode ROLLING : avancer la prochaine date de facturation +30j
+      if ((renewal.billing_mode || 'fixed') === 'rolling') {
+        const billingDate = renewal.billing_date || new Date().toISOString().substring(0, 10)
+        const nextBillingD = new Date(billingDate + 'T00:00:00Z')
+        nextBillingD.setUTCDate(nextBillingD.getUTCDate() + 30)
+        const nextBillingStr = nextBillingD.toISOString().substring(0, 10)
+        await c.env.DB.prepare(
+          `UPDATE package_orders
+           SET subscription_next_billing_date = ?,
+               subscription_last_billed_date  = ?,
+               updated_at = datetime('now')
+           WHERE id = ?`
+        ).bind(nextBillingStr, billingDate, renewal.order_id).run()
+      }
+
+      // 3. Créditer les BV du renouvellement
+      const bvAmount = (renewal.bv_per_payment > 0 ? renewal.bv_per_payment : renewal.bv_value) || 0
+      if (bvAmount > 0) await creditSubscriptionRewards(c.env.DB,item.id,
+        {...renewal,id:renewal.order_id},c.env)
+
+      // 4. Créditer les Dreamiles du renouvellement (fire-and-forget)
+      const drmAmount = Number(renewal.dreamiles_per_payment || 0)
+      if (drmAmount > 0 && renewal.email && !await creditNewMemberDreamiles(c.env.DB, 'renewal', item.id)) {
+        try {
+          const idemKey = `sub_renewal_${item.id}`
+          const alreadyDrm = await c.env.DB.prepare(
+            `SELECT id FROM dreamiles_transactions WHERE idempotency_key = ? LIMIT 1`
+          ).bind(idemKey).first() as any
+
+          if (!alreadyDrm) {
+            await c.env.DB.prepare(
+              `INSERT OR IGNORE INTO dreamiles_wallet (id, member_id) VALUES (lower(hex(randomblob(16))), ?)`
+            ).bind(renewal.member_id).run()
+
+            const expiresAt = new Date()
+            expiresAt.setMonth(expiresAt.getMonth() + 24)
+
+            await c.env.DB.prepare(
+              `UPDATE dreamiles_wallet
+               SET dreamiles = dreamiles + ?, total_earned = total_earned + ?, updated_at = datetime('now')
+               WHERE member_id = ?`
+            ).bind(drmAmount, drmAmount, renewal.member_id).run()
+
+            await c.env.DB.prepare(
+              `INSERT INTO dreamiles_transactions
+                 (id, member_id, type, dreamiles, usd_amount, description, expires_at, status, idempotency_key)
+               VALUES (lower(hex(randomblob(16))), ?, 'credit', ?, ?, ?, ?, 'completed', ?)`
+            ).bind(renewal.member_id, drmAmount, drmAmount,
+              `Renouvellement abonnement Trio — ${drmAmount} Dreamiles`,
+              expiresAt.toISOString(), idemKey).run()
+
+            // Delivery is persisted by the Dreamiles transaction trigger.
+            syncToLuxia(c.env, renewal.email, drmAmount, 'credit',
+              `Renouvellement abonnement Leader Network — ${renewal.period}`, idemKey).catch(() => {})
+            console.log(`[broker trio-import] ${drmAmount} DRM crédités — member=${renewal.member_id} renewal=${item.id}`)
+          }
+        } catch (drmErr: any) {
+          console.error('[broker trio-import] Erreur crédit DRM (non bloquant):', drmErr?.message)
+        }
+      }
+
+      // 5. Notification membre
       await createNotification(c.env.DB, renewal.member_id,
         '✅ Abonnement renouvelé',
-        `Paiement Triomarkets confirmé pour votre abonnement — période ${renewal.id.slice(-6)}.`,
+        `Paiement Triomarkets confirmé pour votre abonnement ${renewal.pkg_name} — période ${renewal.period}.${bvAmount > 0 ? ` ${bvAmount} BV crédités.` : ''}${drmAmount > 0 ? ` ${drmAmount} Dreamiles crédités.` : ''}`,
         'success')
 
       confirmed++
@@ -1239,6 +1453,15 @@ brokerAdmin.post('/subscriptions/trio-import-file', async (c) => {
         renewal.id
       ).run()
 
+      // The file route used to skip both BV and the rolling billing date.
+      const paidOrder = await c.env.DB.prepare(`SELECT po.id, p.bv_per_payment, p.bv_value,
+        p.dreamiles_per_payment, m.email FROM subscription_renewals sr
+        JOIN package_orders po ON po.id=sr.package_order_id JOIN packages p ON p.id=sr.package_id
+        JOIN members m ON m.id=sr.member_id WHERE sr.id=?`).bind(renewal.id).first() as any
+      if (!paidOrder) throw new Error('Commande de renouvellement introuvable')
+      await creditSubscriptionRewards(c.env.DB,renewal.id,
+        {...paidOrder,member_id:renewal.member_id,period:renewal.period},c.env)
+      // The subscription reconciliation job advances the rolling date if needed.
       await createNotification(c.env.DB, renewal.member_id,
         '✅ Abonnement renouvelé',
         `Votre paiement Triomarkets a été confirmé automatiquement via import fichier pour la période ${renewal.period}.`,
@@ -1303,6 +1526,7 @@ brokerAdmin.post('/subscriptions/reactivate/:member_id', async (c) => {
      WHERE po.member_id = ? AND po.status = 'validated' AND po.activation_done = 1
        AND p.payment_mode = 'subscription' AND p.pricing_type = 'monthly'
        AND po.subscription_suspended_at IS NOT NULL
+       AND COALESCE(po.payment_method,'')!='admin_grant'
      ORDER BY po.created_at DESC LIMIT 1`
   ).bind(targetMemberId).first() as any
 
@@ -1339,7 +1563,8 @@ brokerAdmin.get('/subscriptions/stats', async (c) => {
        JOIN packages p ON p.id=po.package_id
        WHERE po.status='validated' AND po.activation_done=1
          AND p.payment_mode='subscription' AND p.pricing_type='monthly'
-         AND po.subscription_suspended_at IS NULL`
+         AND po.subscription_suspended_at IS NULL
+         AND COALESCE(po.payment_method,'')!='admin_grant'`
     ).first(),
   ])
 

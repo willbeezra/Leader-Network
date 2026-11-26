@@ -8,6 +8,8 @@ import { verifyJWT } from '../lib/auth.js'
 import { activateAndReward, createNotification, walletOperation } from '../lib/mlm.js'
 import { validatePSPConfig, isAutoPSP } from '../lib/psp-config.js'
 import type { Bindings } from '../types/index.js'
+import { isWbc } from '../lib/wbc.js'
+import { expectedOrderPaymentCents, validateUpgradeIntegrity } from '../lib/package-upgrade.js'
 
 export const pspRouter = new Hono<{ Bindings: Bindings }>()
 export const pspAdminRouter = new Hono<{ Bindings: Bindings }>()
@@ -148,11 +150,12 @@ async function recordPSPSession(db: D1Database, opts: {
 
   // Si commande package
   if (opts.orderId) {
-    await db.prepare(`
+    const linked = await db.prepare(`
       UPDATE package_orders
       SET paypal_order_id = ?, status = 'pending', updated_at = datetime('now')
-      WHERE id = ?
-    `).bind(opts.externalRef, opts.orderId).run()
+      WHERE id = ? AND member_id=? AND status IN ('pending','proof_submitted') AND activation_done=0
+    `).bind(opts.externalRef, opts.orderId, opts.memberId).run()
+    if (!linked.meta.changes) throw new Error('Commande devenue non payable avant la création de la session PSP')
     return opts.orderId
   }
 
@@ -243,7 +246,7 @@ async function saveMollieMandate(
 // HELPER : Confirme un paiement PSP (topup → wallet ou order → activation)
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function confirmPSPPayment(db: D1Database, externalRef: string, amount: number, provider: string, extraCtx?: { stripeSession?: any; stripeSecretKey?: string; mollieCustomerId?: string; mollieMandateId?: string }) {
+export async function confirmPSPPayment(db: D1Database, externalRef: string, amount: number, provider: string, extraCtx?: { stripeSession?: any; stripeSecretKey?: string; mollieCustomerId?: string; mollieMandateId?: string; env?: any }, env?: any) {
   // 1. Chercher dans wallet_topups
   const topup = await db.prepare(
     `SELECT * FROM wallet_topups WHERE external_ref = ? AND status = 'pending'`
@@ -291,50 +294,97 @@ async function confirmPSPPayment(db: D1Database, externalRef: string, amount: nu
 
   // 3. Chercher dans package_orders
   const order = await db.prepare(
-    `SELECT * FROM package_orders WHERE paypal_order_id = ? AND status != 'validated'`
+    `SELECT * FROM package_orders
+     WHERE paypal_order_id = ? AND activation_done=0
+       AND status IN ('pending','proof_submitted','validated')`
   ).bind(externalRef).first() as any
 
   if (order) {
-    await db.prepare(`
-      UPDATE package_orders
-      SET status='validated', payment_method=?, proof_url=?,
-          validated_at=datetime('now'), updated_at=datetime('now')
-      WHERE id=?
-    `).bind(provider, `${provider}:${externalRef}`, order.id).run()
-    try { await activateAndReward(db, order.id, `system-${provider}-webhook`) } catch (e) {
-      console.error(`PSP confirmPSPPayment activateAndReward error:`, e)
+    // These orders are NEVER activated by a provider callback: only the human admin route.
+    if (isWbc(order.package_id)) return null
+    if (order.product_type === 'upgrade') {
+      const expected = expectedOrderPaymentCents(order, 0)
+      if (order.linked_license_id || order.currency !== 'USD' || !Number.isFinite(expected) ||
+          Math.round(Number(amount) * 100) !== expected) {
+        console.error(`[PSP ${provider}] Montant upgrade non conforme — rapprochement requis pour ${order.id}`)
+        return null
+      }
+      const upgradeError = await validateUpgradeIntegrity(db, order)
+      if (upgradeError) {
+        console.error(`[PSP ${provider}] Upgrade non conforme ${order.id}: ${upgradeError}`)
+        return null
+      }
+      if (order.status !== 'validated') {
+        const claimed = await db.prepare(`UPDATE package_orders
+          SET status='validated',payment_method=?,proof_url=?,validated_at=datetime('now'),updated_at=datetime('now')
+          WHERE id=? AND status IN ('pending','proof_submitted') AND activation_done=0 RETURNING id`
+        ).bind(provider,`${provider}:${externalRef}`,order.id).first()
+        if (!claimed) return null
+      }
+      const activation = await activateAndReward(db,order.id,`system-${provider}-webhook`,extraCtx?.env || env)
+      if (!activation.success) throw new Error(activation.message)
+      const activated = await db.prepare(`SELECT activation_done FROM package_orders WHERE id=?`).bind(order.id).first() as any
+      if (!activated?.activation_done) throw new Error('Paiement confirmé mais activation upgrade incomplète')
+    } else {
+      if (/^pkg-leader-.*-v2$/.test(order.package_id)) {
+        const lic = order.linked_license_id ? await db.prepare(
+          `SELECT price_usd FROM finstrategia_licenses WHERE id=? AND member_id=?`
+        ).bind(order.linked_license_id,order.member_id).first() as any : null
+        const expected = expectedOrderPaymentCents(order,lic?.price_usd || 0)
+        if ((order.linked_license_id && !lic) || !Number.isFinite(expected) || Math.round(Number(amount)*100)!==expected) return null
+      }
+      await db.prepare(`UPDATE package_orders SET status='validated',payment_method=?,proof_url=?,
+        validated_at=datetime('now'),updated_at=datetime('now') WHERE id=?`)
+        .bind(provider,`${provider}:${externalRef}`,order.id).run()
+      try {
+        await activateAndReward(db,order.id,`system-${provider}-webhook`,extraCtx?.env || env)
+      } catch (e) {
+        console.error(`PSP confirmPSPPayment activateAndReward error:`,e)
+      }
     }
     await createNotification(db, order.member_id, 'success', 'Paiement confirmé',
-      `Votre paiement ${provider} de $${amount} a été confirmé. Commande activée.`)
+      `Votre paiement ${provider} de ${isWbc(order.package_id) ? '€' : '$'}${amount} a été confirmé. Commande activée.`)
 
-    // ── Phase 3 CB : Sauvegarder la carte si package abonnement ──────────────
+    // ── Phase 3 CB : Sauvegarder la carte + initialiser rolling billing ───────
     try {
       const pkg = await db.prepare(
         `SELECT payment_mode FROM packages WHERE id = ?`
       ).bind(order.package_id).first() as any
 
       if (pkg?.payment_mode === 'subscription') {
-        if (provider === 'stripe' && extraCtx?.stripeSession && extraCtx?.stripeSecretKey) {
-          const sess = extraCtx.stripeSession
-          const customerId = sess.customer
-          const pmId = sess.payment_method || sess.payment_intent?.payment_method
-          if (customerId && pmId) {
-            await saveStripeCard(db, order.member_id, customerId, pmId, extraCtx.stripeSecretKey)
-          } else if (customerId) {
-            // Récupérer le PM depuis le customer via l'API
-            const pmListRes = await fetch(
-              `https://api.stripe.com/v1/payment_methods?customer=${customerId}&type=card`,
-              { headers: { 'Authorization': `Bearer ${extraCtx.stripeSecretKey}` } }
-            )
-            const pmList = await pmListRes.json() as any
-            const firstPm = pmList?.data?.[0]?.id
-            if (firstPm) {
-              await saveStripeCard(db, order.member_id, customerId, firstPm, extraCtx.stripeSecretKey)
-            }
-          }
-        }
+        // Stripe : aucune sauvegarde implicite depuis le checkout. Le membre peut
+        // accepter l'enregistrement off_session via le SetupIntent dédié.
         if (provider === 'mollie' && extraCtx?.mollieCustomerId && extraCtx?.mollieMandateId) {
           await saveMollieMandate(db, order.member_id, extraCtx.mollieCustomerId, extraCtx.mollieMandateId)
+        }
+
+        // 3b. Mode ROLLING : initialiser la prochaine date de facturation (validated_at + 30j)
+        // En mode FIXED, subscription_next_billing_date reste NULL (non utilisé).
+        try {
+          const billingCfgRow = await db.prepare(
+            `SELECT value FROM system_config WHERE key = 'subscription_billing_mode'`
+          ).first() as any
+          const billingMode = billingCfgRow?.value || 'fixed'
+
+          if (billingMode === 'rolling') {
+            // Date d'activation = aujourd'hui (validated_at vient d'être mis à datetime('now'))
+            const activationDate = new Date()
+            const nextBilling = new Date(activationDate)
+            nextBilling.setUTCDate(nextBilling.getUTCDate() + 30)
+            const nextBillingStr = nextBilling.toISOString().substring(0, 10) // 'YYYY-MM-DD'
+
+            await db.prepare(
+              `UPDATE package_orders
+               SET subscription_next_billing_date = ?,
+                   updated_at = datetime('now')
+               WHERE id = ? AND subscription_next_billing_date IS NULL`
+            ).bind(nextBillingStr, order.id).run()
+
+            console.log(`[Phase3-Rolling] Prochaine facturation fixée: order=${order.id} next=${nextBillingStr}`)
+          }
+        } catch (rollingErr: any) {
+          // Non-bloquant : log et on continue
+          console.error('[Phase3-Rolling] Erreur initialisation next_billing_date:', rollingErr?.message)
         }
       }
     } catch (cbErr: any) {
@@ -378,12 +428,48 @@ pspRouter.post('/initiate', async (c) => {
   if (!payment_method_id || !amount || amount <= 0) {
     return c.json({ error: 'Paramètres invalides' }, 400)
   }
+  // La nouvelle gamme n'accepte jamais un montant issu du navigateur sans
+  // correspondance avec la commande et ses frais/licence réellement enregistrés.
+  if (order_id) {
+    const ord = await c.env.DB.prepare(
+      `SELECT po.member_id,po.status,po.package_id,po.amount_usd,po.amount_eur,po.currency,
+              po.admin_fee_amount,po.linked_license_id,po.product_type, lic.price_usd AS linked_license_price
+       FROM package_orders po LEFT JOIN finstrategia_licenses lic ON lic.id=po.linked_license_id
+       WHERE po.id=?`
+    ).bind(order_id).first() as any
+    if (!ord || ord.member_id !== memberId || !['pending','proof_submitted'].includes(ord.status)) {
+      return c.json({ error: 'Commande non payable' }, 409)
+    }
+    if (isWbc(ord.package_id))
+      return c.json({ error: 'Aucun paiement intégré pour Will Be Coaching : déposez une capture' }, 400)
+    if (ord.product_type === 'upgrade') {
+      const dueCents = expectedOrderPaymentCents(ord, 0)
+      if (ord.linked_license_id || ord.currency !== 'USD' || !Number.isFinite(dueCents) ||
+          Math.round(Number(amount)*100)!==dueCents || String(currency).toLowerCase()!=='usd') {
+        return c.json({ error: 'Montant de l’upgrade invalide' }, 400)
+      }
+      const upgradeOrder = await c.env.DB.prepare(`SELECT * FROM package_orders WHERE id=?`).bind(order_id).first() as any
+      const upgradeError = await validateUpgradeIntegrity(c.env.DB,upgradeOrder)
+      if (upgradeError) return c.json({ error: upgradeError }, 409)
+    } else if (/^pkg-leader-.*-v2$/.test(ord.package_id)) {
+      const dueCents = expectedOrderPaymentCents(ord,ord.linked_license_price || 0)
+      if ((ord.linked_license_id && ord.linked_license_price == null) || !Number.isFinite(dueCents) ||
+          Math.round(Number(amount)*100)!==dueCents || String(currency).toLowerCase()!=='usd') {
+        return c.json({ error: 'Montant de la commande invalide' }, 400)
+      }
+    }
+  }
 
   const psp = await getPSPConfig(c.env.DB, payment_method_id)
   if (!psp) return c.json({ error: 'Méthode de paiement introuvable ou inactive' }, 404)
 
   const { method, config } = psp
   const provider = method.provider
+  if (order_id) {
+    const wbc = await c.env.DB.prepare(`SELECT package_id FROM package_orders WHERE id=?`).bind(order_id).first() as any
+    if (isWbc(wbc?.package_id) && provider !== 'stripe')
+      return c.json({ error: 'Paiement Will Be Coaching uniquement par Stripe en EUR' }, 400)
+  }
   const baseUrl = getBaseUrl(c)
 
   // Vérifier que la config est complète
@@ -412,30 +498,20 @@ pspRouter.post('/initiate', async (c) => {
         if (topup_id) metadata.topup_id = topup_id
 
         // Phase 3 CB : détecter si c'est un package abonnement → sauvegarder la carte
-        let isSubscriptionPkg = false
-        if (order_id) {
-          const pkgOrder = await c.env.DB.prepare(
-            `SELECT p.payment_mode FROM package_orders po JOIN packages p ON p.id = po.package_id WHERE po.id = ?`
-          ).bind(order_id).first() as any
-          isSubscriptionPkg = pkgOrder?.payment_mode === 'subscription'
-        }
-
         const params = new URLSearchParams({
           'payment_method_types[]': 'card',
           'line_items[0][price_data][currency]': currency.toLowerCase(),
           'line_items[0][price_data][unit_amount]': amountCents.toString(),
-          'line_items[0][price_data][product_data][name]': order_id ? 'Package LEADER' : 'Recharge portefeuille',
+          'line_items[0][price_data][product_data][name]': order_id && (await c.env.DB.prepare(`SELECT package_id FROM package_orders WHERE id=?`).bind(order_id).first() as any)?.package_id?.startsWith('pkg-wbc-') ? 'Will Be Coaching' : order_id ? 'Package LEADER' : 'Recharge portefeuille',
           'line_items[0][quantity]': '1',
           'mode': 'payment',
           'success_url': `${callbackUrl}?session_id={CHECKOUT_SESSION_ID}&type=stripe`,
           'cancel_url': finalReturnUrl,
           'client_reference_id': memberId,
         })
-        // Phase 3 CB : si abonnement, créer un Customer Stripe et sauvegarder la carte
-        if (isSubscriptionPkg) {
-          params.set('customer_creation', 'always')
-          params.set('payment_intent_data[setup_future_usage]', 'off_session')
-        }
+        // Ne pas enregistrer automatiquement une carte : l'accord explicite est recueilli
+        // dans /members/saved-payment via SetupIntent off_session séparé.
+        // Le premier paiement reste un achat ponctuel, y compris pour les abonnements.
         Object.entries(metadata).forEach(([k, v]) => params.set(`metadata[${k}]`, v))
 
         const res = await fetch('https://api.stripe.com/v1/checkout/sessions', {
@@ -453,7 +529,7 @@ pspRouter.post('/initiate', async (c) => {
           memberId, paymentMethodId: payment_method_id, provider,
           amount, currency, externalRef: session.id,
           orderId: order_id, licenseId: license_id, topupId: topup_id, campusOrderId: campus_order_id,
-          metadata: { session_id: session.id, save_card: isSubscriptionPkg }
+          metadata: { session_id: session.id, save_card: false }
         })
 
         return c.json({ redirect_url: session.url, session_id: session.id, provider })
@@ -1105,7 +1181,8 @@ pspRouter.get('/callback/:provider', async (c) => {
           // Chercher le topup/order via external_ref
           await confirmPSPPayment(c.env.DB, sessionId, session.amount_total / 100, 'stripe', {
             stripeSession: session,
-            stripeSecretKey: config.secret_key
+            stripeSecretKey: config.secret_key,
+            env: c.env
           })
           return c.redirect('/?payment=success&provider=stripe')
         }
@@ -1143,7 +1220,7 @@ pspRouter.get('/callback/:provider', async (c) => {
         if (captured.status === 'COMPLETED') {
           const customId = captured.purchase_units?.[0]?.payments?.captures?.[0]?.custom_id || ''
           const amountValue = parseFloat(captured.purchase_units?.[0]?.payments?.captures?.[0]?.amount?.value || '0')
-          await confirmPSPPayment(c.env.DB, paypalOrderId, amountValue, 'paypal')
+          await confirmPSPPayment(c.env.DB, paypalOrderId, amountValue, 'paypal', undefined, c.env)
           return c.redirect('/?payment=success&provider=paypal')
         }
         return c.redirect('/?payment=pending&provider=paypal')
@@ -1176,7 +1253,7 @@ pspRouter.get('/callback/:provider', async (c) => {
           const data = await res.json() as any
 
           if (data.data?.status === 'successful') {
-            await confirmPSPPayment(c.env.DB, txRef, data.data.amount, 'flutterwave')
+            await confirmPSPPayment(c.env.DB, txRef, data.data.amount, 'flutterwave', undefined, c.env)
             return c.redirect('/?payment=success&provider=flutterwave')
           }
         }
@@ -1189,7 +1266,7 @@ pspRouter.get('/callback/:provider', async (c) => {
         const linkId = url.searchParams.get('razorpay_payment_link_id')
         const payStatus = url.searchParams.get('razorpay_payment_link_status')
         if (payStatus === 'paid' && linkId) {
-          await confirmPSPPayment(c.env.DB, linkId, 0, 'razorpay')
+          await confirmPSPPayment(c.env.DB, linkId, 0, 'razorpay', undefined, c.env)
           return c.redirect('/?payment=success&provider=razorpay')
         }
         return c.redirect('/?payment=pending&provider=razorpay')
@@ -1205,7 +1282,7 @@ pspRouter.get('/callback/:provider', async (c) => {
         const resultCode = url.searchParams.get('resultCode')
         if (resultCode === 'Authorised') {
           const merchantRef = url.searchParams.get('merchantReference')
-          await confirmPSPPayment(c.env.DB, merchantRef || '', 0, 'adyen')
+          await confirmPSPPayment(c.env.DB, merchantRef || '', 0, 'adyen', undefined, c.env)
           return c.redirect('/?payment=success&provider=adyen')
         }
         return c.redirect('/?payment=pending&provider=adyen')
@@ -1280,15 +1357,19 @@ pspRouter.post('/webhook/:provider', async (c) => {
         let config: any = {}
         try { config = JSON.parse(pspMethod?.config || '{}') } catch {}
 
-        // Vérification signature Stripe
-        if (config.webhook_secret) {
-          const sig = c.req.header('stripe-signature') || ''
-          const parts = Object.fromEntries(sig.split(',').map((p: string) => p.split('=')))
-          const timestamp = parts['t']
-          const v1 = parts['v1']
-          const computed = await hmacSHA256(config.webhook_secret, `${timestamp}.${bodyText}`)
-          if (computed !== v1) return c.text('Unauthorized', 401)
+        // Aucun webhook Stripe ne peut être traité sans signature valide et récente.
+        const stripeWebhookSecret = config.webhook_secret || c.env.STRIPE_WEBHOOK_SECRET || ''
+        const sig = c.req.header('stripe-signature') || ''
+        if (!stripeWebhookSecret) return c.text('Stripe webhook non configuré', 503)
+        const parts = sig.split(',').map((part: string) => part.trim().split('='))
+        const timestamp = parts.find(([key]) => key === 't')?.[1]
+        const signatures = parts.filter(([key]) => key === 'v1').map(([, value]) => value)
+        if (!Number.isSafeInteger(Number(timestamp)) ||
+            Math.abs(Date.now() / 1000 - Number(timestamp)) > 300 || !signatures.length) {
+          return c.text('Unauthorized', 401)
         }
+        const computed = await hmacSHA256(stripeWebhookSecret, `${timestamp}.${bodyText}`)
+        if (!signatures.some((value: string) => value === computed)) return c.text('Unauthorized', 401)
 
         const event = JSON.parse(bodyText)
         if (event.type === 'checkout.session.completed') {
@@ -1296,13 +1377,14 @@ pspRouter.post('/webhook/:provider', async (c) => {
           if (session.payment_status === 'paid') {
             await confirmPSPPayment(c.env.DB, session.id, session.amount_total / 100, 'stripe', {
               stripeSession: session,
-              stripeSecretKey: config.secret_key
+              stripeSecretKey: config.secret_key,
+              env: c.env
             })
           }
         }
         if (event.type === 'payment_intent.succeeded') {
           const pi = event.data.object
-          await confirmPSPPayment(c.env.DB, pi.id, pi.amount_received / 100, 'stripe')
+          await confirmPSPPayment(c.env.DB, pi.id, pi.amount_received / 100, 'stripe', undefined, c.env)
         }
         return c.text('OK', 200)
       }
@@ -1369,7 +1451,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
           const amount = parseFloat(resource.amount?.value || '0')
           const paypalOrderId = resource.supplementary_data?.related_ids?.order_id || resource.id
 
-          await confirmPSPPayment(c.env.DB, paypalOrderId, amount, 'paypal')
+          await confirmPSPPayment(c.env.DB, paypalOrderId, amount, 'paypal', undefined, c.env)
         }
         return c.text('OK', 200)
       }
@@ -1418,7 +1500,8 @@ pspRouter.post('/webhook/:provider', async (c) => {
 
           await confirmPSPPayment(c.env.DB, externalRef, parseFloat(payment.amount.value), 'mollie', {
             mollieCustomerId,
-            mollieMandateId
+            mollieMandateId,
+            env: c.env
           })
         }
         return c.text('OK', 200)
@@ -1448,7 +1531,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
 
         if (data.event === 'charge.completed' && data.data?.status === 'successful') {
           const txRef = data.data.tx_ref
-          await confirmPSPPayment(c.env.DB, txRef, data.data.amount, 'flutterwave')
+          await confirmPSPPayment(c.env.DB, txRef, data.data.amount, 'flutterwave', undefined, c.env)
         }
         return c.text('OK', 200)
       }
@@ -1474,7 +1557,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
         if (data.event === 'payment_link.paid') {
           const linkId = data.payload.payment_link?.entity?.id
           const amount = data.payload.payment?.entity?.amount / 100
-          if (linkId) await confirmPSPPayment(c.env.DB, linkId, amount, 'razorpay')
+          if (linkId) await confirmPSPPayment(c.env.DB, linkId, amount, 'razorpay', undefined, c.env)
         }
         return c.text('OK', 200)
       }
@@ -1511,7 +1594,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
           if (payment?.status === 'COMPLETED') {
             const ref = payment.order_id || payment.id
             const amount = (payment.total_money?.amount || 0) / 100
-            await confirmPSPPayment(c.env.DB, ref, amount, 'square')
+            await confirmPSPPayment(c.env.DB, ref, amount, 'square', undefined, c.env)
           }
         }
         return c.text('OK', 200)
@@ -1562,7 +1645,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
           if (notif?.success === 'true' && notif.eventCode === 'AUTHORISATION') {
             const reference = notif.merchantReference
             const amount = (notif.amount?.value || 0) / 100
-            await confirmPSPPayment(c.env.DB, reference, amount, 'adyen')
+            await confirmPSPPayment(c.env.DB, reference, amount, 'adyen', undefined, c.env)
           }
         }
         return c.text('[accepted]', 200)
@@ -1593,7 +1676,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
         if (data.type === 'payment_approved' || data.type === 'payment_captured') {
           const reference = data.data?.reference
           const amount = (data.data?.amount || 0) / 100
-          if (reference) await confirmPSPPayment(c.env.DB, reference, amount, 'checkout_com')
+          if (reference) await confirmPSPPayment(c.env.DB, reference, amount, 'checkout_com', undefined, c.env)
         }
         return c.text('OK', 200)
       }
@@ -1632,7 +1715,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
                   paypal_order_id=?, validated_at=datetime('now'), updated_at=datetime('now')
               WHERE id=? AND status != 'validated'
             `).bind(`cp:${txnId}`, orderId).run()
-            try { await activateAndReward(c.env.DB, orderId, 'system-coinpayments-webhook') } catch {}
+            try { await activateAndReward(c.env.DB, orderId, 'system-coinpayments-webhook', c.env) } catch {}
           } else if (custom.startsWith('topup:')) {
             const topupId = custom.replace('topup:', '')
             await c.env.DB.prepare(`
@@ -1672,7 +1755,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
           const chargeCode = charge.code
           const amount = parseFloat(charge.pricing?.local?.amount || '0')
 
-          await confirmPSPPayment(c.env.DB, chargeCode, amount, 'coinbase_commerce')
+          await confirmPSPPayment(c.env.DB, chargeCode, amount, 'coinbase_commerce', undefined, c.env)
         }
         return c.text('OK', 200)
       }
@@ -1702,7 +1785,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
         if (data.payment_status === 'finished' || data.payment_status === 'confirmed') {
           const orderId = data.order_id
           const amount = parseFloat(data.price_amount || '0')
-          await confirmPSPPayment(c.env.DB, orderId, amount, 'nowpayments')
+          await confirmPSPPayment(c.env.DB, orderId, amount, 'nowpayments', undefined, c.env)
         }
         return c.text('OK', 200)
       }
@@ -1737,7 +1820,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
         if (data.bizStatus === 'PAY_SUCCESS') {
           const tradeNo = data.data?.merchantTradeNo
           const amount = parseFloat(data.data?.orderAmount || '0')
-          if (tradeNo) await confirmPSPPayment(c.env.DB, tradeNo, amount, 'binance_pay')
+          if (tradeNo) await confirmPSPPayment(c.env.DB, tradeNo, amount, 'binance_pay', undefined, c.env)
         }
         return c.json({ returnCode: 'SUCCESS', returnMessage: null })
       }
@@ -1764,7 +1847,7 @@ pspRouter.post('/webhook/:provider', async (c) => {
         if (data.type === 'InvoiceSettled' || data.type === 'InvoicePaymentSettled') {
           const invoiceId = data.invoiceId
           const amount = parseFloat(data.payment?.value || '0')
-          await confirmPSPPayment(c.env.DB, invoiceId, amount, 'btcpay')
+          await confirmPSPPayment(c.env.DB, invoiceId, amount, 'btcpay', undefined, c.env)
         }
         return c.text('OK', 200)
       }

@@ -21,9 +21,40 @@ export interface SendEmailOptions {
   variables: Record<string, string>
 }
 
+export interface SendCustomEmailOptions {
+  to: string
+  toName?: string
+  subject: string
+  bodyHtml: string
+  variables: Record<string, string>
+  logReference: string
+  ctaLabel?: string
+  ctaUrl?: string
+  unsubscribeUrl?: string
+  idempotencyKey: string
+  timeoutMs?: number
+}
+
 // ── Moteur de remplacement de variables ──────────────────────
 function replaceVars(text: string, vars: Record<string, string>): string {
   return text.replace(/\{(\w+)\}/g, (_, key) => vars[key] ?? `{${key}}`)
+}
+
+function escapeHtml(value: string): string {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
+
+function safeDisplayName(value: string): string {
+  return String(value || '').replace(/[\r\n<>"']/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
+}
+
+function safeHttpsUrl(value: string): string {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' ? escapeHtml(url.toString()) : ''
+  } catch {
+    return ''
+  }
 }
 
 // ── Wrapper HTML premium autour du body ──────────────────────
@@ -224,4 +255,82 @@ export async function sendEmail(
   return status === 'sent'
     ? { success: true, resendId }
     : { success: false, error: sendError }
+}
+
+// Envoi libre utilisé par les campagnes administratives. Le contenu est validé
+// et nettoyé par la route admin avant d'arriver ici.
+export async function sendCustomEmail(
+  db: D1Database,
+  options: SendCustomEmailOptions
+): Promise<{ success: boolean; resendId?: string; error?: string; retryable?: boolean; ambiguous?: boolean; httpStatus?: number }> {
+  const cfgRows = await db.prepare(`SELECT key, value FROM email_config`).all()
+  const cfgMap: Record<string, string> = {}
+  for (const r of (cfgRows.results as any[])) cfgMap[r.key] = r.value
+  if (cfgMap['email_enabled'] !== '1') return { success: false, error: 'Emails désactivés dans la configuration' }
+  const apiKey = cfgMap['resend_api_key']
+  if (!apiKey) return { success: false, error: 'Clé API Resend non configurée' }
+  const cfg: MailerConfig = {
+    apiKey,
+    fromEmail: cfgMap['from_email'] || 'noreply@entrepreneur0a1.com',
+    fromName: cfgMap['from_name'] || 'LEADER',
+    replyTo: cfgMap['reply_to'] || undefined,
+    brandColor: cfgMap['brand_color'] || '#7C3AED',
+    brandLogoUrl: cfgMap['brand_logo_url'] || '',
+    brandName: cfgMap['brand_name'] || 'LEADER',
+    supportEmail: cfgMap['support_email'] || '',
+    footerAddress: cfgMap['footer_address'] || '',
+  }
+  if (!/^[A-Za-z0-9_:.\/-]{1,256}$/.test(options.idempotencyKey)) {
+    return { success: false, error: 'Clé idempotente invalide', retryable: false, ambiguous: false }
+  }
+  const vars = { brand_name: cfg.brandName, support_email: cfg.supportEmail, ...options.variables }
+  const htmlVars = Object.fromEntries(Object.entries(vars).map(([key, value]) => [key, escapeHtml(value)]))
+  const subject = replaceVars(options.subject, vars).replace(/[\r\n]+/g, ' ').trim()
+  const body = replaceVars(options.bodyHtml, htmlVars)
+  const unsubscribeUrl = options.unsubscribeUrl ? safeHttpsUrl(options.unsubscribeUrl) : ''
+  const unsubscribe = unsubscribeUrl
+    ? `<p style="margin-top:28px;color:#9ca3af;font-size:12px;text-align:center;">Vous ne souhaitez plus recevoir ces communications ? <a href="${unsubscribeUrl}" style="color:${escapeHtml(cfg.brandColor)};">Se désabonner</a></p>`
+    : ''
+  const ctaUrl = safeHttpsUrl(replaceVars(options.ctaUrl || '', vars))
+  const ctaLabel = ctaUrl ? escapeHtml(replaceVars(options.ctaLabel || '', vars)) : ''
+  const html = wrapInLayout(body + unsubscribe, cfg, escapeHtml(subject), ctaLabel, ctaUrl)
+  let resendId = '', error = '', status = 'sent', retryable = false, ambiguous = false, httpStatus = 0
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: AbortSignal.timeout(options.timeoutMs || 20000),
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': options.idempotencyKey,
+      },
+      body: JSON.stringify({
+        from: `${safeDisplayName(cfg.fromName)} <${cfg.fromEmail}>`,
+        to: options.toName ? `${safeDisplayName(options.toName)} <${options.to}>` : options.to,
+        subject,
+        html,
+        ...(cfg.replyTo ? { reply_to: cfg.replyTo } : {}),
+        ...(unsubscribeUrl ? { headers: { 'List-Unsubscribe': `<${options.unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } } : {}),
+      }),
+    })
+    httpStatus = response.status
+    const data = await response.json().catch(() => ({})) as any
+    if (!response.ok) {
+      status = 'failed'
+      error = data?.message || `Erreur HTTP ${response.status}`
+      retryable = response.status === 429 || response.status >= 500 || (response.status === 409 && data?.name === 'concurrent_idempotent_requests')
+      ambiguous = response.status >= 500 || (response.status === 409 && data?.name === 'concurrent_idempotent_requests')
+    } else resendId = data?.id || ''
+  } catch (e: any) {
+    status = 'failed'
+    error = e?.message || 'Erreur réseau'
+    retryable = true
+    ambiguous = true
+  }
+  await db.prepare(`INSERT INTO email_logs
+    (template_id,recipient_email,recipient_name,subject,status,resend_id,error_message)
+    VALUES (?,?,?,?,?,?,?)`).bind(options.logReference, options.to, options.toName || '', subject, status, resendId, error).run()
+  return status === 'sent'
+    ? { success: true, resendId, httpStatus }
+    : { success: false, error, retryable, ambiguous, httpStatus }
 }

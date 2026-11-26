@@ -51,6 +51,10 @@ export const ALL_PERMISSIONS: Record<string, { label: string; module: string }> 
   // Marketing
   'marketing.view':      { label: 'Voir les assets marketing',  module: 'Marketing' },
   'marketing.edit':      { label: 'Gérer les assets marketing', module: 'Marketing' },
+  // Emails
+  'emails.view':         { label: 'Voir les campagnes e-mail',   module: 'Emails' },
+  'emails.send':         { label: 'Créer et envoyer des campagnes', module: 'Emails' },
+  'emails.config':       { label: 'Configurer Resend et les modèles', module: 'Emails' },
   // Passerelle de Paiement
   'payment_gateway.view': { label: 'Voir la passerelle de paiement', module: 'Passerelle' },
   'payment_gateway.edit': { label: 'Configurer la passerelle',       module: 'Passerelle' },
@@ -75,7 +79,7 @@ export const ALL_PERMISSIONS: Record<string, { label: string; module: string }> 
 export const MODULE_ORDER = [
   'Membres', 'Finances', 'Packages', 'Licences', 'Arbre MLM',
   'Support', 'Commissions', 'Wallets', 'Paramètres',
-  'Frais Admin', 'Marketing', 'Passerelle', 'Audit',
+  'Frais Admin', 'Marketing', 'Emails', 'Passerelle', 'Audit',
   'Crédit Croissance', 'Rapports', 'Parcours', 'KYC', 'Administration'
 ]
 

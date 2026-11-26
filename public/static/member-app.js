@@ -1,8 +1,31 @@
-const API = "";async function openWalletDetail(type) {const labels = { principal: "Portefeuille Principal", pending: "Wallet en Attente", cc: "Crédit de Croissance", rs: "Réserve Stratégique", luxia: "Wallet Luxia" };let modal = document.getElementById("wallet-detail-modal");if (!modal) {modal = document.createElement("div");modal.id = "wallet-detail-modal";modal.className = "fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4";modal.innerHTML = "<div class=\"absolute inset-0 bg-black/70 backdrop-blur-sm\" onclick=\"document.getElementById('wallet-detail-modal').remove()\"></div><div class=\"relative bg-dark-800 border border-dark-600 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-2xl max-h-[85vh] flex flex-col\"><div class=\"flex items-center justify-between p-4 border-b border-dark-600\"><h3 id=\"wdm-title\" class=\"font-bold text-white text-lg\"></h3><button onclick=\"document.getElementById('wallet-detail-modal').remove()\" class=\"text-gray-500 hover:text-white text-xl leading-none\">&times;</button></div><div id=\"wdm-body\" class=\"overflow-y-auto flex-1 p-4\"></div></div>";document.body.appendChild(modal);}document.getElementById("wdm-title").textContent = labels[type] || type;const body = document.getElementById("wdm-body");body.innerHTML = '<div class="flex justify-center py-8"><div class="loader"></div></div>';try {const r = await api("GET", "/members/wallet-history?type=".concat(type, "&per_page=50"));const rows = r.transactions || [];if (!rows.length) {body.innerHTML = '<p class="text-gray-500 text-center py-8">Aucune transaction pour ce wallet.</p>';return;}const fmtD = (d) => d ? new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "—";
+const API = "";async function openWalletDetail(type) {const labels = { principal: "Portefeuille Principal", pending: "Wallet en Attente", cc: "Crédit de Croissance", rs: "Réserve Stratégique", luxia: "Wallet Luxia" };let modal = document.getElementById("wallet-detail-modal");if (!modal) {modal = document.createElement("div");modal.id = "wallet-detail-modal";modal.className = "fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4";modal.innerHTML = "<div class=\"absolute inset-0 bg-black/70 backdrop-blur-sm\" onclick=\"document.getElementById('wallet-detail-modal').remove()\"></div><div class=\"relative bg-dark-800 border border-dark-600 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-2xl max-h-[85vh] flex flex-col\"><div class=\"flex items-center justify-between p-4 border-b border-dark-600\"><h3 id=\"wdm-title\" class=\"font-bold text-white text-lg\"></h3><button onclick=\"document.getElementById('wallet-detail-modal').remove()\" class=\"text-gray-500 hover:text-white text-xl leading-none\">&times;</button></div><div id=\"wdm-body\" class=\"overflow-y-auto flex-1 p-4\"></div></div>";document.body.appendChild(modal);}document.getElementById("wdm-title").textContent = labels[type] || type;const body = document.getElementById("wdm-body");body.innerHTML = '<div class="flex justify-center py-8"><div class="loader"></div></div>';try {const r = await api("GET", "/members/wallet-history?type=".concat(type, "&per_page=50"));if (r.program === "new_members_decimal") { renderDecimalDreamilesHistory(body, r); return; }const rows = r.transactions || [];if (!rows.length) {body.innerHTML = '<p class="text-gray-500 text-center py-8">Aucune transaction pour ce wallet.</p>';return;}const fmtD = (d) => d ? new Date(d).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "—";
     const LABELS = { "prime_leadership": "Prime de Leadership", "bonus_influence": "Bonus d'Influence", "bonus_rayonnement": "Bonus de Rayonnement", "valorisation_recommandation": "Valorisation Recommandation", "fast_start": "Fast Start Bonus", "credit_croissance": "Crédit de Croissance", "reserve_strategique": "Réserve Stratégique" };if (type === "pending") {body.innerHTML = "<div class=\"space-y-3\">".concat(rows.map((e) => {const remaining = Math.max(0, (e.total_amount || 0) - (e.amount_per_day || 0) * (e.days_paid || 0));const daysLeft = (e.days_remaining !== undefined && e.days_remaining !== null) ? e.days_remaining : Math.max(0, (e.days_in_month || 0) - (e.days_paid || 0));const progress = e.days_in_month > 0 ? Math.round(e.days_paid / e.days_in_month * 100) : 0;const baseLabel = LABELS[e.commission_type] || e.commission_type;const rankForLabel = e.commission_type === "prime_leadership" ? e.commission_rank || e.source_rank || null : null;const typeLabel = rankForLabel ? "".concat(baseLabel, " ").concat(rankForLabel) : baseLabel;const rankLabels = { "none": "—", "administrator": "Administrator", "manager": "Manager", "captain": "Captain", "leader": "Leader", "mentor": "Mentor", "superviseur": "Superviseur", "executive": "Executive", "president": "President", "director": "Director", "boss": "Boss", "visionary": "Visionary" };const sourceHtml = e.source_name ? "<span class=\"text-gray-300\"> \xB7 ".concat(e.source_name, "</span> <span class=\"text-gray-500 text-xs\">").concat(e.source_unique_id || "", "</span>") : "";const releaseHtml = e.status === "pending_release" ? "<span class=\"text-yellow-400\">Lib\xE9ration le ".concat(fmtD(e.eligible_date), "</span>") : e.status === "active" ? "<span class=\"text-green-400\">".concat(daysLeft, "j restants \xB7 ").concat((e.amount_per_day || 0).toFixed(2), "$/j</span>") : "<span class=\"text-gray-400\">Lib\xE9r\xE9</span>";return "<div class=\"bg-dark-700 rounded-xl p-3\"><div class=\"flex justify-between items-start mb-1\"><div class=\"text-sm font-medium text-white\">".concat(typeLabel).concat(sourceHtml, "</div><div class=\"text-orange-300 font-bold ml-3 flex-shrink-0\">").concat(fmt$(remaining), "</div></div><div class=\"text-xs mb-2\">").concat(releaseHtml, " \xB7 P\xE9riode ").concat(e.period || "—", "</div><div class=\"h-1.5 bg-dark-600 rounded-full\"><div class=\"h-1.5 bg-orange-500/60 rounded-full\" style=\"width:").concat(progress, "%\"></div></div><div class=\"flex justify-between text-xs text-gray-600 mt-1\"><span>").concat(e.days_paid || 0, "j vers\xE9s</span><span>").concat(daysLeft, "j restants</span></div></div>");}).join(""), "</div>");} else {const fmtA = (v) => v === undefined || v === null ? "—" : v < 0 ? "<span class=\"text-red-400\">-$".concat(Math.abs(v).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "</span>") : "<span class=\"text-green-400\">+$".concat(v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "</span>");body.innerHTML = "<div class=\"space-y-2\">".concat(rows.map((tx) => "<div class=\"flex items-center justify-between py-2 border-b border-dark-700\"><div class=\"flex-1 min-w-0\"><div class=\"text-sm text-white truncate\">".concat(tx.type_label || tx.label || tx.description || tx.transaction_type || "Transaction", "</div><div class=\"text-xs text-gray-500\">").concat(fmtD(tx.created_at), "</div></div><div class=\"text-right ml-3\">").concat(fmtA(tx.amount), "</div></div>")).join(""), "</div>");}} catch (e) {body.innerHTML = "<p class=\"text-red-400 text-center py-8\">Erreur : ".concat(e.message || e.error || "inconnue", "</p>");
-  }}const WALLET_COMMISSION_LABELS = { "binary": "Commission Binaire", "fast_start": "Fast Start", "fast_start_contribution": "Contribution Fast Start", "unilevel": "Unilevel", "rayonnement": "Rayonnement", "prime_leadership": "Prime Leadership", "credit_croissance": "Crédit de Croissance", "reserve_strategique": "Réserve Stratégique", "dreamiles": "Dreamiles Luxia", "matching": "Matching Bonus", "rank_bonus": "Bonus de Rang", "admin_fee": "Frais Admin", "manual": "Ajustement manuel" };let memberToken = window.__IMPERSONATE_TOKEN__ || localStorage.getItem("leader_member_token"),currentMember = null,currentPage = "dashboard";function api(e, t, n) {return axios({ method: e, url: "/api".concat(t), data: n, headers: memberToken ? { Authorization: "Bearer ".concat(memberToken) } : {} }).then((e) => e.data).catch((e) => {throw e.response?.data || { error: e.message };});}function fmt$(e) {return "$" + Number(e || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });}function fmtBV(e) {return Number(e || 0).toLocaleString("en-US", { maximumFractionDigits: 0 }) + " BV";}function fmtPrice(v) {v = Number(v || 0);return Number.isInteger(v) ? String(v) : v.toFixed(2);}function fmtDate(e) {return e ? new Date(e).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "—";}function fmtDatetime(e) {return e ? new Date(e).toLocaleString("fr-FR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";}function showToast(e, t = "success") {const n = document.getElementById("toast"),a = document.getElementById("toast-inner");a.textContent = e, a.className = "px-6 py-3 rounded-xl shadow-lg text-sm font-medium " + ("success" === t ? "bg-green-600 text-white" : "bg-red-600 text-white"), n.classList.remove("hidden"), n.classList.add("show"), setTimeout(() => {n.classList.add("hidden"), n.classList.remove("show");}, 3500);}function renderPagination(containerId, total, page, perPage, onPageChange, onPerPageChange) {var totalPages = Math.ceil(total / perPage);
+  }}const WALLET_COMMISSION_LABELS = { "binary": "Commission Binaire", "fast_start": "Fast Start", "fast_start_contribution": "Contribution Fast Start", "unilevel": "Unilevel", "rayonnement": "Rayonnement", "prime_leadership": "Prime Leadership", "credit_croissance": "Crédit de Croissance", "reserve_strategique": "Réserve Stratégique", "dreamiles": "Dreamiles Luxia", "matching": "Matching Bonus", "rank_bonus": "Bonus de Rang", "admin_fee": "Frais Admin", "manual": "Ajustement manuel" };let memberToken = window.__IMPERSONATE_TOKEN__ || localStorage.getItem("leader_member_token"),currentMember = null,currentPage = "dashboard";function api(e, t, n) {return axios({ method: e, url: "/api".concat(t), data: n, headers: memberToken ? { Authorization: "Bearer ".concat(memberToken) } : {} }).then((e) => e.data).catch((e) => {if(e.response?.data?.code==='SESSION_REVOKED'){localStorage.removeItem('leader_member_token');memberToken=null;window.location.assign('/login');}throw e.response?.data || { error: e.message };});}function fmt$(e) {return "$" + Number(e || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });}function fmtBV(e) {return Number(e || 0).toLocaleString("en-US", { maximumFractionDigits: 0 }) + " BV";}function fmtPrice(v) {v = Number(v || 0);return Number.isInteger(v) ? String(v) : v.toFixed(2);}function fmtDate(e) {return e ? new Date(e).toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "—";}function fmtDatetime(e) {return e ? new Date(e).toLocaleString("fr-FR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";}function showToast(e, t = "success") {const n = document.getElementById("toast"),a = document.getElementById("toast-inner");a.textContent = e, a.className = "px-6 py-3 rounded-xl shadow-lg text-sm font-medium " + ("success" === t ? "bg-green-600 text-white" : "bg-red-600 text-white"), n.classList.remove("hidden"), n.classList.add("show"), setTimeout(() => {n.classList.add("hidden"), n.classList.remove("show");}, 3500);}function renderPagination(containerId, total, page, perPage, onPageChange, onPerPageChange) {var totalPages = Math.ceil(total / perPage);
   var el = document.getElementById(containerId);if (!el) return;if (total === 0) {el.innerHTML = '';return;}var cid = containerId;window['_cbPg_' + cid] = typeof onPageChange === 'function' ? onPageChange : new Function('p', onPageChange.replace(/^\s*\(function\s*\([^)]*\)\s*\{/, '').replace(/\}\s*\)\s*$/, '').replace(/^\s*p\s*=>\s*/, ''));window['_cbPp_' + cid] = typeof onPerPageChange === 'function' ? onPerPageChange : new Function('pp', 'p', onPerPageChange.replace(/^\s*\(function\s*\([^)]*\)\s*\{/, '').replace(/\}\s*\)\s*$/, ''));window['_pg_' + cid] = function (p) {window['_cbPg_' + cid](p);};window['_pp_' + cid] = function (pp, p) {window['_cbPp_' + cid](pp, p);};var k = '_pg_' + cid;var kp = '_pp_' + cid;var selectHtml = '<select class="pagination-perpage" onchange="window[this.dataset.kp](parseInt(this.value),1)" data-kp="' + kp + '">' + '<option value="10"' + (perPage === 10 ? ' selected' : '') + '>10 / page</option>' + '<option value="25"' + (perPage === 25 ? ' selected' : '') + '>25 / page</option>' + '<option value="50"' + (perPage === 50 ? ' selected' : '') + '>50 / page</option>' + '</select>';var info = '<span class="text-xs text-gray-400">' + ((page - 1) * perPage + 1) + '-' + Math.min(page * perPage, total) + ' sur ' + total + '</span>';var buttons = '';var WINDOW = 2;var start = Math.max(1, page - WINDOW);var end = Math.min(totalPages, page + WINDOW);if (start > 1) {buttons += '<button class="pagination-btn" onclick="window[this.dataset.k](1)" data-k="' + k + '">1</button>';if (start > 2) buttons += '<span class="pagination-ellipsis">…</span>';}for (var p = start; p <= end; p++) {var active = p === page ? 'pagination-btn active' : 'pagination-btn';
-    buttons += '<button class="' + active + '" onclick="window[this.dataset.k](' + p + ')" data-k="' + k + '">' + p + '</button>';}if (end < totalPages) {if (end < totalPages - 1) buttons += '<span class="pagination-ellipsis">…</span>';buttons += '<button class="pagination-btn" onclick="window[this.dataset.k](' + totalPages + ')" data-k="' + k + '">' + totalPages + '</button>';}var prevBtn = '<button class="pagination-btn"' + (page <= 1 ? ' disabled' : '') + ' onclick="if(' + page + '>1)window[this.dataset.k](' + (page - 1) + ')" data-k="' + k + '">&#8592;</button>';var nextBtn = '<button class="pagination-btn"' + (page >= totalPages ? ' disabled' : '') + ' onclick="if(' + page + '<' + totalPages + ')window[this.dataset.k](' + (page + 1) + ')" data-k="' + k + '">&#8594;</button>';el.innerHTML = '<div class="pagination-bar">' + info + selectHtml + '<div class="pagination-pages">' + prevBtn + buttons + nextBtn + '</div></div>';}function rankBadge(e) {const t = (e || "none").toLowerCase().replace(" ", "");return "<span class=\"rank-".concat(t, " text-xs px-2 py-0.5 rounded-full font-medium\">").concat({ none: "—", administrator: "Administrator", manager: "Manager", captain: "Captain", leader: "Leader", mentor: "Mentor", superviseur: "Superviseur", executive: "Executive", president: "President", director: "Director", boss: "Boss", visionary: "Visionary" }[t] || e, "</span>");}function statusBadge(e) {return "<span class=\"".concat({ AMI: "status-ami", Partenaire: "status-partner", Client: "status-client", Membre: "status-member" }[e] || "status-member", " text-xs px-2 py-0.5 rounded-full font-medium\">").concat(e, "</span>");}function commTypeFr(e) {return { prime_leadership: "Prime Leadership", bonus_influence: "Bonus Influence", bonus_rayonnement: "Bonus Rayonnement", valorisation_recommandation: "Val. Recommandation", fast_start: "Fast Start", credit_croissance: "Crédit Croissance", reserve_strategique: "Réserve Stratégique" }[e] || e;}const DREAMILES_LOGO_SM = '<svg width="20" height="20" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">\n  <circle cx="16" cy="16" r="16" fill="#EAB308" opacity="0.15"/>\n  <text x="16" y="22" font-family="Georgia,serif" font-size="18" font-weight="bold"\n        fill="#EAB308" text-anchor="middle" dominant-baseline="auto">D</text>\n</svg>';
+    buttons += '<button class="' + active + '" onclick="window[this.dataset.k](' + p + ')" data-k="' + k + '">' + p + '</button>';}if (end < totalPages) {if (end < totalPages - 1) buttons += '<span class="pagination-ellipsis">…</span>';buttons += '<button class="pagination-btn" onclick="window[this.dataset.k](' + totalPages + ')" data-k="' + k + '">' + totalPages + '</button>';}var prevBtn = '<button class="pagination-btn"' + (page <= 1 ? ' disabled' : '') + ' onclick="if(' + page + '>1)window[this.dataset.k](' + (page - 1) + ')" data-k="' + k + '">&#8592;</button>';var nextBtn = '<button class="pagination-btn"' + (page >= totalPages ? ' disabled' : '') + ' onclick="if(' + page + '<' + totalPages + ')window[this.dataset.k](' + (page + 1) + ')" data-k="' + k + '">&#8594;</button>';el.innerHTML = '<div class="pagination-bar">' + info + selectHtml + '<div class="pagination-pages">' + prevBtn + buttons + nextBtn + '</div></div>';}function rankBadge(e) {const t = (e || "none").toLowerCase().replace(" ", "");return "<span class=\"rank-".concat(t, " text-xs px-2 py-0.5 rounded-full font-medium\">").concat({ none: "—", administrator: "Administrator", manager: "Manager", captain: "Captain", leader: "Leader", mentor: "Mentor", superviseur: "Superviseur", executive: "Executive", president: "President", director: "Director", boss: "Boss", visionary: "Visionary" }[t] || e, "</span>");}function statusBadge(e) {return "<span class=\"".concat({ AMI: "status-ami", Partenaire: "status-partner", Client: "status-client", Membre: "status-member" }[e] || "status-member", " text-xs px-2 py-0.5 rounded-full font-medium\">").concat(e, "</span>");}function commTypeFr(e) {return { prime_leadership: "Prime Leadership", bonus_influence: "Bonus Influence", bonus_rayonnement: "Bonus Rayonnement", valorisation_recommandation: "Val. Recommandation", fast_start: "Fast Start", credit_croissance: "Crédit Croissance", reserve_strategique: "Réserve Stratégique" }[e] || e;}const DREAMILES_LOGO_SM = '<img src="/static/dreamiles-symbol.jpg" alt="DreamMiles" width="20" height="20" class="w-5 h-5 rounded-full object-cover" loading="lazy">';
+function renderDecimalDreamilesHistory(body, data) {
+  body.replaceChildren();
+  const note = document.createElement('p');
+  note.className = 'text-sm text-gray-400 mb-4';
+  note.textContent = 'DreamMiles acquis avec deux décimales, valables uniquement jusqu’à la date de fin du package associé.';
+  body.appendChild(note);
+  for (const tx of data.transactions || []) {
+    const row = document.createElement('article');
+    row.className = 'bg-dark-700 rounded-xl p-3 mb-2';
+    const title = document.createElement('strong');
+    title.textContent = '+' + tx.dreamiles_exact.replace('.', ',') + ' DreamMiles';
+    const desc = document.createElement('p');
+    desc.className = 'text-sm text-gray-400';
+    desc.textContent = tx.description + ' — ' + new Date(tx.paid_at).toLocaleDateString('fr-FR');
+    const validity = document.createElement('p');
+    validity.className = tx.status === 'expired' ? 'text-xs text-red-400 mt-1' : 'text-xs text-yellow-500/70 mt-1';
+    validity.textContent = (tx.status === 'expired' ? 'Expirés le ' : 'Valables jusqu’au ') + new Date(tx.expires_at).toLocaleDateString('fr-FR');
+    row.append(title, desc, validity); body.appendChild(row);
+  }
+  if (!data.transactions?.length) {
+    const empty = document.createElement('p'); empty.textContent = 'Aucun paiement éligible crédité pour le moment.'; body.appendChild(empty);
+  }
+}
 function loading(e) {document.getElementById(e).innerHTML = '<div class="flex items-center justify-center py-16"><div class="loader"></div></div>';}function showModal(e, t = !1) {const n = document.getElementById("member-modal-overlay"),a = document.getElementById("member-modal-content");n && a && (a.className = "bg-dark-800 rounded-2xl shadow-2xl border border-dark-600 w-full ".concat(t ? "max-w-4xl" : "max-w-lg", " max-h-[92vh] overflow-y-auto relative"), a.innerHTML = e, n.classList.remove("hidden"), n.onclick = (e) => {e.target === n && closeModal();});}function closeModal() {const e = document.getElementById("member-modal-overlay");e && e.classList.add("hidden");}function showLogin() {document.getElementById("login-form").classList.remove("hidden"), document.getElementById("register-form").classList.add("hidden"), document.getElementById("pin-confirmation").classList.add("hidden");}function showRegister() {document.getElementById("register-form").classList.remove("hidden"), document.getElementById("login-form").classList.add("hidden"), document.getElementById("pin-confirmation").classList.add("hidden");} // ══════════════════════════════════════════════════════════════
 // INSCRIPTION MULTI-ÉTAPES — gestion navigation + pays
 // ══════════════════════════════════════════════════════════════
@@ -195,8 +218,58 @@ function regNextStep(target) {
   if (l2) l2.style.background = target >= 3 ? 'linear-gradient(90deg,#22c55e,#22c55e)' : '';
 }
 
-async function initRegistrationMode() {const e = window.__REGISTRATION__ || {},t = e.mode || "M1";if ("M1" === t) return document.getElementById("reg-title").textContent = "Créer un compte", void document.getElementById("reg-sponsor-field").classList.remove("hidden");if ("M2" === t) {document.getElementById("reg-title").textContent = "Inscription — Placement direct", document.getElementById("reg-sponsor-field").classList.add("hidden");const t = document.getElementById("slot-error-banner"),n = document.getElementById("sponsor-banner"),a = document.getElementById("reg-submit-btn");try {const s = e.parent || e.sponsor,r = (await axios.get("/api/auth/validate-slot?sponsor=".concat(encodeURIComponent(e.sponsor), "&parent=").concat(encodeURIComponent(s), "&position=").concat(encodeURIComponent(e.position)))).data;if (r.valid) {document.getElementById("reg-sponsor").value = r.sponsor_id, document.getElementById("reg-binary-parent").value = r.parent_id, n.classList.remove("hidden");const t = r.parent_unique_id !== r.sponsor_unique_id ? "Parrain\xE9(e) par ".concat(r.sponsor_name, " \u2014 plac\xE9(e) sous ").concat(r.parent_name, " (").concat(r.parent_unique_id, "), jambe ").concat("L" === e.position ? "GAUCHE" : "DROITE") : "Vous serez plac\xE9(e) c\xF4t\xE9 ".concat("L" === e.position ? "GAUCHE" : "DROITE", " de ").concat(r.sponsor_name, " (").concat(r.sponsor_unique_id, ")");document.getElementById("sponsor-banner-text").textContent = t;} else t.classList.remove("hidden"), document.getElementById("slot-error-text").textContent = r.error || "Slot invalide", a.disabled = !0;} catch (e) {const n = e.response?.data?.error || "Lien de parrainage invalide ou expiré.";t.classList.remove("hidden"), document.getElementById("slot-error-text").textContent = n, a.disabled = !0;}return;}if ("M3" === t) {document.getElementById("reg-title").textContent = "Inscription — Via lien parrain", document.getElementById("reg-sponsor-field").classList.add("hidden");const t = document.getElementById("sponsor-banner"),n = document.getElementById("slot-error-banner"),a = document.getElementById("reg-submit-btn"),s = e.sponsorUid || "";if (s) try {const e = (await axios.get("/api/auth/sponsor/".concat(encodeURIComponent(s)))).data;e.found ? (document.getElementById("reg-sponsor").value = e.id, t.classList.remove("hidden"), document.getElementById("sponsor-banner-text").textContent = "Parrain\xE9(e) par : ".concat(e.name, " (").concat(e.unique_id, ")")) : "no_license" === e.reason ? (n.classList.remove("hidden"), document.getElementById("slot-error-text").textContent = e.message || "Ce lien de parrainage est inactif (licence du parrain expirée ou non activée).", a.disabled = !0) : (t.classList.remove("hidden"), document.getElementById("sponsor-banner-text").textContent = "Inscription sans parrain (lien introuvable)");} catch (e) {const t = e.response?.data?.error || "Lien de parrainage invalide.";n.classList.remove("hidden"), document.getElementById("slot-error-text").textContent = t, a.disabled = !0;}}}async function doRegister() {
+async function initRegistrationMode() {
+  const reg = window.__REGISTRATION__ || {};
+  const mode = reg.mode || "M1";
+  const button = document.getElementById("reg-submit-btn");
+  window._registrationReady = false;
+  document.getElementById("reg-sponsor").value = "";
+  document.getElementById("reg-binary-parent").value = "";
+  document.getElementById("slot-error-banner").classList.add("hidden");
+  document.getElementById("sponsor-banner").classList.add("hidden");
+  button.disabled = mode !== "M1";
+  if (mode === "M1") {
+    document.getElementById("reg-title").textContent = "Créer un compte";
+    document.getElementById("reg-sponsor-field").classList.remove("hidden");
+    return;
+  }
+  document.getElementById("reg-sponsor-field").classList.add("hidden");
+  document.getElementById("reg-title").textContent = mode === "M2" ? "Inscription — Placement direct" : "Inscription — Via lien parrain";
+  try {
+    let data;
+    if (mode === "M2") {
+      const query = new URLSearchParams({ sponsor: reg.sponsor || "", parent: reg.parent || reg.sponsor || "", position: reg.position || "" });
+      data = (await axios.get("/api/auth/validate-slot?" + query)).data;
+      if (!data.valid) throw new Error(data.error || "Place invalide.");
+      document.getElementById("reg-sponsor").value = data.sponsor_id;
+      document.getElementById("reg-binary-parent").value = data.parent_id;
+      reg.position = data.position;
+      document.getElementById("sponsor-banner-text").textContent =
+        "Parrain : " + data.sponsor_name + " — placement sous " + data.parent_name + ", jambe " + (data.position === "L" ? "GAUCHE" : "DROITE");
+    } else if (mode === "M3") {
+      if (!reg.sponsorUid) throw new Error("Le lien ne contient pas de parrain.");
+      data = (await axios.get("/api/auth/sponsor/" + encodeURIComponent(reg.sponsorUid.trim()))).data;
+      if (!data.found) throw new Error(data.message || data.error || "Parrain introuvable. Vérifiez le lien de parrainage.");
+      document.getElementById("reg-sponsor").value = data.id;
+      document.getElementById("sponsor-banner-text").textContent = "Parrain : " + data.name + " (" + data.unique_id + ")";
+    } else {
+      throw new Error("Méthode d’inscription invalide.");
+    }
+    document.getElementById("sponsor-banner").classList.remove("hidden");
+    window._registrationReady = true;
+    button.disabled = false;
+  } catch (error) {
+    document.getElementById("slot-error-text").textContent = error.response?.data?.error || (error.response ? "Impossible de vérifier le lien. Réessayez." : error.message) || "Impossible de vérifier le lien. Réessayez.";
+    document.getElementById("slot-error-banner").classList.remove("hidden");
+  }
+}
+async function doRegister() {
   const e = window.__REGISTRATION__ || {},t = e.mode || "M1";
+  if (t !== "M1" && !window._registrationReady) {
+    document.getElementById("reg-error").textContent = "Le parrain et le placement doivent être validés avant de continuer.";
+    document.getElementById("reg-error").classList.remove("hidden");
+    return;
+  }
   const n = document.getElementById("reg-firstname").value.trim();
   const a = document.getElementById("reg-lastname").value.trim();
   const s = document.getElementById("reg-email").value.trim();
@@ -217,7 +290,7 @@ async function initRegistrationMode() {const e = window.__REGISTRATION__ || {},t
   const p = document.getElementById("reg-submit-btn");
   c.classList.add("hidden");
   if (!(n && a && s && l)) return c.textContent = "Veuillez remplir tous les champs obligatoires (*)", void c.classList.remove("hidden");
-  if (l.length < 8) return c.textContent = "Le mot de passe doit faire au moins 8 caractères", void c.classList.remove("hidden");
+  if (l.length < 15) return c.textContent = "Le mot de passe doit faire au moins 15 caractères", void c.classList.remove("hidden");
   if (l !== d) return c.textContent = "Les mots de passe ne correspondent pas", void c.classList.remove("hidden");
   if (!o) return c.textContent = "Vous devez accepter les conditions générales", void c.classList.remove("hidden");
   let reqFields = ["country", "birth_date", "nationality", "address", "postal_code", "city"];
@@ -225,9 +298,27 @@ async function initRegistrationMode() {const e = window.__REGISTRATION__ || {},t
   const fieldMap = { country: { val: i, label: "Pays" }, birth_date: { val: regBirthdate, label: "Date de naissance" }, nationality: { val: regNationality, label: "Nationalité" }, address: { val: regAddress, label: "Adresse" }, postal_code: { val: regPostal, label: "Code postal" }, city: { val: regCity, label: "Ville" } };
   for (const fk of reqFields) {if (fieldMap[fk] && !fieldMap[fk].val) return c.textContent = "Le champ «" + fieldMap[fk].label + "» est obligatoire.", void c.classList.remove("hidden");}
   const m = { first_name: n, last_name: a, email: s, password: l, phone: r || null, country: i || null, birth_date: regBirthdate || null, nationality: regNationality || null, address: regAddress || null, postal_code: regPostal || null, city: regCity || null };
-  if ("M1" === t) {m.registration_method = "M1";const e = document.getElementById("reg-sponsor").value.trim();if (e) try {const t = await axios.get("/api/auth/sponsor/".concat(encodeURIComponent(e.toUpperCase())));t.data.found && (m.sponsor_id = t.data.id);} catch {}}
+  if ("M1" === t) {
+    m.registration_method = "M1";
+    const code = document.getElementById("reg-sponsor").value.trim();
+    if (code) {
+      try {
+        const data = (await axios.get("/api/auth/sponsor/" + encodeURIComponent(code))).data;
+        if (!data.found) throw new Error(data.message || data.error || "Parrain introuvable. Vérifiez le code.");
+        m.sponsor_id = data.id;
+      } catch (error) {
+        c.textContent = error.response?.data?.error || error.message || "Impossible de vérifier le parrain. Réessayez.";
+        c.classList.remove("hidden");
+        return;
+      }
+    }
+  }
   if ("M2" === t && (m.registration_method = "M2", m.sponsor_id = document.getElementById("reg-sponsor").value.trim(), m.binary_parent_id = document.getElementById("reg-binary-parent").value.trim(), m.binary_position = e.position, !m.binary_parent_id || !m.sponsor_id)) return c.textContent = "Slot invalide — rechargez la page", void c.classList.remove("hidden");
-  if ("M3" === t) {m.registration_method = "M3";const e = document.getElementById("reg-sponsor").value.trim();e && (m.sponsor_id = e);}
+  if ("M3" === t) {
+    m.registration_method = "M3";
+    m.sponsor_id = document.getElementById("reg-sponsor").value.trim();
+    if (!m.sponsor_id) { c.textContent = "Un parrain valide est obligatoire."; c.classList.remove("hidden"); return; }
+  }
   p.disabled = !0, x.textContent = "Création en cours...";
   try {const e = await api("POST", "/auth/register", m);memberToken = e.token, localStorage.setItem("leader_member_token", e.token), currentMember = e.member, showPinConfirmation(e);} catch (e) {c.textContent = e.error || "Erreur lors de l'inscription", c.classList.remove("hidden"), p.disabled = !1, x.textContent = "Créer mon compte";}
 }function showPinConfirmation(e) {document.getElementById("register-form").classList.add("hidden"), document.getElementById("login-form").classList.add("hidden"), document.getElementById("pin-confirmation").classList.remove("hidden");const t = { M1: "Inscription libre", M2: "Placement direct", M3: "Via lien de parrainage" }[e.registration_method] || e.registration_method;document.getElementById("pin-confirm-content").innerHTML = "\n\n    <div class=\"space-y-4\">\n\n      <!-- Identifiant unique -->\n\n      <div class=\"bg-dark-700 rounded-xl p-4 border border-rouge-500/25\">\n\n        <div class=\"text-xs text-gray-400 mb-1 uppercase tracking-wider\">Votre identifiant unique</div>\n\n        <div class=\"text-2xl font-bold text-rouge-400 font-mono tracking-widest\">".concat(
@@ -265,8 +356,225 @@ async function initRegistrationMode() {const e = window.__REGISTRATION__ || {},t
 
 
 
-}function pinConfirmOk() {document.getElementById("pin-confirmation").classList.add("hidden"), initApp();}async function doLogin() {const e = document.getElementById("login-email").value.trim(),t = document.getElementById("login-password").value,n = document.getElementById("login-error");n.classList.add("hidden");try {const n = await api("POST", "/auth/login", { email: e, password: t });memberToken = n.token, localStorage.setItem("leader_member_token", n.token), currentMember = n.member, initApp();} catch (e) {n.textContent = e.error || "Erreur de connexion", n.classList.remove("hidden");}}function doLogout() {localStorage.removeItem("leader_member_token"), memberToken = null, currentMember = null, document.getElementById("app").classList.add("hidden"), document.getElementById("auth-screen").classList.remove("hidden"), showLogin();}async function initApp() {if (memberToken) try {const e = await api("GET", "/members/me");currentMember = e.member, updateSidebar(), document.getElementById("auth-screen").classList.add("hidden"), document.getElementById("app").classList.remove("hidden"), showPage("dashboard"), loadNotifCount(), loadReservoirCount(), loadSupportUnread();} catch {doLogout();} else document.getElementById("auth-screen").classList.remove("hidden");}function updateSidebar() {const e = currentMember;if (!e) return;const t = ((e.first_name || "")[0] + (e.last_name || "")[0]).toUpperCase();document.getElementById("sidebar-avatar").textContent = t, document.getElementById("sidebar-name").textContent = "".concat(e.first_name, " ").concat(e.last_name), document.getElementById("sidebar-uid").textContent = e.unique_id;const n = document.getElementById("sidebar-status");n.textContent = e.member_status, n.className = "text-xs px-2 py-0.5 rounded-full font-medium ".concat({ AMI: "bg-rouge-500/15 text-rouge-400", Partenaire: "bg-green-500/20 text-green-400", Client: "bg-blue-500/20 text-blue-400", Membre: "bg-gray-500/20 text-gray-400" }[e.member_status] || ""), document.getElementById("sidebar-rank").textContent = "none" === e.current_rank ? "—" : e.current_rank;}async function loadNotifCount() {try {const e = ((await api("GET", "/members/notifications?per_page=100")).notifications || []).filter((e) => !e.is_read).length,t = document.getElementById("notif-badge"),n = document.getElementById("header-notif-badge");
-    e > 0 ? (t.textContent = e, t.classList.remove("hidden"), n.textContent = e, n.classList.remove("hidden")) : (t.classList.add("hidden"), n.classList.add("hidden"));} catch {}}async function loadReservoirCount() {try {const e = await api("GET", "/members/holding-tank"),t = document.getElementById("reservoir-badge");if (!t) return;(e.pending_count || 0) > 0 ? (t.textContent = e.pending_count, t.classList.remove("hidden")) : t.classList.add("hidden");} catch {}}function showPage(e) {window._prevPage = (typeof currentPage !== 'undefined' && currentPage !== e ? currentPage : window._prevPage) || 'wallet';currentPage = e, document.querySelectorAll(".nav-btn").forEach((t) => {t.classList.toggle("active", t.dataset.page === e);});const t = document.getElementById("page-content");t.className = "p-4 md:p-6 fade-in";const n = { dashboard: renderDashboard, team: renderTeam, tree: renderTree, bv: renderBV, commissions: renderCommissions, wallet: renderWallet, withdraw: renderWithdraw, transactions: renderTransactions, packages: renderPackages, license: renderLicense, kyc: renderKYC, marketing: renderMarketing, notifications: renderNotifications, profile: window.renderProfile, reservoir: renderReservoir, "cc-wallet": renderCCWallet, "reserve-strategique": renderReserveStrategique, "commissions-faq": renderCommissionsFAQ, support: window.renderSupport, earnings: window.renderEarnings, "member-card": window.renderMemberCard, services: renderServices, campus: showCampusPage, subscription: renderSubscription, "saved-card": renderSavedCard };n[e] ? (n[e](t), setTimeout(_applyMemberMobileFixes, 300)) : t.innerHTML = "<p class=\"text-gray-400\">Page \"".concat(e, "\" non disponible</p>");}function refreshCurrentPage() {const btn = document.getElementById("header-refresh-btn");if (btn) {btn.style.pointerEvents = "none";btn.style.opacity = "0.5";const icon = btn.querySelector("i");if (icon) icon.style.transform = "rotate(360deg)";}showPage(currentPage || "dashboard");setTimeout(() => {if (btn) {btn.style.pointerEvents = "";btn.style.opacity = "";const icon = btn.querySelector("i");if (icon) icon.style.transform = "";}}, 800);} /* ── Mobile responsive fix — appliqué après chaque rendu de page membre ── */
+}function pinConfirmOk() {document.getElementById("pin-confirmation").classList.add("hidden"), initApp();}
+async function doLogin() {
+  const email = document.getElementById("login-email").value.trim();
+  const password = document.getElementById("login-password").value;
+  const errorBox = document.getElementById("login-error");
+  errorBox.classList.add("hidden");
+  try {
+    const result = await api("POST", "/auth/login", { email, password });
+    memberToken = result.token;
+    localStorage.setItem("leader_member_token", result.token);
+    currentMember = result.member;
+    await initApp();
+  } catch (error) {
+    errorBox.textContent = error.error || "Erreur de connexion";
+    errorBox.classList.remove("hidden");
+  }
+}
+function doLogout() {api('POST','/integrations/finstrategia/sso/logout',{}).catch(()=>{}), localStorage.removeItem("leader_member_token"), memberToken = null, currentMember = null, document.getElementById("app").classList.add("hidden"), document.getElementById("auth-screen").classList.remove("hidden"), showLogin();}
+function showExistingMemberPasswordNotice(manual = false) {
+  showModal(`
+    <section class="p-6 space-y-5" aria-labelledby="launch-password-title">
+      <div class="w-14 h-14 rounded-2xl bg-amber-500/15 flex items-center justify-center"><i class="fas fa-key text-amber-400 text-2xl"></i></div>
+      <div>
+        <h2 id="launch-password-title" class="text-xl font-bold text-white">Sécurisez votre mot de passe</h2>
+        <p class="text-sm text-gray-400 mt-2">${manual ? 'Choisissez un nouveau mot de passe personnel. Vous devrez ensuite vous reconnecter.' : 'Nous vous recommandons de remplacer votre mot de passe temporaire par une phrase de passe personnelle.'}</p>
+        ${manual ? '' : `<p class="text-xs text-amber-300 mt-2">Ce message ne sera affiché qu'une seule fois.</p>`}
+      </div>
+      <div class="space-y-3">
+        <input id="launch-current-password" type="password" autocomplete="current-password" placeholder="Mot de passe actuel" class="form-input w-full">
+        <input id="launch-new-password" type="password" autocomplete="new-password" minlength="15" placeholder="Nouveau mot de passe (15 caractères minimum)" class="form-input w-full">
+        <input id="launch-confirm-password" type="password" autocomplete="new-password" minlength="15" placeholder="Confirmer le nouveau mot de passe" class="form-input w-full">
+        <p id="launch-password-error" class="hidden text-sm text-red-400" role="alert"></p>
+      </div>
+      <div class="flex flex-col-reverse sm:flex-row gap-3">
+        <button type="button" onclick="closeModal()" class="flex-1 py-3 rounded-xl bg-dark-700 text-gray-300 hover:bg-dark-600">Continuer sans changer</button>
+        <button type="button" id="launch-password-save" onclick="saveExistingMemberPassword()" class="flex-1 py-3 rounded-xl bg-rouge-500 text-dark-900 font-bold hover:bg-rouge-400"><i class="fas fa-shield-halved mr-2"></i>Changer maintenant</button>
+      </div>
+    </section>`);
+  // Acquitter uniquement après insertion effective de la popup dans le DOM.
+  if (!manual) requestAnimationFrame(() => {
+    api('POST', '/members/me/password-notice/ack').catch(() => {
+      // En cas d'échec réseau, la notice reste pending et sera reproposée.
+    });
+  });
+}
+async function saveExistingMemberPassword() {
+  const currentPassword = document.getElementById('launch-current-password')?.value || '';
+  const newPassword = document.getElementById('launch-new-password')?.value || '';
+  const confirmPassword = document.getElementById('launch-confirm-password')?.value || '';
+  const errorBox = document.getElementById('launch-password-error');
+  const button = document.getElementById('launch-password-save');
+  const fail = (message) => { errorBox.textContent = message; errorBox.classList.remove('hidden'); };
+  errorBox.classList.add('hidden');
+  if (!currentPassword || !newPassword || !confirmPassword) return fail('Remplissez les trois champs.');
+  if (newPassword.length < 15) return fail('Le nouveau mot de passe doit faire au moins 15 caractères.');
+  if (newPassword !== confirmPassword) return fail('Les nouveaux mots de passe ne correspondent pas.');
+  if (newPassword === currentPassword) return fail('Choisissez un mot de passe différent.');
+  button.disabled = true;
+  button.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Modification…';
+  try {
+    await api('PUT', '/members/me/password', { current_password: currentPassword, new_password: newPassword });
+    closeModal();
+    doLogout();
+    showToast('Mot de passe modifié. Reconnectez-vous.');
+  } catch (error) {
+    fail(error.error || error.message || 'Impossible de modifier le mot de passe.');
+    button.disabled = false;
+    button.innerHTML = '<i class="fas fa-shield-halved mr-2"></i>Changer maintenant';
+  }
+}
+
+async function openLeadXMarketplace(mode, logoUrl, logoDataUri) {
+  // mode = 'tab' (défaut widget dashboard) | 'iframe' (section Services)
+  // redirect_url = URL bridge /leadx/bridge?t=<ssoToken> (page HTML sur notre domaine)
+  // La bridge gère le flow SSO séquentiel : iframe SSO caché → localStorage LeadX → boutique connectée
+  const useIframe = mode === 'iframe';
+  const btn = document.getElementById('leadx-sso-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin text-[10px]"></i> Connexion...'; }
+  try {
+    const res = await api('GET', '/leadx/sso');
+    if (!res.redirect_url || res.degraded) { showToast('Marketplace LeadX : configuration en cours', 'error'); return; }
+
+    // res.redirect_url = URL bridge sur notre domaine (ex: https://willbeleader.com/leadx/bridge?t=JWT)
+    // res.shop_url     = URL boutique absolue (pour fallback nouvel onglet)
+    const bridgeUrl = res.redirect_url;
+    const shopUrl   = res.shop_url || bridgeUrl;
+
+    if (useIframe) {
+      // Ouvrir la bridge dans l'overlay plein écran
+      // Le lien "Nouvel onglet" dans openServiceIframe pointe vers shopUrl (boutique directe)
+      openLeadXBridgeIframe(bridgeUrl, shopUrl, logoUrl || '', logoDataUri || '');
+    } else {
+      // Nouvel onglet → ouvrir la boutique directement (pas besoin de bridge)
+      window.open(shopUrl || bridgeUrl, '_blank', 'noopener,noreferrer');
+    }
+  } catch (e) {
+    showToast(e?.error || 'Erreur connexion LeadX', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-external-link-alt text-[10px]"></i> Accéder à la marketplace'; }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LEADX BRIDGE IFRAME — overlay plein écran avec postMessage de fermeture
+// bridgeUrl = /leadx/bridge?t=<ssoToken> (page bridge sur notre domaine)
+// shopUrl   = URL boutique directe (pour le lien "Nouvel onglet")
+// ─────────────────────────────────────────────────────────────────────────────
+function openLeadXBridgeIframe(bridgeUrl, shopUrl, logoUrl, logoDataUri) {
+  // Supprimer un overlay existant
+  const existing = document.getElementById('svc-fullscreen-overlay');
+  if (existing) existing.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'svc-fullscreen-overlay';
+  overlay.style.cssText = `
+    position: fixed;
+    top: 0; left: 0;
+    width: 100vw; height: 100vh;
+    z-index: 99999;
+    background: #111827;
+    display: flex;
+    flex-direction: column;
+  `;
+
+  overlay.innerHTML = `
+    <!-- iframe bridge plein écran (gère SSO + boutique en interne) -->
+    <iframe id="leadx-bridge-el"
+            src="${bridgeUrl}"
+            frameborder="0"
+            allow="fullscreen; payment; clipboard-write; clipboard-read; storage-access"
+            allowfullscreen
+            referrerpolicy="origin"
+            style="width:100%; height:100%; display:block; border:none; flex:1; background:#111827;">
+    </iframe>
+  `;
+
+  document.body.appendChild(overlay);
+
+  // Écouter le postMessage de fermeture envoyé par la page bridge
+  function onBridgeMessage(evt) {
+    if (evt.data && evt.data.type === 'leadx-bridge-close') {
+      window.removeEventListener('message', onBridgeMessage);
+      const ov = document.getElementById('svc-fullscreen-overlay');
+      if (ov) ov.remove();
+      showPage('services');
+    }
+  }
+  window.addEventListener('message', onBridgeMessage);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// STARS SSO iframe — section Services
+// ─────────────────────────────────────────────────────────────────────────────
+async function openStarsIframe(logoUrl, logoDataUri) {
+  // Pas de bouton spinner à gérer (carte cliquable directement)
+  try {
+    const res = await api('GET', '/stars/sso');
+    const targetUrl = (res.redirect_url && !res.degraded) ? res.redirect_url : null;
+    if (!targetUrl) {
+      showToast('Plateforme STARS : configuration en cours', 'error');
+      return;
+    }
+    // Ouvrir dans la modale plein écran — membre reste dans l'app
+    openServiceIframe('STARS', targetUrl, logoUrl || '', logoDataUri || '');
+  } catch (e) {
+    showToast(e?.error || 'Erreur connexion STARS', 'error');
+  }
+}
+
+async function syncFinstrategiaBrowserSession() {
+  try {
+    const result = await api('POST', '/integrations/finstrategia/sso/session', {
+      return_path: '/member-view'
+    });
+    if (result?.resume_pending) {
+      window.location.assign('/api/integrations/finstrategia/sso/resume');
+      return true;
+    }
+  } catch (_) {
+    // Une indisponibilité SSO ne doit jamais déconnecter le membre de LEADER.
+  }
+  return false;
+}
+
+async function restoreFinstrategiaReturnSession() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('finstrategia_sso_complete') !== '1' || memberToken) return;
+  try {
+    const response = await axios.post('/api/integrations/finstrategia/sso/return-session', {});
+    if (!response?.data?.restored || !response.data.token) return;
+    memberToken = response.data.token;
+    // Un token d'impersonation restauré reste uniquement en mémoire et n'est
+    // jamais placé dans l'URL, localStorage ou transmis à FINSTRATEGIA.
+    if (response.data.impersonating) window.__IMPERSONATE_TOKEN__ = memberToken;
+    else localStorage.setItem('leader_member_token', memberToken);
+  } catch (_) {
+    // Le fallback affiche l'espace membre sans jamais revenir à la landing.
+  }
+}
+
+async function initApp() {
+  await restoreFinstrategiaReturnSession();
+  if (memberToken) try {
+    const response = await api("GET", "/members/me");
+    currentMember = response.member;
+    if (await syncFinstrategiaBrowserSession()) return;
+    updateSidebar();
+    document.getElementById("auth-screen").classList.add("hidden");
+    document.getElementById("app").classList.remove("hidden");
+    showPage("dashboard");
+    loadNotifCount();
+    loadReservoirCount();
+    loadSupportUnread();
+    if (response.show_password_notice) setTimeout(showExistingMemberPasswordNotice, 0);
+    await resumeFinstrategiaSSO();
+  } catch {doLogout();}
+  else document.getElementById("auth-screen").classList.remove("hidden");
+}function updateSidebar() {const e = currentMember;if (!e) return;const t = ((e.first_name || "")[0] + (e.last_name || "")[0]).toUpperCase();document.getElementById("sidebar-avatar").textContent = t, document.getElementById("sidebar-name").textContent = "".concat(e.first_name, " ").concat(e.last_name), document.getElementById("sidebar-uid").textContent = e.unique_id;const n = document.getElementById("sidebar-status");n.textContent = e.member_status, n.className = "text-xs px-2 py-0.5 rounded-full font-medium ".concat({ AMI: "bg-rouge-500/15 text-rouge-400", Partenaire: "bg-green-500/20 text-green-400", Client: "bg-blue-500/20 text-blue-400", Membre: "bg-gray-500/20 text-gray-400" }[e.member_status] || ""), document.getElementById("sidebar-rank").textContent = "none" === e.current_rank ? "—" : e.current_rank;}async function loadNotifCount() {try {const e = ((await api("GET", "/members/notifications?per_page=100")).notifications || []).filter((e) => !e.is_read).length,t = document.getElementById("notif-badge"),n = document.getElementById("header-notif-badge");
+    e > 0 ? (t.textContent = e, t.classList.remove("hidden"), n.textContent = e, n.classList.remove("hidden")) : (t.classList.add("hidden"), n.classList.add("hidden"));} catch {}}async function loadReservoirCount() {try {const e = await api("GET", "/members/holding-tank"),t = document.getElementById("reservoir-badge");if (!t) return;(e.pending_count || 0) > 0 ? (t.textContent = e.pending_count, t.classList.remove("hidden")) : t.classList.add("hidden");} catch {}}function showPage(e) {window._prevPage = (typeof currentPage !== 'undefined' && currentPage !== e ? currentPage : window._prevPage) || 'wallet';currentPage = e, document.querySelectorAll(".nav-btn").forEach((t) => {t.classList.toggle("active", t.dataset.page === e);});const t = document.getElementById("page-content");t.className = "p-4 md:p-6 fade-in";const n = { dashboard: renderDashboard, team: renderTeam, tree: renderTree, bv: renderBV, commissions: renderCommissions, wallet: renderWallet, withdraw: renderWithdraw, transactions: renderTransactions, packages: renderPackages, license: renderLicenseWithDreamiles, kyc: renderKYC, marketing: renderMarketing, notifications: renderNotifications, profile: window.renderProfile, reservoir: renderReservoir, "cc-wallet": renderCCWallet, "reserve-strategique": renderReserveStrategique, "commissions-faq": renderCommissionsFAQ, support: window.renderSupport, earnings: window.renderEarnings, "member-card": window.renderMemberCard, services: renderServices, campus: showCampusPage, subscription: renderSubscription, "saved-card": renderSavedCard };n[e] ? (n[e](t), setTimeout(_applyMemberMobileFixes, 300)) : t.innerHTML = "<p class=\"text-gray-400\">Page \"".concat(e, "\" non disponible</p>");}function refreshCurrentPage() {const btn = document.getElementById("header-refresh-btn");if (btn) {btn.style.pointerEvents = "none";btn.style.opacity = "0.5";const icon = btn.querySelector("i");if (icon) icon.style.transform = "rotate(360deg)";}showPage(currentPage || "dashboard");setTimeout(() => {if (btn) {btn.style.pointerEvents = "";btn.style.opacity = "";const icon = btn.querySelector("i");if (icon) icon.style.transform = "";}}, 800);} /* ── Mobile responsive fix — appliqué après chaque rendu de page membre ── */
 function _applyMemberMobileFixes() {
   if (window.innerWidth >= 768) return;
   const content = document.getElementById('page-content');
@@ -521,7 +829,7 @@ function openSidebar() {const s = document.getElementById('sidebar'),o = documen
 
 
       t.directActiveCount || 0, "</span></div>\n\n            ").concat(
-      t.nextRankConfig ? "<div class=\"flex justify-between text-sm\"><span class=\"text-gray-400\">Requis prochain rang (".concat(t.nextRankConfig.rank_name || '', ")</span><span class=\"text-blue-400\">").concat(t.nextRankConfig.min_directs || 0, " direct(s) \u2265 ").concat(fmt$(+(t.nextRankConfig.min_monthly_package_value || 0)), "</span></div>") : "", "\n\n            <div class=\"border-t border-dark-600 pt-2 mt-2\">\n\n              <p class=\"text-xs text-gray-500\">Directs avec package valid\xE9 \u2265 au seuil configur\xE9. Valeurs lues depuis la configuration admin.</p>\n\n            </div>\n\n          </div>\n\n        </div>\n\n        <!-- Bloc B : Prime mensuelle de Leadership -->\n\n        <div class=\"stat-card\" style=\"align-self:start\">\n\n          <h3 class=\"font-semibold text-white mb-3 flex items-center gap-2\"><i class=\"fas fa-trophy text-rouge-400\"></i> Prime Mensuelle de Leadership</h3>\n\n          <div class=\"space-y-2\">\n\n            <div class=\"text-xs text-rouge-400 font-semibold uppercase tracking-wider mb-1\">BV Jambe Faible (petite jambe)</div>\n\n            <div class=\"flex justify-between text-sm\"><span class=\"text-gray-400\">Ce mois</span><span class=\"text-rouge-400 font-bold\">").concat(
+      t.nextRankConfig ? "<div class=\"flex justify-between text-sm\"><span class=\"text-gray-400\">Requis prochain rang (".concat(t.nextRankConfig.rank_name || '', ")</span><span class=\"text-blue-400\">").concat(t.nextRankConfig.min_directs || 0, " direct(s) avec package s\xE9lectionn\xE9</span></div>") : "", "\n\n            <div class=\"border-t border-dark-600 pt-2 mt-2\">\n\n              <p class=\"text-xs text-gray-500\">Seuls les packages valid\xE9s et coch\xE9s pour ce rang comptent, sans seuil de prix implicite.</p>\n\n            </div>\n\n          </div>\n\n        </div>\n\n        <!-- Bloc B : Prime mensuelle de Leadership -->\n\n        <div class=\"stat-card\" style=\"align-self:start\">\n\n          <h3 class=\"font-semibold text-white mb-3 flex items-center gap-2\"><i class=\"fas fa-trophy text-rouge-400\"></i> Prime Mensuelle de Leadership</h3>\n\n          <div class=\"space-y-2\">\n\n            <div class=\"text-xs text-rouge-400 font-semibold uppercase tracking-wider mb-1\">BV Jambe Faible (petite jambe)</div>\n\n            <div class=\"flex justify-between text-sm\"><span class=\"text-gray-400\">Ce mois</span><span class=\"text-rouge-400 font-bold\">").concat(
 
 
 
@@ -610,7 +918,56 @@ function openSidebar() {const s = document.getElementById('sidebar'),o = documen
           (e.description || "—").substring(0, 40), "</td>\n\n                <td class=\"font-medium ").concat(
           isCredit ? 'text-green-400' : 'text-red-400', "\">").concat(isCredit ? '+' : '−').concat(fmt$(Math.abs(e.amount ?? 0)), "</td>\n\n                <td class=\"text-gray-500\">").concat(
           fmtDate(e.created_at), "</td>\n\n              </tr>");
-      }).join("") || '<tr><td colspan="4" class="text-center text-gray-500 py-8">Aucune opération pour le moment</td></tr>', "</tbody>\n\n          </table>\n\n        </div>\n\n      </div>\n\n    </div>");
+      }).join("") || '<tr><td colspan="4" class="text-center text-gray-500 py-8">Aucune opération pour le moment</td></tr>', "</tbody>\n\n          </table>\n\n        </div>\n\n      </div>\n\n      <!-- ── Widget LeadX Marketplace ─────────────────────────────────────── -->\n\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden\" id=\"leadx-widget-container\" style=\"display:none\">\n\n        <div class=\"px-6 py-4 border-b border-dark-600 flex items-center justify-between\">\n\n          <div class=\"flex items-center gap-3\">\n\n            <div class=\"w-8 h-8 rounded-lg bg-indigo-500/20 flex items-center justify-center\">\n\n              <i class=\"fas fa-store text-indigo-400 text-sm\"></i>\n\n            </div>\n\n            <div>\n\n              <h3 class=\"font-semibold text-white text-sm\">Marketplace LeadX</h3>\n\n              <p class=\"text-xs text-gray-500\">Vos achats &amp; commissions marketplace</p>\n\n            </div>\n\n          </div>\n\n          <button onclick=\"openLeadXMarketplace()\" id=\"leadx-sso-btn\"\n\n            class=\"flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg transition-all\">\n\n            <i class=\"fas fa-external-link-alt text-[10px]\"></i>\n\n            Accéder à la marketplace\n\n          </button>\n\n        </div>\n\n        <div class=\"p-4\" id=\"leadx-stats-block\">\n\n          <div class=\"grid grid-cols-2 md:grid-cols-4 gap-3\" id=\"leadx-stats-grid\">\n\n            <div class=\"bg-dark-700 rounded-xl p-3 text-center\">\n\n              <div class=\"text-lg font-bold text-white\" id=\"leadx-stat-spent\">—</div>\n\n              <div class=\"text-xs text-gray-500 mt-0.5\">Total dépensé</div>\n\n            </div>\n\n            <div class=\"bg-dark-700 rounded-xl p-3 text-center\">\n\n              <div class=\"text-lg font-bold text-white\" id=\"leadx-stat-orders\">—</div>\n\n              <div class=\"text-xs text-gray-500 mt-0.5\">Commandes</div>\n\n            </div>\n\n            <div class=\"bg-dark-700 rounded-xl p-3 text-center\">\n\n              <div class=\"text-lg font-bold text-green-400\" id=\"leadx-stat-comm\">—</div>\n\n              <div class=\"text-xs text-gray-500 mt-0.5\">Commissions reçues</div>\n\n            </div>\n\n            <div class=\"bg-dark-700 rounded-xl p-3 text-center\">\n\n              <div class=\"text-lg font-bold text-indigo-400\" id=\"leadx-stat-discount\">—</div>\n\n              <div class=\"text-xs text-gray-500 mt-0.5\">Ma remise rang</div>\n\n            </div>\n\n          </div>\n\n        </div>\n\n      </div>\n\n\n\n      <!-- ── Widget STARS Investissement ──────────────────────────────────── -->\n\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden\" id=\"stars-widget-container\" style=\"display:none\">\n\n        <div class=\"px-6 py-4 border-b border-dark-600 flex items-center justify-between\">\n\n          <div class=\"flex items-center gap-3\">\n\n            <div class=\"w-8 h-8 rounded-lg bg-yellow-500/20 flex items-center justify-center\">\n\n              <i class=\"fas fa-star text-yellow-400 text-sm\"></i>\n\n            </div>\n\n            <div>\n\n              <h3 class=\"font-semibold text-white text-sm\">Plateforme STARS</h3>\n\n              <p class=\"text-xs text-gray-500\">Votre espace investissement</p>\n\n            </div>\n\n          </div>\n\n          <button onclick=\"openStarsIframe();\" id=\"stars-sso-btn\"\n\n            class=\"flex items-center gap-2 px-4 py-2 bg-yellow-600 hover:bg-yellow-500 text-white text-xs font-semibold rounded-lg transition-all\">\n\n            <i class=\"fas fa-external-link-alt text-[10px]\"></i>\n\n            Accéder à STARS\n\n          </button>\n\n        </div>\n\n        <div class=\"p-4\">\n\n          <div class=\"grid grid-cols-2 md:grid-cols-3 gap-3\">\n\n            <div class=\"bg-dark-700 rounded-xl p-3 text-center\">\n\n              <div class=\"text-lg font-bold text-white\" id=\"stars-stat-level\">—</div>\n\n              <div class=\"text-xs text-gray-500 mt-0.5\">Mon level</div>\n\n            </div>\n\n            <div class=\"bg-dark-700 rounded-xl p-3 text-center\">\n\n              <div class=\"text-lg font-bold text-yellow-400\" id=\"stars-stat-pack\">—</div>\n\n              <div class=\"text-xs text-gray-500 mt-0.5\">Mon package</div>\n\n            </div>\n\n            <div class=\"bg-dark-700 rounded-xl p-3 text-center\">\n\n              <div class=\"text-lg font-bold text-green-400\" id=\"stars-stat-status\">—</div>\n\n              <div class=\"text-xs text-gray-500 mt-0.5\">Statut</div>\n\n            </div>\n\n          </div>\n\n        </div>\n\n      </div>\n\n    </div>");
+
+  // Charger la config widget LeadX + stats (sans bloquer le dashboard)
+  (async () => {
+    try {
+      // Vérifier si le widget est activé depuis le BackOffice
+      const widgetCfg = await api('GET', '/leadx/widget-config');
+      const widgetEl = document.getElementById('leadx-widget-container');
+      if (!widgetCfg?.leadx_widget_enabled) {
+        // Widget désactivé — rester caché
+        return;
+      }
+      // Widget activé — afficher
+      if (widgetEl) widgetEl.style.display = '';
+
+      const ldxStats = await api('GET', '/leadx/stats');
+      const el = (id) => document.getElementById(id);
+      if (el('leadx-stat-spent')) el('leadx-stat-spent').textContent = fmt$(ldxStats.total_spent_usd || 0);
+      if (el('leadx-stat-orders')) el('leadx-stat-orders').textContent = ldxStats.orders_count || 0;
+      if (el('leadx-stat-comm')) el('leadx-stat-comm').textContent = fmt$(ldxStats.commissions_earned || 0);
+      // Rang → remise (calculée côté client depuis currentMember)
+      const rankDisc = {none:0,Manager:0,Captain:0,Leader:5,Mentor:5,Superviseur:10,Executive:10,President:15,Director:15,Boss:15,Visionary:15};
+      const disc = rankDisc[(currentMember?.current_rank) || 'none'] || 0;
+      if (el('leadx-stat-discount')) el('leadx-stat-discount').textContent = disc + '%';
+    } catch (e) {
+      console.warn('[LeadX widget] Config/Stats non disponibles:', e?.error || e?.message);
+    }
+  })();
+
+  // ── Widget STARS — chargement asynchrone (sans bloquer le dashboard) ──────
+  (async () => {
+    try {
+      const starsCfg = await api('GET', '/stars/widget-config');
+      const starsEl = document.getElementById('stars-widget-container');
+      if (!starsCfg?.stars_widget_enabled) return; // Widget désactivé
+      if (starsEl) starsEl.style.display = '';
+
+      // Afficher les infos membre disponibles localement
+      const el = (id) => document.getElementById(id);
+      if (currentMember) {
+        // Package affiché tel quel (le level sera renseigné par STARS après SSO)
+        const pkgName = currentMember.package_name || currentMember.package_slug || '—';
+        if (el('stars-stat-pack')) el('stars-stat-pack').textContent = pkgName;
+        if (el('stars-stat-status')) el('stars-stat-status').textContent = currentMember.member_status || '—';
+        if (el('stars-stat-level')) el('stars-stat-level').textContent = '—'; // level fourni par STARS après connexion
+      }
+    } catch (e) {
+      console.warn('[STARS widget] Config non disponible:', e?.error || e?.message);
+    }
+  })();
 
 
 
@@ -727,8 +1084,8 @@ function openSidebar() {const s = document.getElementById('sidebar'),o = documen
         e + 77, "\" y=\"").concat(t + 36, "\" text-anchor=\"middle\" fill=\"#4B5563\" font-size=\"20\" font-family=\"sans-serif\">+</text>\n\n          <text x=\"").concat(
         e + 77, "\" y=\"").concat(t + 58, "\" text-anchor=\"middle\" fill=\"#6B7280\" font-size=\"10\" font-family=\"sans-serif\">Position libre</text>\n\n          <text x=\"").concat(
         e + 77, "\" y=\"").concat(t + 72, "\" text-anchor=\"middle\" fill=\"#4B5563\" font-size=\"9\" font-family=\"sans-serif\">Cliquer pour s'inscrire</text>\n\n        </a>")
-      );}return;}const c = e._x + 77,x = e._y;if (null !== i && a.push("<path d=\"".concat(svgBezier(i, l + 108, c, x), "\" stroke=\"#374151\" stroke-width=\"1.5\" fill=\"none\"/>")), null !== d) {const e = "L" === d ? "#60A5FA" : "#34D399";s.push("<text x=\"".concat(c, "\" y=\"").concat(x - 14, "\" text-anchor=\"middle\" fill=\"").concat(e, "\" font-size=\"9\" font-weight=\"700\" font-family=\"sans-serif\">").concat("L" === d ? "G" : "D", "</text>"));}const p = e.in_holding_tank,m = { captain: "#791E15", commander: "#93C5FD", captain: "#67E8F9", leader: "#86EFAC", mentor: "#5EEAD4", superviseur: "#FDE047", executive: "#FDBA74", president: "#FCD34D", director: "#FCA5A5", boss: "#F9A8D4", visionary: "#F59E0B" },u = p ? "#FB923C" : m[e.current_rank] || "#374151",g = p ? "#431407" : "#1F2937",f = "".concat((e.first_name || "?")[0]).concat((e.last_name || "?")[0]).toUpperCase(),b = { captain: "Capt.", commander: "Cmdr.", administrator: "Admin.", manager: "Mgr.", captain: "Capt.", leader: "Leader", mentor: "Mentor", superviseur: "Super.", executive: "Exec.", president: "Prés.", director: "Dir.", boss: "Boss", visionary: "Vision.", membre: "Mbr." }[e.current_rank] || e.current_rank || "",v = m[e.current_rank] || "#9CA3AF";s.push("\n\n    <g class=\"svg-node-member\" title=\"".concat(
-    e.unique_id, "\">\n\n      <rect x=\"").concat(
+      );}return;}const c = e._x + 77,x = e._y;if (null !== i && a.push("<path d=\"".concat(svgBezier(i, l + 108, c, x), "\" stroke=\"#374151\" stroke-width=\"1.5\" fill=\"none\"/>")), null !== d) {const e = "L" === d ? "#60A5FA" : "#34D399";s.push("<text x=\"".concat(c, "\" y=\"").concat(x - 14, "\" text-anchor=\"middle\" fill=\"").concat(e, "\" font-size=\"9\" font-weight=\"700\" font-family=\"sans-serif\">").concat("L" === d ? "G" : "D", "</text>"));}const p = e.in_holding_tank,m = { captain: "#791E15", commander: "#93C5FD", captain: "#67E8F9", leader: "#86EFAC", mentor: "#5EEAD4", superviseur: "#FDE047", executive: "#FDBA74", president: "#FCD34D", director: "#FCA5A5", boss: "#F9A8D4", visionary: "#F59E0B" },u = p ? "#FB923C" : m[e.current_rank] || "#374151",g = p ? "#431407" : "#1F2937",f = "".concat((e.first_name || "?")[0]).concat((e.last_name || "?")[0]).toUpperCase(),b = { captain: "Capt.", commander: "Cmdr.", administrator: "Admin.", manager: "Mgr.", captain: "Capt.", leader: "Leader", mentor: "Mentor", superviseur: "Super.", executive: "Exec.", president: "Prés.", director: "Dir.", boss: "Boss", visionary: "Vision.", membre: "Mbr." }[e.current_rank] || e.current_rank || "",v = m[e.current_rank] || "#9CA3AF";s.push("\n\n    <g class=\"svg-node-member\" role=\"button\" tabindex=\"0\" style=\"cursor:pointer\" onclick=\"if(!window._svgPZ['member-tree']?.dragged)svgNavigateTo('".concat(e.id, "')\" title=\"").concat(
+    e.unique_id, " — ouvrir ce sous-arbre\">\n\n      <rect x=\"").concat(
     e._x, "\" y=\"").concat(x, "\" width=\"154\" height=\"108\" rx=\"12\"\n\n            fill=\"").concat(
     g, "\" stroke=\"").concat(u, "\" stroke-width=\"").concat(p ? 2 : 1.5, "\"/>\n\n      <circle cx=\"").concat(
     c, "\" cy=\"").concat(x + 28, "\" r=\"18\" fill=\"#111827\" stroke=\"").concat(u, "\" stroke-width=\"1.5\"/>\n\n      <text x=\"").concat(
@@ -761,11 +1118,11 @@ function openSidebar() {const s = document.getElementById('sidebar'),o = documen
 
     n, "\n\n      <button onclick=\"svgZoom('").concat(
     t, "',1.25)\" style=\"width:32px;height:32px;background:#1F2937;border:1px solid #374151;border-radius:8px;color:#9CA3AF;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;\" title=\"Zoom +\">+</button>\n\n      <button onclick=\"svgZoom('").concat(
-    t, "',0.8)\"  style=\"width:32px;height:32px;background:#1F2937;border:1px solid #374151;border-radius:8px;color:#9CA3AF;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;\" title=\"Zoom \u2212\">\u2212</button>\n\n      <button onclick=\"svgReset('").concat(
-    t, "')\"     style=\"width:32px;height:32px;background:#1F2937;border:1px solid #374151;border-radius:8px;color:#9CA3AF;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;\" title=\"R\xE9initialiser\">Haut</button>\n\n    </div>\n\n    <div style=\"position:absolute;bottom:12px;left:12px;font-size:10px;color:#6B7280;pointer-events:none;\"><i class=\"fas fa-hand-paper\" style=\"margin-right:4px\"></i>Glisser \xB7 Molette / boutons</div>\n\n  </div>");
+    t, "',0.8)\"  style=\"width:32px;height:32px;background:#1F2937;border:1px solid #374151;border-radius:8px;color:#9CA3AF;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;\" title=\"Zoom \u2212\">\u2212</button>\n\n      <button onclick=\"svgFit('").concat(
+    t, "')\"     style=\"height:32px;padding:0 10px;background:#1F2937;border:1px solid #374151;border-radius:8px;color:#9CA3AF;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;\" title=\"Ajuster tout l'arbre \xE0 l'\xE9cran\">Ajuster</button>\n\n    </div>\n\n    <div style=\"position:absolute;bottom:12px;left:12px;font-size:10px;color:#6B7280;pointer-events:none;\"><i class=\"fas fa-hand-paper\" style=\"margin-right:4px\"></i>Glisser \xB7 Molette / boutons</div>\n\n  </div>");
 
 
-}function svgInitPanZoom(e) {const t = document.getElementById(e + "-vp"),n = document.getElementById(e + "-canvas");if (!t || !n) return;const a = { tx: 0, ty: 0, scale: 1 };function s() {n.style.transform = "translate(".concat(a.tx, "px,").concat(a.ty, "px) scale(").concat(a.scale, ")");}window._svgPZ[e] = a;let r = !1,i = 0,l = 0;t.addEventListener("mousedown", (e) => {0 === e.button && (r = !0, i = e.clientX - a.tx, l = e.clientY - a.ty, t.style.cursor = "grabbing", e.preventDefault());}), window.addEventListener("mousemove", (e) => {r && (a.tx = e.clientX - i, a.ty = e.clientY - l, s());}), window.addEventListener("mouseup", () => {r = !1, t.style.cursor = "grab";});let d = 0,o = 0;t.addEventListener("touchstart", (e) => {1 === e.touches.length && (d = e.touches[0].clientX, o = e.touches[0].clientY);}, { passive: !0 }), t.addEventListener("touchmove", (e) => {1 === e.touches.length && (a.tx += e.touches[0].clientX - d, a.ty += e.touches[0].clientY - o, d = e.touches[0].clientX, o = e.touches[0].clientY, s());}, { passive: !0 }), t.addEventListener("wheel", (e) => {e.preventDefault();const n = t.getBoundingClientRect(),r = e.clientX - n.left,i = e.clientY - n.top,l = e.deltaY > 0 ? .88 : 1.14,d = Math.min(3, Math.max(.15, a.scale * l));a.tx = r - (r - a.tx) * (d / a.scale), a.ty = i - (i - a.ty) * (d / a.scale), a.scale = d, s();}, { passive: !1 });}function svgZoom(e, t) {const n = window._svgPZ[e];if (!n) return;const a = document.getElementById(e + "-vp");if (!a) return;const s = document.getElementById(e + "-canvas"),r = a.getBoundingClientRect(),i = r.width / 2,l = r.height / 2,d = Math.min(3, Math.max(.15, n.scale * t));n.tx = i - (i - n.tx) * (d / n.scale), n.ty = l - (l - n.ty) * (d / n.scale), n.scale = d, s.style.transform = "translate(".concat(n.tx, "px,").concat(n.ty, "px) scale(").concat(n.scale, ")");}function svgReset(e) {const t = window._svgPZ[e];if (!t) return;t.tx = 0, t.ty = 0, t.scale = 1;const n = document.getElementById(e + "-canvas");n && (n.style.transform = "translate(0px,0px) scale(1)");}window._svgPZ = {};let _fullTree = null,_classicRoot = null,_classicFocus = null,_classicNavStack = [];const CLASSIC_DEPTH = 4;function collectAllNodes(e, t = []) {return e ? (t.push(e), collectAllNodes(e.left, t), collectAllNodes(e.right, t), t) : t;}function findNodesByQuery(e) {if (!_fullTree || !e || e.trim().length < 1) return [];const t = e.trim().toLowerCase(),n = collectAllNodes(_fullTree),a = [];for (const e of n) {const n = "".concat(e.first_name || "", " ").concat(e.last_name || "").toLowerCase(),s = (e.unique_id || "").toLowerCase(),r = (e.first_name || "").toLowerCase(),i = (e.last_name || "").toLowerCase();if ((s.includes(t) || n.includes(t) || r.startsWith(t) || i.startsWith(t)) && (a.push(e), a.length >= 8)) break;}return a;}function treeSearchNavigateTo(e) {const t = findNodeById(_fullTree, e);if (!t) return;const n = document.getElementById("tree-search-dropdown"),a = document.getElementById("tree-search-input");if (n && n.classList.add("hidden"), a && (a.value = ""), _classicNavStack.push(_classicFocus), _classicFocus = t, "svg" === getTreeMode()) {const e = document.getElementById("member-tree-wrap");if (!e) return;const n = renderTreeSVG(t);e.innerHTML = svgPanZoomWrapper(n, "member-tree"), svgInitPanZoom("member-tree");} else renderClassicTreeInner();}function renderTreeSearchResults(e) {const t = document.getElementById("tree-search-dropdown");if (!t) return;if (!e || e.trim().length < 1) return void t.classList.add("hidden");const n = findNodesByQuery(e);if (0 === n.length) return t.innerHTML = "\n\n      <div class=\"px-4 py-3 text-sm text-gray-500 flex items-center gap-2\">\n\n        <i class=\"fas fa-search-minus text-gray-600\"></i>\n\n        Aucun r\xE9sultat pour <strong class=\"text-gray-400 ml-1\">\"".concat(
+}function svgInitPanZoom(e) {const t = document.getElementById(e + "-vp"),n = document.getElementById(e + "-canvas");if (!t || !n) return;const a = { tx: 0, ty: 0, scale: 1, dragged: !1 };function s() {n.style.transform = "translate(".concat(a.tx, "px,").concat(a.ty, "px) scale(").concat(a.scale, ")");}window._svgPZ[e] = a;let r = !1,i = 0,l = 0,d = 0,o = 0;t.addEventListener("mousedown", (e) => {0 === e.button && (r = !0, a.dragged = !1, d = e.clientX, o = e.clientY, i = e.clientX - a.tx, l = e.clientY - a.ty, t.style.cursor = "grabbing", e.preventDefault());}), window.addEventListener("mousemove", (e) => {r && (Math.abs(e.clientX - d) + Math.abs(e.clientY - o) > 3 && (a.dragged = !0), a.tx = e.clientX - i, a.ty = e.clientY - l, s());}), window.addEventListener("mouseup", () => {r = !1, t.style.cursor = "grab";});let c = 0,x = 0;t.addEventListener("touchstart", (e) => {1 === e.touches.length && (a.dragged = !1, c = e.touches[0].clientX, x = e.touches[0].clientY);}, { passive: !0 }), t.addEventListener("touchmove", (e) => {1 === e.touches.length && (a.dragged = !0, a.tx += e.touches[0].clientX - c, a.ty += e.touches[0].clientY - x, c = e.touches[0].clientX, x = e.touches[0].clientY, s());}, { passive: !0 }), t.addEventListener("wheel", (e) => {e.preventDefault();const n = t.getBoundingClientRect(),r = e.clientX - n.left,i = e.clientY - n.top,l = e.deltaY > 0 ? .88 : 1.14,d = Math.min(3, Math.max(.05, a.scale * l));a.tx = r - (r - a.tx) * (d / a.scale), a.ty = i - (i - a.ty) * (d / a.scale), a.scale = d, s();}, { passive: !1 });}function svgZoom(e, t) {const n = window._svgPZ[e];if (!n) return;const a = document.getElementById(e + "-vp");if (!a) return;const s = document.getElementById(e + "-canvas"),r = a.getBoundingClientRect(),i = r.width / 2,l = r.height / 2,d = Math.min(3, Math.max(.05, n.scale * t));n.tx = i - (i - n.tx) * (d / n.scale), n.ty = l - (l - n.ty) * (d / n.scale), n.scale = d, s.style.transform = "translate(".concat(n.tx, "px,").concat(n.ty, "px) scale(").concat(n.scale, ")");}function svgReset(e) {const t = window._svgPZ[e];if (!t) return;t.tx = 0, t.ty = 0, t.scale = 1;const n = document.getElementById(e + "-canvas");n && (n.style.transform = "translate(0px,0px) scale(1)");}function svgFit(e) {const t = window._svgPZ[e],n = document.getElementById(e + "-vp"),a = document.getElementById(e + "-canvas"),s = a?.querySelector("svg");if (!t || !n || !a || !s) return;const r = Number(s.getAttribute("width")) + 48,i = Number(s.getAttribute("height")) + 48,l = Math.min(1, Math.max(.05, Math.min((n.clientWidth - 24) / r, (n.clientHeight - 24) / i)));t.scale = l, t.tx = Math.max(0, (n.clientWidth - r * l) / 2), t.ty = 12, a.style.transform = "translate(".concat(t.tx, "px,").concat(t.ty, "px) scale(").concat(t.scale, ")");}window._svgPZ = {};let _fullTree = null,_classicRoot = null,_classicFocus = null,_classicNavStack = [],_svgNavStack = [];const CLASSIC_DEPTH = 4;function collectAllNodes(e, t = []) {return e ? (t.push(e), collectAllNodes(e.left, t), collectAllNodes(e.right, t), t) : t;}function findNodesByQuery(e) {if (!_fullTree || !e || e.trim().length < 1) return [];const t = e.trim().toLowerCase(),n = collectAllNodes(_fullTree),a = [];for (const e of n) {const n = "".concat(e.first_name || "", " ").concat(e.last_name || "").toLowerCase(),s = (e.unique_id || "").toLowerCase(),r = (e.first_name || "").toLowerCase(),i = (e.last_name || "").toLowerCase();if ((s.includes(t) || n.includes(t) || r.startsWith(t) || i.startsWith(t)) && (a.push(e), a.length >= 8)) break;}return a;}function treeSearchNavigateTo(e) {const t = findNodeById(_fullTree, e);if (!t) return;const n = document.getElementById("tree-search-dropdown"),a = document.getElementById("tree-search-input");if (n && n.classList.add("hidden"), a && (a.value = ""), "svg" === getTreeMode()) {_svgNavStack.push({ tree: _fullTree, focus: _classicFocus }), _classicFocus = t;const e = document.getElementById("member-tree-wrap");if (!e) return;renderSvgFocus();} else _classicNavStack.push(_classicFocus), _classicFocus = t, renderClassicTreeInner();}function renderTreeSearchResults(e) {const t = document.getElementById("tree-search-dropdown");if (!t) return;if (!e || e.trim().length < 1) return void t.classList.add("hidden");const n = findNodesByQuery(e);if (0 === n.length) return t.innerHTML = "\n\n      <div class=\"px-4 py-3 text-sm text-gray-500 flex items-center gap-2\">\n\n        <i class=\"fas fa-search-minus text-gray-600\"></i>\n\n        Aucun r\xE9sultat pour <strong class=\"text-gray-400 ml-1\">\"".concat(
 
 
     e, "\"</strong>\n\n      </div>"),
@@ -790,7 +1147,7 @@ function openSidebar() {const s = document.getElementById('sidebar'),o = documen
 
 
       rankBadge(e.current_rank), "</div>\n\n    </div>");
-  }).join(""), t.classList.remove("hidden");}function initTreeSearch() {const e = document.getElementById("tree-search-input"),t = document.getElementById("tree-search-dropdown");e && t && (e.addEventListener("input", (e) => renderTreeSearchResults(e.target.value)), e.addEventListener("focus", (e) => {e.target.value && renderTreeSearchResults(e.target.value);}), e.addEventListener("blur", () => setTimeout(() => t.classList.add("hidden"), 150)), e.addEventListener("keydown", (n) => {if ("Escape" === n.key && (t.classList.add("hidden"), e.blur()), "Enter" === n.key) {const e = t.querySelector(".tree-search-result");e && e.click();}}), document.addEventListener("keydown", (t) => {"/" !== t.key || document.activeElement === e || ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) || (t.preventDefault(), e.focus());}));}function findNodeById(e, t) {return e ? e.id === t ? e : findNodeById(e.left, t) || findNodeById(e.right, t) : null;}async function classicNavigateTo(e) {const t = findNodeById(_fullTree, e);if (t && (t.left || t.right)) {_classicNavStack.push(_classicFocus);_classicFocus = t;renderClassicTreeInner();return;}// Nœud en limite de profondeur → recharger depuis l'API à partir de ce nœud
+  }).join(""), t.classList.remove("hidden");}function initTreeSearch() {const e = document.getElementById("tree-search-input"),t = document.getElementById("tree-search-dropdown");e && t && (e.addEventListener("input", (e) => renderTreeSearchResults(e.target.value)), e.addEventListener("focus", (e) => {e.target.value && renderTreeSearchResults(e.target.value);}), e.addEventListener("blur", () => setTimeout(() => t.classList.add("hidden"), 150)), e.addEventListener("keydown", (n) => {if ("Escape" === n.key && (t.classList.add("hidden"), e.blur()), "Enter" === n.key) {const e = t.querySelector(".tree-search-result");e && e.click();}}), document.addEventListener("keydown", (t) => {"/" !== t.key || document.activeElement === e || ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) || (t.preventDefault(), e.focus());}));}function findNodeById(e, t) {return e ? e.id === t ? e : findNodeById(e.left, t) || findNodeById(e.right, t) : null;}function svgNavigationControls() {return '<button onclick="svgGoHome()" style="height:32px;padding:0 10px;background:#1F2937;border:1px solid #374151;border-radius:8px;color:#9CA3AF;font-size:11px;cursor:pointer" title="Revenir à la racine">Racine</button><button onclick="svgGoBack()" style="height:32px;padding:0 10px;background:#1F2937;border:1px solid #374151;border-radius:8px;color:#9CA3AF;font-size:11px;cursor:pointer" title="Remonter d’un niveau">Remonter</button>';}function renderSvgFocus() {const e = document.getElementById("member-tree-wrap"),t = _classicFocus || _fullTree;if (!e || !t) return;const n = renderTreeSVG(t);e.innerHTML = svgPanZoomWrapper(n, "member-tree", svgNavigationControls()), svgInitPanZoom("member-tree"), requestAnimationFrame(() => svgFit("member-tree"));}async function svgNavigateTo(e) {const t = findNodeById(_fullTree, e);if (t?.id === _classicFocus?.id) return;if (t && (t.left || t.right)) return _svgNavStack.push({ tree: _fullTree, focus: _classicFocus }), _classicFocus = t, void renderSvgFocus();const n = document.getElementById("member-tree-wrap");n && (n.innerHTML = '<div class="flex justify-center py-16"><div class="loader"></div></div>');try {const t = await api("GET", "/members/tree?depth=12&root=" + e);if (t.tree) {_svgNavStack.push({ tree: _fullTree, focus: _classicFocus }), _fullTree = t.tree, _classicFocus = t.tree, renderSvgFocus();}} catch (e) {n && (n.innerHTML = '<div class="text-red-400 p-4">Erreur chargement arbre</div>');}}function svgGoBack() {if (0 === _svgNavStack.length) return;const e = _svgNavStack.pop();_fullTree = e.tree, _classicFocus = e.focus, renderSvgFocus();}function svgGoHome() {_svgNavStack = [], _classicFocus = _classicRoot, _fullTree = _classicRoot, renderSvgFocus();}async function classicNavigateTo(e) {const t = findNodeById(_fullTree, e);if (t && (t.left || t.right)) {_classicNavStack.push(_classicFocus);_classicFocus = t;renderClassicTreeInner();return;}// Nœud en limite de profondeur → recharger depuis l'API à partir de ce nœud
 const wrap = document.getElementById("member-tree-wrap");if (wrap) wrap.innerHTML = '<div class="flex justify-center py-16"><div class="loader"></div></div>';try {const s = await api("GET", "/members/tree?depth=12&root=" + e);if (s.tree) {const prev = _classicFocus || _classicRoot;_classicNavStack.push(prev);_fullTree = s.tree;_classicRoot = s.tree;_classicFocus = s.tree;renderClassicTreeInner();}} catch(err) {if (wrap) wrap.innerHTML = '<div class="text-red-400 p-4">Erreur chargement arbre</div>';}}function classicGoBack() {0 !== _classicNavStack.length && (_classicFocus = _classicNavStack.pop(), renderClassicTreeInner());}function classicGoHome() {_classicNavStack = [], _classicFocus = _classicRoot, renderClassicTreeInner();}function renderClassicNode(e, t, n = !1) {if (!e) return "";
 // Nœud ROOT système : affichage spécial non-cliquable
 if (e.unique_id === "ROOT") {const rootCard = '<div class="tree-node-card cursor-default border-dark-500 opacity-70"><div class="w-9 h-9 rounded-full bg-dark-900 flex items-center justify-center mx-auto mb-2 text-xs font-bold text-gray-500 border border-dark-600"><i class="fas fa-network-wired text-gray-600"></i></div><div class="text-xs font-semibold text-gray-400 truncate">Réseau</div><div class="text-[10px] text-gray-600 font-mono">ROOT</div></div>';if (t >= 4) return '<div class="tree-node">'+rootCard+'</div>';const childrenHTML='<div class="tree-children"><div class="flex flex-col items-center"><div class="text-[10px] text-blue-400 mb-1 font-medium">Gauche</div>'+(e.left?renderClassicNode(e.left,t+1):'<div class="tree-node"><div class="tree-node-card empty opacity-30"><div class="text-gray-600 text-[10px]">—</div></div></div>')+'</div><div class="flex flex-col items-center"><div class="text-[10px] text-green-400 mb-1 font-medium">Droite</div>'+(e.right?renderClassicNode(e.right,t+1):'<div class="tree-node"><div class="tree-node-card empty opacity-30"><div class="text-gray-600 text-[10px]">—</div></div></div>')+'</div></div>';return '<div class="tree-node"><div class="tree-node-wrap">'+rootCard+childrenHTML+'</div></div>';}
@@ -856,7 +1213,7 @@ const a = n,s = e.in_holding_tank ? '<div class="text-[9px] text-orange-400 mt-0
 
 
     a, "\n\n      <span class=\"text-rouge-400 font-semibold text-xs\">").concat(
-    _classicFocus.first_name, " ").concat(_classicFocus.last_name, "</span>\n\n    </div>\n\n    <span class=\"text-[10px] text-gray-600 hidden sm:block\">\n\n      <i class=\"fas fa-hand-pointer mr-1\"></i>Cliquer un membre pour descendre\n\n    </span>\n\n  </div>\n\n\n\n  <!-- Arbre HTML -->\n\n  <div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 overflow-x-auto\">\n\n    <div class=\"flex justify-center\">\n\n      <div class=\"inline-flex flex-col items-center text-center\">\n\n        ").concat(
+    _classicFocus.first_name, " ").concat(_classicFocus.last_name, "</span>\n\n    </div>\n\n    <span class=\"text-[10px] text-gray-600 hidden sm:block\">\n\n      <i class=\"fas fa-hand-pointer mr-1\"></i>Cliquer un membre pour descendre\n\n    </span>\n\n  </div>\n\n\n\n  <!-- Arbre HTML -->\n\n  <div id=\"member-classic-scroll\" class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 overflow-x-auto\">\n\n    <div class=\"flex justify-center\" style=\"width:max-content;min-width:100%;\">\n\n      <div class=\"inline-flex flex-col items-center text-center\">\n\n        ").concat(
 
 
 
@@ -867,11 +1224,11 @@ const a = n,s = e.in_holding_tank ? '<div class="text-[9px] text-orange-400 mt-0
 
 
 
-    renderClassicNode(_classicFocus, 0, !0), "\n\n      </div>\n\n    </div>\n\n  </div>");
+    renderClassicNode(_classicFocus, 0, !0), "\n\n      </div>\n\n    </div>\n\n  </div>"), requestAnimationFrame(() => {const t = document.getElementById("member-classic-scroll");t && (t.scrollLeft = Math.max(0, (t.scrollWidth - t.clientWidth) / 2));});
 
 
-}function getTreeMode() {return localStorage.getItem("tree_mode") || "classic";}function setTreeMode(e) {localStorage.setItem("tree_mode", e);}function toggleTreeMode() {const e = "classic" === getTreeMode() ? "svg" : "classic";setTreeMode(e), _renderTreeWithMode(e), _updateTreeToggleBtn(e);}function _updateTreeToggleBtn(e) {const t = document.getElementById("tree-toggle-btn");t && ("classic" === e ? (t.innerHTML = '<i class="fas fa-diagram-project mr-1.5"></i>Vue SVG', t.title = "Passer en vue SVG (pan/zoom)") : (t.innerHTML = '<i class="fas fa-sitemap mr-1.5"></i>Vue Classique', t.title = "Passer en vue classique (navigation par clic)"));}function _renderTreeWithMode(e) {if (_fullTree) if ("classic" === e) _classicFocus || (_classicFocus = _classicRoot, _classicNavStack = []), renderClassicTreeInner();else {const e = document.getElementById("member-tree-wrap");if (!e) return;e.innerHTML = "";const t = renderTreeSVG(_fullTree);e.innerHTML = svgPanZoomWrapper(t, "member-tree"), svgInitPanZoom("member-tree");}}async function renderTree(e) {const t = getTreeMode();e.innerHTML = '\n  <div class="space-y-3">\n    \x3c!-- Header : titre + recherche + toggle --\x3e\n    <div class="flex items-center gap-3 flex-wrap">\n      <h2 class="text-xl font-bold flex-shrink-0">Arbre Binaire</h2>\n\n      \x3c!-- Barre de recherche premium --\x3e\n      <div class="relative flex-1 min-w-[200px] max-w-sm" id="tree-search-box">\n        <div class="relative">\n          <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-xs pointer-events-none"></i>\n          <input id="tree-search-input" type="text" autocomplete="off"\n            placeholder="Rechercher… ID, prénom ou nom"\n            class="w-full bg-dark-800 border border-dark-500 text-gray-200 text-sm rounded-xl\n                   pl-8 pr-8 py-1.5 focus:outline-none focus:ring-0/60 focus:ring-1\n                   focus:ring-gold-500/20 placeholder-gray-600 transition">\n          <kbd class="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-gray-600\n                      bg-dark-700 border border-dark-500 rounded px-1 py-0.5 font-mono\n                      pointer-events-none select-none hidden sm:block">/</kbd>\n        </div>\n        \x3c!-- Dropdown résultats --\x3e\n        <div id="tree-search-dropdown"\n             class="hidden absolute z-50 left-0 right-0 top-full mt-1.5\n                    bg-dark-800 border border-dark-500/80 rounded-xl shadow-2xl\n                    overflow-hidden max-h-72 overflow-y-auto">\n        </div>\n      </div>\n\n      \x3c!-- Bouton toggle vue --\x3e\n      <button id="tree-toggle-btn"\n        onclick="toggleTreeMode()"\n        class="flex items-center gap-1.5 px-3 py-1.5 bg-dark-700 border border-dark-500 text-gray-300\n               hover:bg-dark-600 hover:text-white rounded-xl text-xs font-medium transition flex-shrink-0">\n      </button>\n    </div>\n\n    <div id="member-tree-wrap">\n      <div class="flex justify-center py-16"><div class="loader"></div></div>\n    </div>\n  </div>', _updateTreeToggleBtn(t);
-  try {const e = await api("GET", "/members/tree?depth=12");if (!e.tree) return void (document.getElementById("member-tree-wrap").innerHTML = '\n        <div class="bg-dark-800 rounded-2xl border border-dark-600 p-10 text-center text-gray-400">\n          <i class="fas fa-tree text-4xl text-gray-600 mb-4 block"></i>\n          Vous n\'êtes pas encore placé dans l\'arbre binaire.\n        </div>');_fullTree = e.tree, _classicRoot = e.tree, _classicFocus = e.tree, _classicNavStack = [], initTreeSearch(), _renderTreeWithMode(t);} catch (e) {document.getElementById("member-tree-wrap").innerHTML = "<div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 text-red-400\">Erreur : ".concat(e.error || e.message, "</div>");}}async function renderBV(e, page, perPage) {page = page || window._bvPage || 1;perPage = perPage || window._bvPerPage || 25;window._bvPage = page;window._bvPerPage = perPage;e.innerHTML = '<div class="space-y-4"><h2 class="text-xl font-bold">Journal BV</h2><div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden"><div id="bv-table"></div></div></div>';try {const d = await api("GET", "/members/bv-journal?page=".concat(page, "&per_page=").concat(perPage));function bvBadge(v) {var lbl = { personal: "Personnel", propagated: "Propag\u00e9", fast_start_contribution: "Fast Start" };var col = { personal: "bg-emerald-500/20 text-emerald-400", propagated: "bg-blue-500/20 text-blue-400", fast_start_contribution: "bg-orange-500/20 text-orange-400" };return '<span class="text-xs px-2 py-0.5 rounded-full ' + (col[v] || "bg-gray-500/20 text-gray-400") + '">' + (lbl[v] || v) + "</span>";}function srcRank(r) {return r && r !== "none" ? rankBadge(r) : '<span class="text-gray-600 text-xs">—</span>';}function bvCell(v, cls) {return v != null ? '<span class="' + cls + ' font-semibold">' + fmtBV(v) + "</span>" : '<span class="text-gray-600">—</span>';}var rows = (d.logs || []).map(function (l) {var src = l.first_name ? '<div class="font-medium text-sm text-white">' + l.first_name + " " + l.last_name + '</div><div class="text-xs text-rouge-400/70 font-mono">' + l.source_unique_id + "</div>" : '<span class="text-gray-600">—</span>';
+}function getTreeMode() {return localStorage.getItem("tree_mode") || "classic";}function setTreeMode(e) {localStorage.setItem("tree_mode", e);}function toggleTreeMode() {const e = "classic" === getTreeMode() ? "svg" : "classic";setTreeMode(e), _renderTreeWithMode(e), _updateTreeToggleBtn(e);}function _updateTreeToggleBtn(e) {const t = document.getElementById("tree-toggle-btn");t && ("classic" === e ? (t.innerHTML = '<i class="fas fa-diagram-project mr-1.5"></i>Vue SVG', t.title = "Passer en vue SVG (pan/zoom)") : (t.innerHTML = '<i class="fas fa-sitemap mr-1.5"></i>Vue Classique', t.title = "Passer en vue classique (navigation par clic)"));}function _renderTreeWithMode(e) {if (_fullTree) if ("classic" === e) _classicFocus || (_classicFocus = _classicRoot, _classicNavStack = []), renderClassicTreeInner();else renderSvgFocus();}async function renderTree(e) {const t = getTreeMode();e.innerHTML = '\n  <div class="space-y-3">\n    \x3c!-- Header : titre + recherche + toggle --\x3e\n    <div class="flex items-center gap-3 flex-wrap">\n      <h2 class="text-xl font-bold flex-shrink-0">Arbre Binaire</h2>\n\n      \x3c!-- Barre de recherche premium --\x3e\n      <div class="relative flex-1 min-w-[200px] max-w-sm" id="tree-search-box">\n        <div class="relative">\n          <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 text-xs pointer-events-none"></i>\n          <input id="tree-search-input" type="text" autocomplete="off"\n            placeholder="Rechercher… ID, prénom ou nom"\n            class="w-full bg-dark-800 border border-dark-500 text-gray-200 text-sm rounded-xl\n                   pl-8 pr-8 py-1.5 focus:outline-none focus:ring-0/60 focus:ring-1\n                   focus:ring-gold-500/20 placeholder-gray-600 transition">\n          <kbd class="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-gray-600\n                      bg-dark-700 border border-dark-500 rounded px-1 py-0.5 font-mono\n                      pointer-events-none select-none hidden sm:block">/</kbd>\n        </div>\n        \x3c!-- Dropdown résultats --\x3e\n        <div id="tree-search-dropdown"\n             class="hidden absolute z-50 left-0 right-0 top-full mt-1.5\n                    bg-dark-800 border border-dark-500/80 rounded-xl shadow-2xl\n                    overflow-hidden max-h-72 overflow-y-auto">\n        </div>\n      </div>\n\n      \x3c!-- Bouton toggle vue --\x3e\n      <button id="tree-toggle-btn"\n        onclick="toggleTreeMode()"\n        class="flex items-center gap-1.5 px-3 py-1.5 bg-dark-700 border border-dark-500 text-gray-300\n               hover:bg-dark-600 hover:text-white rounded-xl text-xs font-medium transition flex-shrink-0">\n      </button>\n    </div>\n\n    <div id="member-tree-wrap">\n      <div class="flex justify-center py-16"><div class="loader"></div></div>\n    </div>\n  </div>', _updateTreeToggleBtn(t);
+  try {const e = await api("GET", "/members/tree?depth=12");if (!e.tree) return void (document.getElementById("member-tree-wrap").innerHTML = '\n        <div class="bg-dark-800 rounded-2xl border border-dark-600 p-10 text-center text-gray-400">\n          <i class="fas fa-tree text-4xl text-gray-600 mb-4 block"></i>\n          Vous n\'êtes pas encore placé dans l\'arbre binaire.\n        </div>');_fullTree = e.tree, _classicRoot = e.tree, _classicFocus = e.tree, _classicNavStack = [], _svgNavStack = [], initTreeSearch(), _renderTreeWithMode(t);} catch (e) {document.getElementById("member-tree-wrap").innerHTML = "<div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 text-red-400\">Erreur : ".concat(e.error || e.message, "</div>");}}async function renderBV(e, page, perPage) {page = page || window._bvPage || 1;perPage = perPage || window._bvPerPage || 25;window._bvPage = page;window._bvPerPage = perPage;e.innerHTML = '<div class="space-y-4"><h2 class="text-xl font-bold">Journal BV</h2><div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden"><div id="bv-table"></div></div></div>';try {const d = await api("GET", "/members/bv-journal?page=".concat(page, "&per_page=").concat(perPage));function bvBadge(v) {var lbl = { personal: "Personnel", propagated: "Propag\u00e9", fast_start_contribution: "Fast Start" };var col = { personal: "bg-emerald-500/20 text-emerald-400", propagated: "bg-blue-500/20 text-blue-400", fast_start_contribution: "bg-orange-500/20 text-orange-400" };return '<span class="text-xs px-2 py-0.5 rounded-full ' + (col[v] || "bg-gray-500/20 text-gray-400") + '">' + (lbl[v] || v) + "</span>";}function srcRank(r) {return r && r !== "none" ? rankBadge(r) : '<span class="text-gray-600 text-xs">—</span>';}function bvCell(v, cls) {return v != null ? '<span class="' + cls + ' font-semibold">' + fmtBV(v) + "</span>" : '<span class="text-gray-600">—</span>';}var rows = (d.logs || []).map(function (l) {var src = l.first_name ? '<div class="font-medium text-sm text-white">' + l.first_name + " " + l.last_name + '</div><div class="text-xs text-rouge-400/70 font-mono">' + l.source_unique_id + "</div>" : '<span class="text-gray-600">—</span>';
       return "<tr>" + "<td>" + bvBadge(l.bv_type) + "</td>" + "<td class=\"text-rouge-400 font-bold\">" + fmtBV(l.bv_amount) + "</td>" + "<td>" + src + "</td>" + "<td>" + srcRank(l.source_rank) + "</td>" + "<td>" + bvCell(l.source_left_bv, "text-blue-400") + "</td>" + "<td>" + bvCell(l.source_right_bv, "text-green-400") + "</td>" + "<td class=\"text-gray-400\">" + (l.period || "—") + "</td>" + "<td class=\"text-gray-500 text-xs\">" + fmtDate(l.created_at) + "</td>" + "</tr>";}).join("") || '<tr><td colspan="8" class="text-center text-gray-500 py-8">Aucun BV enregistr\u00e9</td></tr>';document.getElementById("bv-table").innerHTML = '<div class="overflow-x-auto"><table class="data-table"><thead><tr>' + '<th>Type</th><th>Montant BV</th><th>Source</th><th>Rang</th>' + '<th class="text-blue-400"><i class="fas fa-arrow-left mr-1"></i>BV Gauche</th>' + '<th class="text-green-400"><i class="fas fa-arrow-right mr-1"></i>BV Droite</th>' + '<th>P\u00e9riode</th><th>Date</th>' + '</tr></thead><tbody>' + rows + '</tbody></table></div>' + '<div class="px-6 py-3 text-sm text-gray-500 border-t border-dark-600">' + (d.total || 0) + ' entr\u00e9e(s)</div>' + '<div id="bv-pagination" class="px-6 py-3 border-t border-dark-600"></div>';renderPagination("bv-pagination", d.total || 0, page, perPage, "(function(p){renderBV(document.getElementById('page-content'),p,window._bvPerPage)})", "(function(pp,p){renderBV(document.getElementById('page-content'),p,pp)})");} catch (err) {e.innerHTML = '<div class="p-4 text-red-400">Erreur : ' + (err.error || err.message || "Inconnue") + "</div>";}}async function renderCommissions(e, page, perPage) {
   page = page || window._commPage || 1;
   perPage = perPage || window._commPerPage || 25;
@@ -1687,6 +2044,47 @@ async function showCommissionCalendar(pweId) {
   }
 }
 
+async function renderDreamilesStore(container){
+  container.innerHTML='<div class="flex justify-center py-6"><div class="loader"></div></div>';
+  try{
+    const data=await api('GET','/members/dreamiles/store');
+    const offers=data.offers||[],balance=Number(data.wallet?.balance||0);
+    if(!offers.length){container.innerHTML='<div class="bg-dark-800 border border-dark-600 rounded-2xl p-5"><h3 class="font-semibold text-white"><i class="fas fa-store text-yellow-400 mr-2"></i>Boutique DreamMiles</h3><p class="text-sm text-gray-500 mt-2">Aucun produit n’est actuellement proposé en DreamMiles.</p></div>';return;}
+    container.innerHTML=`<div class="bg-dark-800 border border-yellow-500/20 rounded-2xl p-5"><div class="flex items-center justify-between gap-3 mb-4"><div><h3 class="font-semibold text-white"><i class="fas fa-store text-yellow-400 mr-2"></i>Boutique DreamMiles</h3><p class="text-xs text-gray-500 mt-1">Chaque produit possède son propre taux DreamMiles. Le montant final est recalculé lors de l’achat.</p></div><div class="text-right"><div class="text-xs text-gray-500">Disponible</div><div class="font-bold text-yellow-400">${balance.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} DM</div></div></div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${offers.map(o=>{const cost=Number(o.cost||0),can=balance>=cost;return `<article class="bg-dark-700 border border-dark-600 rounded-xl p-4"><div class="flex items-start justify-between gap-2"><div><div class="font-medium text-white">${o.title}</div><div class="text-xs text-gray-500 mt-1">${o.target_type==='license'?'Licence':'Package'} · ${Number(o.reference_price||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} USD · 1 USD = ${Number(o.rate_per_usd||0).toLocaleString('fr-FR',{maximumFractionDigits:3})} DM</div></div><div class="font-bold text-yellow-400 whitespace-nowrap">${cost.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} DM</div></div><button class="mt-3 w-full py-2 rounded-lg text-sm font-semibold ${can?'bg-yellow-500 text-dark-900 hover:bg-yellow-400':'bg-dark-600 text-gray-500 cursor-not-allowed'}" ${can?'': 'disabled'} onclick="buyDreamilesOffer('${o.id.replace(/'/g,"\\'")}','${o.title.replace(/'/g,"\\'")}',${cost})">${can?'Acheter avec mes DreamMiles':'Solde insuffisant'}</button></article>`;}).join('')}</div></div>`;
+  }catch(error){container.innerHTML='<div class="text-sm text-red-400">'+(error.error||error.message||'Boutique indisponible')+'</div>';}
+}
+async function buyDreamilesOffer(offerId,title,cost,returnPage='packages'){
+  if(!confirm(`Acheter ${title} pour ${Number(cost).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} DreamMiles ?`))return;
+  const storageKey='dm-store-key:'+offerId;let key=sessionStorage.getItem(storageKey);
+  if(!key){key='member-'+(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));sessionStorage.setItem(storageKey,key);}
+  try{await api('POST','/members/dreamiles/store/purchase',{offer_id:offerId,idempotency_key:key});sessionStorage.removeItem(storageKey);showToast('Achat DreamMiles confirmé');showPage(returnPage);}
+  catch(error){if(error.code!=='FULFILLMENT_REVIEW')sessionStorage.removeItem(storageKey);showToast(error.error||error.message||'Achat impossible','error');}
+}
+function dreamilesPackageButton(pkg){
+  const offer=window._dreamilesOfferMap?.get('package:'+pkg.id);if(!offer)return '';
+  const balance=Number(window._dreamilesBalance||0),cost=Number(offer.cost||0),can=balance>=cost;
+  return `<button ${can?'':'disabled'} onclick="buyDreamilesOffer('${offer.id}','${String(offer.title).replace(/'/g,"\\'")}',${cost},'packages')" class="w-full mt-2 py-3 rounded-xl font-bold text-sm ${can?'bg-yellow-500 text-dark-900 hover:bg-yellow-400':'bg-dark-600 text-gray-500 cursor-not-allowed'}"><i class="fas fa-gem mr-2"></i>${can?'Acheter avec mes DreamMiles — '+cost.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' DM':'DreamMiles insuffisants — '+cost.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' DM'}</button>`;
+}
+function dreamilesWizardTarget(data){
+  if(data?.licenseOnly)return {target_type:'license',target_id:'finstrategia'};
+  if(data?.pkgId&&!data.isUpgrade&&!data.addLicense&&!data.isTopup&&!data.isCoursePayment&&!data.isPhysicalCard)return {target_type:'package',target_id:String(data.pkgId)};
+  return null;
+}
+function dreamilesWizardOffer(store,data){
+  const target=dreamilesWizardTarget(data);if(!target)return null;
+  return (store?.offers||[]).find(o=>o.target_type===target.target_type&&String(o.target_id)===target.target_id)||null;
+}
+function dreamilesWizardPaymentButton(store,data){
+  const offer=dreamilesWizardOffer(store,data);if(!offer)return '';
+  const cost=Number(offer.cost),balance=Number(store?.wallet?.balance||0),rate=Number(offer.rate_per_usd||0);
+  if(!Number.isFinite(cost)||cost<=0||!Number.isFinite(balance)||balance<0)return '';
+  const can=balance>=cost,fmt=value=>value.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const rateText=rate>0?` · 1 USD = ${rate.toLocaleString('fr-FR',{maximumFractionDigits:3})} DM`:'';
+  if(can)return `<button id="dreamiles-payment-option" onclick="wizardSelectDreamiles()" class="w-full border-2 border-yellow-500/50 rounded-xl p-4 text-left hover:border-yellow-400 transition flex items-center gap-4 bg-yellow-900/10"><i class="fas fa-gem text-yellow-400 text-2xl w-8 text-center"></i><div class="flex-1"><div class="font-bold text-white">DreamMiles</div><div class="text-xs text-gray-400">Coût : <span class="text-yellow-400 font-semibold">${fmt(cost)} DM</span> · Solde : ${fmt(balance)} DM${rateText}</div></div><span class="ml-auto text-[9px] bg-yellow-500/20 text-yellow-400 border border-yellow-500/30 px-2 py-0.5 rounded-full font-semibold whitespace-nowrap">Immédiat</span></button>`;
+  const missing=Math.max(0,cost-balance);
+  return `<div id="dreamiles-payment-option" class="w-full border-2 border-dark-600 rounded-xl p-4 flex items-center gap-4 opacity-60 cursor-not-allowed"><i class="fas fa-gem text-gray-500 text-2xl w-8 text-center"></i><div class="flex-1"><div class="font-bold text-gray-400">DreamMiles</div><div class="text-xs text-gray-500">Solde insuffisant : <span class="text-red-400 font-semibold">${fmt(balance)} DM</span> / ${fmt(cost)} DM requis${rateText}</div><div class="text-xs text-orange-400 mt-0.5">Il manque <strong>${fmt(missing)} DM</strong></div></div></div>`;
+}
+async function renderLicenseWithDreamiles(container){await renderLicense(container);}
 async function renderWallet(e) {e.innerHTML = '<div class="flex items-center justify-center py-16"><div class="loader"></div></div>';try {const t = await api("GET", "/members/wallet"),n = t.wallet,a = t.member,s = t.pendingWithdrawals || [];const _wdCfg = t.withdrawalConfig || {};const i = _wdCfg.is_today_allowed || false;const o = _wdCfg.next_allowed_date ? new Date(_wdCfg.next_allowed_date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) : _wdCfg.allowed_days_labels && _wdCfg.allowed_days_labels.length ? _wdCfg.allowed_days_labels.join(", ") : "—",c = (e) => ({ pending: '<span class="text-xs bg-yellow-500/20 text-yellow-400 px-2 py-0.5 rounded-full">En attente</span>', processing: '<span class="text-xs bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full">En cours</span>', completed: '<span class="text-xs bg-green-500/20 text-green-400 px-2 py-0.5 rounded-full">Complété</span>', rejected: '<span class="text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full">Rejeté</span>' })[e] || "<span class=\"text-xs bg-gray-500/20 text-gray-400 px-2 py-0.5 rounded-full\">".concat(e, "</span>"),x = t.pendingWallet || {},p = x.total || 0,m = x.entries || [],u = x.nextEligible || null;let g = null;try {g = await api("GET", "/members/dreamiles");} catch (e) {}const f = g?.wallet?.dreamiles || 0,b = g?.credited_this_month || 0,v = t.ccBalance || { total: 0, available: 0, held: 0 },y = v.total || 0,h = (n?.balance || 0) + p + y + (a?.reserve_strategique || 0);e.innerHTML = "\n\n    <div class=\"space-y-6\">\n\n\n\n      <!-- En-t\xEAte -->\n\n      <div class=\"flex items-center justify-between\">\n\n        <div>\n\n          <h2 class=\"text-xl font-bold text-white\">Mon Portefeuille</h2>\n\n          <p class=\"text-xs text-gray-500 mt-0.5\">Cliquez sur un wallet pour voir l'historique des mouvements</p>\n\n        </div>\n\n        <div class=\"text-right\">\n\n          <div class=\"text-xs text-gray-500\">Patrimoine total</div>\n\n          <div class=\"text-2xl font-bold text-white\">".concat(
 
 
@@ -1827,7 +2225,7 @@ async function renderWallet(e) {e.innerHTML = '<div class="flex items-center jus
 
 
 
-      DREAMILES_LOGO_SM, "\n\n              </div>\n\n              <div>\n\n                <div class=\"text-sm font-medium text-white\">Wallet Luxia</div>\n\n                <div class=\"text-xs text-yellow-500/70\">Dreamiles \xB7 valables 24 mois</div>\n\n              </div>\n\n            </div>\n\n            <i class=\"fas fa-chevron-right text-gray-600 text-xs\"></i>\n\n          </div>\n\n          <div class=\"flex items-baseline gap-2\">\n\n            <div class=\"text-3xl font-bold text-yellow-400\">").concat(
+      DREAMILES_LOGO_SM, "\n\n              </div>\n\n              <div>\n\n                <div class=\"text-sm font-medium text-white\">Wallet Luxia</div>\n\n                <div class=\"text-xs text-yellow-500/70\">").concat(g?.program === "new_members_decimal" ? "DreamMiles acquis · deux décimales" : "Dreamiles \xB7 valables 24 mois", "</div>\n\n              </div>\n\n            </div>\n\n            <i class=\"fas fa-chevron-right text-gray-600 text-xs\"></i>\n\n          </div>\n\n          <div class=\"flex items-baseline gap-2\">\n\n            <div class=\"text-3xl font-bold text-yellow-400\">").concat(
 
 
 
@@ -1837,10 +2235,10 @@ async function renderWallet(e) {e.innerHTML = '<div class="flex items-center jus
 
 
 
-      f.toLocaleString(), "</div>\n\n            ").concat(
-      DREAMILES_LOGO_SM, "\n\n          </div>\n\n          <div class=\"text-xs text-gray-500 mt-1\">\u2248 ").concat(
+      (g?.program === "new_members_decimal" ? f.toLocaleString("fr-FR", {minimumFractionDigits:2,maximumFractionDigits:2}) : f.toLocaleString()), "</div>\n\n            ").concat(
+      DREAMILES_LOGO_SM, "\n\n          </div>\n\n          <div class=\"text-xs text-gray-500 mt-1\">").concat(
 
-      fmt$(f), " disponibles \xB7 1 DRM = 1$</div>\n\n          ").concat(
+      (g?.program === "new_members_decimal" ? "DreamMiles acquis — valeur selon le service" : "\u2248 " + fmt$(f) + " disponibles \xB7 1 DRM = 1$"), "</div>\n\n          ").concat(
       b > 0 ? "<div class=\"text-xs text-yellow-400/70 mt-1\"><i class=\"fas fa-plus-circle mr-1\"></i>+".concat(b.toLocaleString(), " ce mois</div>") : "", "\n\n        </div>\n\n\n\n        <!-- W6 \u2014 Vue Globale (non cliquable) -->\n\n        <div class=\"stat-card border-dark-500\">\n\n          <div class=\"flex items-center gap-2 mb-3\">\n\n            <div class=\"w-8 h-8 rounded-lg bg-gray-500/20 flex items-center justify-center\">\n\n              <i class=\"fas fa-chart-pie text-gray-400 text-sm\"></i>\n\n            </div>\n\n            <div>\n\n              <div class=\"text-sm font-medium text-white\">Vue Globale</div>\n\n              <div class=\"text-xs text-gray-500\">R\xE9sum\xE9 de vos gains</div>\n\n            </div>\n\n          </div>\n\n          <div class=\"space-y-2\">\n\n            <div class=\"flex justify-between items-center\">\n\n              <span class=\"text-xs text-gray-500\">Total gagn\xE9</span>\n\n              <span class=\"text-sm font-bold text-green-400\">").concat(
 
 
@@ -1883,7 +2281,7 @@ async function renderWallet(e) {e.innerHTML = '<div class="flex items-center jus
 
 
 
-      f.toLocaleString(), " DRM</span>\n\n            </div>\n\n            <div class=\"h-px bg-dark-600 my-1\"></div>\n\n            <div class=\"flex justify-between items-center\">\n\n              <span class=\"text-xs text-gray-400 font-medium\">Patrimoine total</span>\n\n              <span class=\"text-base font-bold text-white\">").concat(
+      (g?.program === "new_members_decimal" ? f.toLocaleString("fr-FR", {minimumFractionDigits:2,maximumFractionDigits:2}) : f.toLocaleString()), " DRM</span>\n\n            </div>\n\n            <div class=\"h-px bg-dark-600 my-1\"></div>\n\n            <div class=\"flex justify-between items-center\">\n\n              <span class=\"text-xs text-gray-400 font-medium\">Patrimoine total</span>\n\n              <span class=\"text-base font-bold text-white\">").concat(
 
 
 
@@ -1923,15 +2321,7 @@ async function renderWallet(e) {e.innerHTML = '<div class="flex items-center jus
       "", "\n\n\n\n      <!-- Raccourcis -->\n\n      <div class=\"flex gap-3\">\n\n        <button onclick=\"showPage('transactions')\" class=\"flex-1 bg-dark-800 border border-dark-600 rounded-xl p-3 text-sm text-gray-300 hover:bg-dark-700 transition text-center\">\n\n          <i class=\"fas fa-list-ul mr-2\"></i>Toutes les transactions\n\n        </button>\n\n        <button onclick=\"showPage('withdraw')\" class=\"flex-1 bg-dark-800 border border-dark-600 rounded-xl p-3 text-sm text-gray-300 hover:bg-dark-700 transition text-center\">\n\n          <i class=\"fas fa-paper-plane mr-2\"></i>Nouvelle demande de retrait\n\n        </button>\n\n      </div>\n\n    </div>");
 
 
-
-
-
-
-
-
-
-
-  } catch (t) {e.innerHTML = "<div class=\"p-4 text-red-400\">Erreur : ".concat(t.error || t.message, "</div>");}}async function renderWithdraw(el, page, perPage) {page = page || window._wdPage || 1;perPage = perPage || window._wdPerPage || 25;window._wdPage = page;window._wdPerPage = perPage;el.innerHTML = '<div class="flex items-center justify-center py-16"><div class="loader"></div></div>';try {const walletData = await api("GET", "/members/wallet");const t = walletData.member;const _wBal = walletData.wallet?.balance ?? t?.wallet_balance ?? 0;const wdConfig = walletData.withdrawalConfig || { min_withdrawal: 50, kyc_level: 0, kyc_max_withdrawal: 0, enabled: true, allowed_days: [3], is_today_allowed: false, next_allowed_date: null, allowed_days_labels: [], fee_pct: 0, fee_fixed: 0, processing_time: "24-48h" };const minWd = wdConfig.min_withdrawal || 50;const kycMax = wdConfig.kyc_max_withdrawal || 0;const wdResp = await api("GET", "/members/withdrawals?page=".concat(page, "&per_page=").concat(perPage));window._wdTotal = wdResp.total || 0;const n = wdResp.withdrawals || [];const now = new Date();const isTodayAllowed = wdConfig.is_today_allowed !== undefined ? wdConfig.is_today_allowed : wdConfig.allowed_days.includes(now.getDay());const allowedDaysLabels = wdConfig.allowed_days_labels && wdConfig.allowed_days_labels.length ? wdConfig.allowed_days_labels : [];const nextAllowedStr = wdConfig.next_allowed_date ? new Date(wdConfig.next_allowed_date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) : "";const wdEnabled = wdConfig.enabled !== false;const hasPending = (walletData.pendingWithdrawals || []).some((w) => ["pending", "processing"].includes(w.status));const canWithdraw = "verified" === t?.kyc_status && isTodayAllowed && wdEnabled && _wBal >= minWd && !hasPending;const wdStatusBadge = (s) => ({ pending: '<span class="inline-flex items-center gap-1 text-xs bg-yellow-500/20 text-yellow-400 px-2 py-0.5 rounded-full"><i class="fas fa-clock text-[10px]"></i>En attente</span>', processing: '<span class="inline-flex items-center gap-1 text-xs bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full"><i class="fas fa-spinner fa-spin text-[10px]"></i>En cours</span>', completed: '<span class="inline-flex items-center gap-1 text-xs bg-green-500/20 text-green-400 px-2 py-0.5 rounded-full"><i class="fas fa-check text-[10px]"></i>Confirmé</span>', rejected: '<span class="inline-flex items-center gap-1 text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full"><i class="fas fa-times text-[10px]"></i>Rejeté</span>' })[s] || "<span class=\"text-xs bg-gray-500/20 text-gray-400 px-2 py-0.5 rounded-full\">".concat(s, "</span>");const kycLevelLabel = ["Non vérifié", "Identité vérifiée", "Renforcée", "Premium"][wdConfig.kyc_level || 0] || "Inconnu";const kycMaxStr = kycMax > 0 ? fmt$(kycMax) : "Illimité";el.innerHTML = "\n    <div class=\"max-w-2xl space-y-6\">\n      <div class=\"flex items-center justify-between\">\n        <div>\n          <h2 class=\"text-xl font-bold text-white flex items-center gap-2\"><i class=\"fas fa-paper-plane text-rouge-400\"></i> Demande de Retrait</h2>\n          <p class=\"text-xs text-gray-500 mt-0.5\">Portefeuille principal uniquement \u2014 Traitement sous 24-48h</p>\n        </div>\n        <button onclick=\"showPage('wallet')\" class=\"text-xs text-gray-400 hover:text-white transition flex items-center gap-1\"><i class=\"fas fa-arrow-left text-[10px]\"></i>Retour</button>\n      </div>\n\n      <!-- Checklist conditions -->\n      <div class=\"bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-3\">\n        <h3 class=\"font-semibold text-white text-sm flex items-center gap-2\"><i class=\"fas fa-clipboard-check text-blue-400\"></i> Conditions \xE0 remplir</h3>\n        <div class=\"space-y-2.5\">\n          <div class=\"flex items-center gap-3\">\n            <div class=\"w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 ".concat(
+  } catch (t) {e.innerHTML = "<div class=\"p-4 text-red-400\">Erreur : ".concat(t.error || t.message, "</div>");}}async function renderWithdraw(el, page, perPage) {page = page || window._wdPage || 1;perPage = perPage || window._wdPerPage || 25;window._wdPage = page;window._wdPerPage = perPage;el.innerHTML = '<div class="flex items-center justify-center py-16"><div class="loader"></div></div>';try {const walletData = await api("GET", "/members/wallet");const t = walletData.member;const _wTotal = walletData.wallet?.balance ?? t?.wallet_balance ?? 0;const wdConfig = walletData.withdrawalConfig || { min_withdrawal: 50, kyc_level: 0, kyc_max_withdrawal: 0, enabled: true, allowed_days: [3], is_today_allowed: false, next_allowed_date: null, allowed_days_labels: [], fee_pct: 0, fee_fixed: 0, processing_time: "24-48h" };const _wBal = wdConfig.withdrawable_balance ?? _wTotal;const minWd = wdConfig.min_withdrawal || 50;const kycMax = wdConfig.kyc_max_withdrawal || 0;const wdResp = await api("GET", "/members/withdrawals?page=".concat(page, "&per_page=").concat(perPage));window._wdTotal = wdResp.total || 0;const n = wdResp.withdrawals || [];const now = new Date();const isTodayAllowed = wdConfig.is_today_allowed !== undefined ? wdConfig.is_today_allowed : wdConfig.allowed_days.includes(now.getDay());const allowedDaysLabels = wdConfig.allowed_days_labels && wdConfig.allowed_days_labels.length ? wdConfig.allowed_days_labels : [];const nextAllowedStr = wdConfig.next_allowed_date ? new Date(wdConfig.next_allowed_date + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) : "";const wdEnabled = wdConfig.enabled !== false;const hasPending = (walletData.pendingWithdrawals || []).some((w) => ["pending", "processing"].includes(w.status));const canWithdraw = "verified" === t?.kyc_status && isTodayAllowed && wdEnabled && _wBal >= minWd && !hasPending;const wdStatusBadge = (s) => ({ pending: '<span class="inline-flex items-center gap-1 text-xs bg-yellow-500/20 text-yellow-400 px-2 py-0.5 rounded-full"><i class="fas fa-clock text-[10px]"></i>En attente</span>', processing: '<span class="inline-flex items-center gap-1 text-xs bg-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full"><i class="fas fa-spinner fa-spin text-[10px]"></i>En cours</span>', completed: '<span class="inline-flex items-center gap-1 text-xs bg-green-500/20 text-green-400 px-2 py-0.5 rounded-full"><i class="fas fa-check text-[10px]"></i>Confirmé</span>', rejected: '<span class="inline-flex items-center gap-1 text-xs bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full"><i class="fas fa-times text-[10px]"></i>Rejeté</span>' })[s] || "<span class=\"text-xs bg-gray-500/20 text-gray-400 px-2 py-0.5 rounded-full\">".concat(s, "</span>");const kycLevelLabel = ["Non vérifié", "Identité vérifiée", "Renforcée", "Premium"][wdConfig.kyc_level || 0] || "Inconnu";const kycMaxStr = kycMax > 0 ? fmt$(kycMax) : "Illimité";el.innerHTML = "\n    <div class=\"max-w-2xl space-y-6\">\n      <div class=\"flex items-center justify-between\">\n        <div>\n          <h2 class=\"text-xl font-bold text-white flex items-center gap-2\"><i class=\"fas fa-paper-plane text-rouge-400\"></i> Demande de Retrait</h2>\n          <p class=\"text-xs text-gray-500 mt-0.5\">Portefeuille principal uniquement \u2014 Traitement sous 24-48h</p>\n        </div>\n        <button onclick=\"showPage('wallet')\" class=\"text-xs text-gray-400 hover:text-white transition flex items-center gap-1\"><i class=\"fas fa-arrow-left text-[10px]\"></i>Retour</button>\n      </div>\n\n      <!-- Checklist conditions -->\n      <div class=\"bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-3\">\n        <h3 class=\"font-semibold text-white text-sm flex items-center gap-2\"><i class=\"fas fa-clipboard-check text-blue-400\"></i> Conditions \xE0 remplir</h3>\n        <div class=\"space-y-2.5\">\n          <div class=\"flex items-center gap-3\">\n            <div class=\"w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 ".concat(
 
 
 
@@ -2190,7 +2580,7 @@ function doWithdrawConfirm() {const cfg = window._wdWithdrawConfig || { minWd: 5
 setTimeout(()=>{const c=window._wdWithdrawConfig||{};const a=parseFloat(document.getElementById("wd-amount")?.value||0);const feeAmt=Math.round((a*(c.feePct||0)/100+(c.feeFixed||0))*100)/100;const mf=document.getElementById("modal-wd-fee");if(mf){if(feeAmt>0){mf.className="text-red-400 font-medium";mf.textContent=fmt$(feeAmt);}else{mf.className="text-green-400 font-medium";mf.innerHTML='$0.00 <span class="text-xs text-gray-600">(offerts)</span>';}}},50);}
 async function doWithdraw() {const p = window._wdCurrentPayload;if (!p) return;const btn = document.getElementById("wd-confirm-btn");const errEl = document.getElementById("wd-confirm-error");if (btn) {btn.disabled = true;btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Envoi...';}if (errEl) errEl.classList.add("hidden");try {await api("POST", "/members/withdraw", p);closeModal();showToast("Demande de retrait soumise ! Traitement sous 24-48h.", "success");showPage("wallet");} catch (e) {if (errEl) {errEl.textContent = e.error || "Erreur lors de la soumission";errEl.classList.remove("hidden");}if (btn) {btn.disabled = false;btn.innerHTML = '<i class="fas fa-check mr-2"></i>Valider';}}}
 
-let _wdActiveMethod = "paypal";window._wdActiveMethod = "paypal";function wdSwitchMethod(method) {window._wdActiveMethod = method;_wdActiveMethod = method;const methods = ["paypal", "bank_transfer", "crypto"];methods.forEach((m) => {const tab = document.getElementById("wd-tab-" + m);const panel = document.getElementById("wd-panel-" + m);if (tab) {if (m === method) {tab.classList.add("bg-rouge-500", "text-dark-900", "border-rouge-500");tab.classList.remove("bg-dark-700", "text-gray-400", "border-dark-600");} else {tab.classList.remove("bg-rouge-500", "text-dark-900", "border-rouge-500");tab.classList.add("bg-dark-700", "text-gray-400", "border-dark-600");}}if (panel) {panel.style.display = m === method ? "block" : "none";}});}function wdInitForm() {const info = window._memberPayoutInfo || {};const method = info.payout_method || "paypal";wdSwitchMethod(method);const setVal = (id, v) => {if (v) {const el = document.getElementById(id);if (el) el.value = v;}};setVal("wd-paypal", info.payout_paypal_email);setVal("wd-bank-holder", info.payout_bank_holder);setVal("wd-bank-iban", info.payout_bank_iban);setVal("wd-bank-bic", info.payout_bank_bic);setVal("wd-bank-name", info.payout_bank_name);setVal("wd-bank-account", info.payout_bank_account);setVal("wd-bank-address", info.payout_bank_address);setVal("wd-bank-city", info.payout_bank_city);setVal("wd-bank-country", info.payout_bank_country);setVal("wd-bank-swift", info.payout_bank_swift);setVal("wd-crypto-address", info.payout_crypto_address);setVal("wd-crypto-network", info.payout_crypto_network);setVal("wd-crypto-currency", info.payout_crypto_currency);}async function doConvertDreamiles() {let e = null;try {e = await api("GET", "/members/dreamiles");} catch (e) {return void showToast("Impossible de charger le solde Dreamiles", "error");}const t = e?.wallet?.dreamiles || 0;t <= 0 ? showToast("Aucun Dreamile disponible à convertir", "error") : showModal("\n\n  <div class=\"p-6 space-y-5 max-w-sm mx-auto\">\n\n    <div class=\"flex justify-between items-center\">\n\n      <div class=\"flex items-center gap-3\">\n\n        <div class=\"w-10 h-10 rounded-xl bg-yellow-500/20 flex items-center justify-center\">\n\n          <i class=\"fas fa-sync text-yellow-400\"></i>\n\n        </div>\n\n        <div>\n\n          <h3 class=\"font-bold text-white\">Convertir des Dreamiles</h3>\n\n          <p class=\"text-xs text-gray-500\">1 Dreamile = 1 $ dans votre wallet principal</p>\n\n        </div>\n\n      </div>\n\n      <button onclick=\"closeModal()\" class=\"text-gray-400 hover:text-white\"><i class=\"fas fa-times\"></i></button>\n\n    </div>\n\n\n\n    <div class=\"bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-3 text-center\">\n\n      <div class=\"text-xs text-gray-400 mb-1\">Solde disponible</div>\n\n      <div class=\"text-2xl font-bold text-yellow-400\">".concat(
+let _wdActiveMethod = "paypal";window._wdActiveMethod = "paypal";function wdSwitchMethod(method) {window._wdActiveMethod = method;_wdActiveMethod = method;const methods = ["paypal", "bank_transfer", "crypto"];methods.forEach((m) => {const tab = document.getElementById("wd-tab-" + m);const panel = document.getElementById("wd-panel-" + m);if (tab) {if (m === method) {tab.classList.add("bg-rouge-500", "text-dark-900", "border-rouge-500");tab.classList.remove("bg-dark-700", "text-gray-400", "border-dark-600");} else {tab.classList.remove("bg-rouge-500", "text-dark-900", "border-rouge-500");tab.classList.add("bg-dark-700", "text-gray-400", "border-dark-600");}}if (panel) {panel.style.display = m === method ? "block" : "none";}});}function wdInitForm() {const info = window._memberPayoutInfo || {};const method = info.payout_method || "paypal";wdSwitchMethod(method);const setVal = (id, v) => {if (v) {const el = document.getElementById(id);if (el) el.value = v;}};setVal("wd-paypal", info.payout_paypal_email);setVal("wd-bank-holder", info.payout_bank_holder);setVal("wd-bank-iban", info.payout_bank_iban);setVal("wd-bank-bic", info.payout_bank_bic);setVal("wd-bank-name", info.payout_bank_name);setVal("wd-bank-account", info.payout_bank_account);setVal("wd-bank-address", info.payout_bank_address);setVal("wd-bank-city", info.payout_bank_city);setVal("wd-bank-country", info.payout_bank_country);setVal("wd-bank-swift", info.payout_bank_swift);setVal("wd-crypto-address", info.payout_crypto_address);setVal("wd-crypto-network", info.payout_crypto_network);setVal("wd-crypto-currency", info.payout_crypto_currency);}async function doConvertDreamiles() {let e = null;try {e = await api("GET", "/members/dreamiles");} catch (e) {return void showToast("Impossible de charger le solde Dreamiles", "error");}if (e?.conversion_enabled === false) return showToast("DreamMiles acquis : utilisation par service en préparation, sans conversion automatique en dollars.", "error");const t = e?.wallet?.dreamiles || 0;t <= 0 ? showToast("Aucun Dreamile disponible à convertir", "error") : showModal("\n\n  <div class=\"p-6 space-y-5 max-w-sm mx-auto\">\n\n    <div class=\"flex justify-between items-center\">\n\n      <div class=\"flex items-center gap-3\">\n\n        <div class=\"w-10 h-10 rounded-xl bg-yellow-500/20 flex items-center justify-center\">\n\n          <i class=\"fas fa-sync text-yellow-400\"></i>\n\n        </div>\n\n        <div>\n\n          <h3 class=\"font-bold text-white\">Convertir des Dreamiles</h3>\n\n          <p class=\"text-xs text-gray-500\">1 Dreamile = 1 $ dans votre wallet principal</p>\n\n        </div>\n\n      </div>\n\n      <button onclick=\"closeModal()\" class=\"text-gray-400 hover:text-white\"><i class=\"fas fa-times\"></i></button>\n\n    </div>\n\n\n\n    <div class=\"bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-3 text-center\">\n\n      <div class=\"text-xs text-gray-400 mb-1\">Solde disponible</div>\n\n      <div class=\"text-2xl font-bold text-yellow-400\">".concat(
 
 
 
@@ -2229,7 +2619,7 @@ let _wdActiveMethod = "paypal";window._wdActiveMethod = "paypal";function wdSwit
 
 
   );}async function confirmConvertDreamiles(e) {const t = parseInt(document.getElementById("drm-convert-amount").value),n = document.getElementById("drm-convert-error");if (n.classList.add("hidden"), !t || t <= 0) return n.textContent = "Montant invalide", void n.classList.remove("hidden");if (t > e) return n.textContent = "Maximum disponible : ".concat(e, " DRM"), void n.classList.remove("hidden");try {const e = await api("POST", "/members/dreamiles/convert", { dreamiles: t });closeModal(), showToast("".concat(t.toLocaleString(), " Dreamiles convertis \u2192 ").concat(fmt$(e.usd_credited), " cr\xE9dit\xE9s dans votre wallet !")), showPage("wallet");} catch (e) {n.textContent = e.error || "Erreur lors de la conversion", n.classList.remove("hidden");}}const TX_TYPE_CONFIG = { prime_leadership_daily: { label: "Prime Leadership", badge: "bg-emerald-500/15 text-emerald-400", icon: "fa-crown", group: "Versement journalier" }, fast_start_daily: { label: "Fast Start", badge: "bg-emerald-500/15 text-emerald-400", icon: "fa-rocket", group: "Versement journalier" }, valorisation_recommandation_daily: { label: "Valorisation Reco.", badge: "bg-emerald-500/15 text-emerald-400", icon: "fa-handshake", group: "Versement journalier" }, bonus_influence_daily: { label: "Bonus Influence", badge: "bg-purple-500/15 text-purple-400", icon: "fa-sitemap", group: "Versement journalier" }, bonus_rayonnement_daily: { label: "Bonus Rayonnement", badge: "bg-cyan-500/15 text-cyan-400", icon: "fa-sun", group: "Versement journalier" }, credit_daily: { label: "Versement journalier", badge: "bg-emerald-500/15 text-emerald-400", icon: "fa-calendar-day", group: "Versement journalier" }, prime_leadership: { label: "Prime Leadership", badge: "bg-rouge-500/15 text-rouge-400", icon: "fa-crown", group: "Commission créditée" }, fast_start: { label: "Fast Start Bonus", badge: "bg-green-500/15 text-green-400", icon: "fa-rocket", group: "Commission créditée" }, valorisation_recommandation: { label: "Valorisation Reco.", badge: "bg-blue-500/15 text-blue-400", icon: "fa-handshake", group: "Commission créditée" }, bonus_influence: { label: "Bonus d'Influence", badge: "bg-purple-500/15 text-purple-400", icon: "fa-sitemap", group: "Commission créditée" },
-    bonus_rayonnement: { label: "Bonus de Rayonnement", badge: "bg-cyan-500/15 text-cyan-400", icon: "fa-sun", group: "Commission créditée" }, reserve_strategique: { label: "Réserve Stratégique", badge: "bg-amber-500/15 text-amber-400", icon: "fa-piggy-bank", group: "Commission créditée" }, credit_croissance: { label: "Crédit de Croissance", badge: "bg-teal-500/15 text-teal-400", icon: "fa-chart-line", group: "Commission créditée" }, commission: { label: "Commission", badge: "bg-green-500/15 text-green-400", icon: "fa-coins", group: "Commission créditée" }, dreamiles_conversion: { label: "Conversion Luxia", badge: "bg-yellow-500/15 text-yellow-400", icon: "fa-gem", group: "Conversion" }, retrait: { label: "Retrait demandé", badge: "bg-red-500/15 text-red-400", icon: "fa-paper-plane", group: "Retrait" }, debit_withdrawal: { label: "Retrait exécuté", badge: "bg-red-500/15 text-red-400", icon: "fa-arrow-up-right-from-square", group: "Retrait" }, withdrawal: { label: "Retrait", badge: "bg-red-500/15 text-red-400", icon: "fa-paper-plane", group: "Retrait" }, retrait_paypal: { label: "Retrait PayPal", badge: "bg-red-500/15 text-red-400", icon: "fa-paper-plane", group: "Retrait" }, package_purchase: { label: "Achat Package", badge: "bg-blue-500/15 text-blue-400", icon: "fa-box-open", group: "Achat" }, package_upgrade: { label: "Upgrade Package", badge: "bg-indigo-500/15 text-indigo-400", icon: "fa-arrow-up", group: "Achat" }, license_purchase: { label: "Achat Licence", badge: "bg-orange-500/15 text-orange-400", icon: "fa-id-card", group: "Achat" }, campus_purchase: { label: "Formation Campus", badge: "bg-violet-500/15 text-violet-400", icon: "fa-graduation-cap", group: "Achat" }, withdrawal: { label: "Retrait", badge: "bg-red-500/15 text-red-400", icon: "fa-paper-plane", group: "Retrait" } },TX_DETAIL_LABELS = { prime_leadership: { title: "Prime de Leadership", color: "text-rouge-400", icon: "fa-crown", desc: "Prime mensuelle basée sur le volume de réseau (BV) généré par les deux jambes." }, fast_start: { title: "Fast Start Bonus", color: "text-green-400", icon: "fa-rocket", desc: "Bonus de démarrage rapide attribué selon le BV accumulé dans les premiers jours." },
+    bonus_rayonnement: { label: "Bonus de Rayonnement", badge: "bg-cyan-500/15 text-cyan-400", icon: "fa-sun", group: "Commission créditée" }, reserve_strategique: { label: "Réserve Stratégique", badge: "bg-amber-500/15 text-amber-400", icon: "fa-piggy-bank", group: "Commission créditée" }, credit_croissance: { label: "Crédit de Croissance", badge: "bg-teal-500/15 text-teal-400", icon: "fa-chart-line", group: "Commission créditée" }, commission: { label: "Commission", badge: "bg-green-500/15 text-green-400", icon: "fa-coins", group: "Commission créditée" }, dreamiles_conversion: { label: "Conversion Luxia", badge: "bg-yellow-500/15 text-yellow-400", icon: "fa-gem", group: "Conversion" }, retrait: { label: "Retrait demandé", badge: "bg-red-500/15 text-red-400", icon: "fa-paper-plane", group: "Retrait" }, debit_withdrawal: { label: "Retrait exécuté", badge: "bg-red-500/15 text-red-400", icon: "fa-arrow-up-right-from-square", group: "Retrait" }, withdrawal: { label: "Retrait", badge: "bg-red-500/15 text-red-400", icon: "fa-paper-plane", group: "Retrait" }, retrait_paypal: { label: "Retrait PayPal", badge: "bg-red-500/15 text-red-400", icon: "fa-paper-plane", group: "Retrait" }, package_purchase: { label: "Achat Package", badge: "bg-blue-500/15 text-blue-400", icon: "fa-box-open", group: "Achat" }, package_upgrade: { label: "Upgrade Package", badge: "bg-indigo-500/15 text-indigo-400", icon: "fa-arrow-up", group: "Achat" }, license_purchase: { label: "Achat Licence", badge: "bg-orange-500/15 text-orange-400", icon: "fa-id-card", group: "Achat" }, admin_fee_payment: { label: "Frais administratifs", badge: "bg-amber-500/15 text-amber-400", icon: "fa-file-invoice-dollar", group: "Achat" }, campus_purchase: { label: "Formation Campus", badge: "bg-violet-500/15 text-violet-400", icon: "fa-graduation-cap", group: "Achat" }, withdrawal: { label: "Retrait", badge: "bg-red-500/15 text-red-400", icon: "fa-paper-plane", group: "Retrait" } },TX_DETAIL_LABELS = { prime_leadership: { title: "Prime de Leadership", color: "text-rouge-400", icon: "fa-crown", desc: "Prime mensuelle basée sur le volume de réseau (BV) généré par les deux jambes." }, fast_start: { title: "Fast Start Bonus", color: "text-green-400", icon: "fa-rocket", desc: "Bonus de démarrage rapide attribué selon le BV accumulé dans les premiers jours." },
     valorisation_recommandation: { title: "Valorisation Recommandation", color: "text-blue-400", icon: "fa-handshake", desc: "Bonus versé pour chaque parrainage direct ayant activé un package." }, bonus_influence: { title: "Bonus d'Influence", color: "text-purple-400", icon: "fa-sitemap", desc: "Bonus calculé sur la Prime de Leadership d'un membre de la downline (chaîne sponsor, 5 niveaux)." }, bonus_rayonnement: { title: "Bonus de Rayonnement", color: "text-cyan-400", icon: "fa-sun", desc: "10% de la Prime de Leadership de chaque filleul direct ayant validé les conditions du mois." }, reserve_strategique: { title: "Réserve Stratégique", color: "text-amber-400", icon: "fa-piggy-bank", desc: "Épargne constituée sur 3 ans, abondée par le réseau. Libération progressive au terme." }, credit_croissance: { title: "Crédit de Croissance", color: "text-teal-400", icon: "fa-chart-line", desc: "Crédit différé utilisable pour l'activation ou le renouvellement de packages." }, campus_purchase: { title: "Achat Formation Campus", color: "text-violet-400", icon: "fa-graduation-cap", desc: "Achat d'une formation via le Campus LEADER." } },INFLUENCE_LEVEL_PCT = { 1: 5, 2: 4, 3: 3, 4: 2, 5: 1 };function _parseTxInfluenceLevel(e) {if (!e) return null;const t = e.match(/Niveau\s+(\d)/i);return t ? parseInt(t[1]) : null;}function _parseTxRayonnementName(e) {if (!e) return null;const t = e.match(/Bonus de Rayonnement\s+—\s+(.+?)\s+—/);return t ? t[1].trim() : null;}function _buildSourceSection(e) {const t = e.transaction_type || e.tx_type || "";if (!["bonus_influence", "bonus_rayonnement", "valorisation_recommandation"].includes(t)) return "";let n = e.source_name || null,a = e.source_unique_id || null,s = e.source_rank || null;n || "bonus_rayonnement" !== t || (n = _parseTxRayonnementName(e.description));let r = "",i = "",l = "";if ("bonus_influence" === t) {const t = _parseTxInfluenceLevel(e.description),n = t && INFLUENCE_LEVEL_PCT[t] || null;t && (r = "<span class=\"inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 text-xs font-semibold\">\n\n                      <i class=\"fas fa-layer-group text-[10px]\"></i> Niveau ".concat(
       t, "\n\n                    </span>")),
     n && (i = "<span class=\"inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-400 text-xs font-medium\">\n\n                    ".concat(
@@ -2606,8 +2996,42 @@ window._wizardOpenForCourse = function (courseId, title, priceUsd) {
     });
   }, 0);
 };let _gw = {},_adminFeeInfo = { amount: 0, active: !1, paid: !0 },_ppClientId = null,_ppSdkLoaded = !1,_ppSdkLoading = !1;async function _loadPayPalSdk() {if (!_ppClientId) try {const e = await api("GET", "/members/paypal/config");if (!e.enabled) return !1;_ppClientId = e.client_id;} catch (e) {return !1;}if (!_ppClientId) return !1;if (_ppSdkLoaded) return !0;if (_ppSdkLoading) {for (let e = 0; e < 80; e++) if (await new Promise((e) => setTimeout(e, 100)), _ppSdkLoaded) return !0;return !1;}return _ppSdkLoading = !0, new Promise((e) => {const t = document.createElement("script");t.src = "https://www.paypal.com/sdk/js?client-id=".concat(_ppClientId, "&currency=USD&components=buttons&enable-funding=card,paylater&disable-funding=venmo"), t.onload = () => {_ppSdkLoaded = !0, _ppSdkLoading = !1, e(!0);}, t.onerror = () => {_ppSdkLoading = !1, e(!1);}, document.head.appendChild(t);});}async function _renderPayPalButtons(e, t, n, a) {(await _loadPayPalSdk()) && "undefined" != typeof paypal ? paypal.Buttons({ style: { layout: "vertical", color: "gold", shape: "rect", label: "pay", height: 45 }, createOrder: t, onApprove: async (t) => {document.getElementById(e).innerHTML = '<div class="flex flex-col items-center gap-3 py-4"><div class="loader"></div><p class="text-gray-400 text-sm">Confirmation du paiement…</p></div>';try {const e = await api("POST", "/members/paypal/capture-order", { paypal_order_id: t.orderID });n(e);} catch (e) {a(e?.error || e?.message || "Erreur lors de la capture du paiement");}}, onError: (e) => {a("Une erreur PayPal est survenue. Réessayez ou choisissez une autre méthode.");}, onCancel: () => {document.getElementById(e).innerHTML = '<div class="text-yellow-400 text-sm text-center py-2"><i class="fas fa-times-circle mr-1"></i>Paiement annulé. Cliquez sur « Retour » pour recommencer.</div>';} }).render("#".concat(e)) : document.getElementById(e).innerHTML = '<div class="text-red-400 text-sm text-center py-2"><i class="fas fa-exclamation-triangle mr-1"></i>SDK PayPal indisponible. Rechargez ou utilisez une autre méthode.</div>';}function _buildGw(e) {return { paypal_email: e.paypal?.email || "", paypal_instructions: e.paypal?.instructions || "", paypal_active: "true" === e.paypal?.active, bank_name: e.bank?.name || "", bank_beneficiary: e.bank?.beneficiary || "", bank_iban: e.bank?.iban || "", bank_swift: e.bank?.swift || "", bank_instructions: e.bank?.instructions || "", bank_active: "true" === e.bank?.active, crypto_address: e.crypto?.address || "", crypto_network: e.crypto?.network || "", crypto_instructions: e.crypto?.instructions || "", crypto_active: "true" === e.crypto?.active, wallet_active: "true" === e.wallet?.active, wallet_balance: 0, instructions: e.manual?.instructions || "", contact_email: e.manual?.contact_email || "", contact_phone: e.manual?.contact_phone || "", manual_active: "true" === e.manual?.active };
-}const CAT_THEME = { "cat-synex": { gradient: "from-blue-950 via-dark-900 to-dark-900", border: "border-blue-500/30", cardBorder: "border-blue-500/25", accent: "text-blue-400", accentBg: "bg-blue-500/10", priceColor: "text-blue-300", btnClass: "bg-blue-600 hover:bg-blue-500", badgeBg: "bg-blue-500/15 border-blue-500/30 text-blue-300", checkColor: "text-blue-400", headerBg: "from-blue-900/50 to-dark-900", gridCols: "xl:grid-cols-4", catCardBg: "from-blue-950/80 to-dark-900", catCardHover: "hover:border-blue-400/60 hover:shadow-blue-900/40" }, "cat-ezra": { gradient: "from-emerald-950 via-dark-900 to-dark-900", border: "border-emerald-500/30", cardBorder: "border-emerald-500/25", accent: "text-emerald-400", accentBg: "bg-emerald-500/10", priceColor: "text-emerald-300", btnClass: "bg-emerald-600 hover:bg-emerald-500", badgeBg: "bg-emerald-500/15 border-emerald-500/30 text-emerald-300", checkColor: "text-emerald-400", headerBg: "from-emerald-900/50 to-dark-900", gridCols: "xl:grid-cols-3", catCardBg: "from-emerald-950/80 to-dark-900", catCardHover: "hover:border-emerald-400/60 hover:shadow-emerald-900/40" }, "cat-luxia": { gradient: "from-amber-950 via-dark-900 to-dark-900", border: "border-amber-500/30", cardBorder: "border-amber-500/25", accent: "text-amber-400", accentBg: "bg-amber-500/10", priceColor: "text-amber-300", btnClass: "bg-amber-600 hover:bg-amber-500", badgeBg: "bg-amber-500/15 border-amber-500/30 text-amber-300", checkColor: "text-amber-400", headerBg: "from-amber-900/50 to-dark-900", gridCols: "xl:grid-cols-2", catCardBg: "from-amber-950/80 to-dark-900", catCardHover: "hover:border-amber-400/60 hover:shadow-amber-900/40" }, "cat-club": { gradient: "from-indigo-950 via-dark-900 to-dark-900", border: "border-indigo-500/30", cardBorder: "border-indigo-500/25", accent: "text-indigo-400", accentBg: "bg-indigo-500/10", priceColor: "text-indigo-300", btnClass: "bg-indigo-600 hover:bg-indigo-500", badgeBg: "bg-indigo-500/15 border-indigo-500/30 text-indigo-300", checkColor: "text-indigo-400", headerBg: "from-indigo-900/50 to-dark-900", gridCols: "xl:grid-cols-2", catCardBg: "from-indigo-950/80 to-dark-900", catCardHover: "hover:border-indigo-400/60 hover:shadow-indigo-900/40" },
-    "cat-synex-triomarkets": { gradient: "from-orange-950 via-dark-900 to-dark-900", border: "border-orange-500/30", cardBorder: "border-orange-500/25", accent: "text-orange-400", accentBg: "bg-orange-500/10", priceColor: "text-orange-300", btnClass: "bg-orange-600 hover:bg-orange-500", badgeBg: "bg-orange-500/15 border-orange-500/30 text-orange-300", checkColor: "text-orange-400", headerBg: "from-orange-900/50 to-dark-900", gridCols: "xl:grid-cols-4", catCardBg: "from-orange-950/80 to-dark-900", catCardHover: "hover:border-orange-400/60 hover:shadow-orange-900/40" }, _none: { gradient: "from-dark-800 to-dark-900", border: "border-dark-600", cardBorder: "border-dark-600", accent: "text-rouge-400", accentBg: "bg-rouge-500/10", priceColor: "text-rouge-400", btnClass: "bg-rouge-600 hover:bg-rouge-500", badgeBg: "bg-rouge-500/15 border-rouge-500/25 text-rouge-400", checkColor: "text-rouge-400", headerBg: "from-dark-700 to-dark-900", gridCols: "xl:grid-cols-3", catCardBg: "from-dark-800 to-dark-900", catCardHover: "hover:border-rouge-500/30" } },CAT_META_FALLBACK = { _none: { icon: "[+]", desc: "Autres packages disponibles.", tag: "" } };function getCatMeta(e, t) {const n = t[e] || {},a = CAT_META_FALLBACK[e] || CAT_META_FALLBACK._none;return { icon: n.icon || a.icon, desc: n.desc || a.desc, tag: n.tag || a.tag };}function renderCatIcon(icon) {if (!icon) return "";if (typeof icon === "string" && icon.startsWith("fa-")) return "<i class=\"fas " + icon + "\"></i>";return icon;}function renderPkgCard(e, t, n) {let a = [];try {a = JSON.parse(e.features || "[]");} catch {}const s = "monthly" === e.pricing_type || "subscription" === e.payment_mode,r = "".concat("EUR" === e.currency ? "€" : "$").concat(Number(e.price_usd).toLocaleString("fr-FR")),i = s ? '<span class="text-base font-normal text-gray-400">/mois</span>' : "",l = e.dreamiles_per_payment || 0,d = [];let o = null;for (const e of a) {const t = e.match(/^([A-ZÀÂÉÈÊËÎÏÔÙÛÜÇ ''&]+)\s*—\s*(.+)/u);if (t) {const e = t[1].trim();o && o.label === e || (o = { label: e, items: [] }, d.push(o)), o.items.push(t[2].trim());} else o || (o = { label: "", items: [] }, d.push(o)), o.items.push(e);}const c = { "S'ÉDUQUER": "fa-book-open", "CRÉER": "fa-hammer", "PROTÉGER": "fa-shield-halved", MULTIPLIER: "fa-arrow-trend-up", PROFITER: "fa-star", "IDÉAL POUR": "fa-bullseye" },x = d.map((e) => "\n\n    ".concat(
+}const CAT_THEME = { "cat-leader": { gradient: "from-red-950 via-dark-900 to-dark-900", border: "border-red-500/30", cardBorder: "border-red-500/30", accent: "text-red-400", accentBg: "bg-red-500/10", priceColor: "text-red-300", btnClass: "bg-red-600 hover:bg-red-500", badgeBg: "bg-red-500/15 border-red-500/30 text-red-300", checkColor: "text-red-400", headerBg: "from-red-900/50 to-dark-900", gridCols: "lg:grid-cols-4", catCardBg: "from-red-950/80 to-dark-900", catCardHover: "hover:border-red-400/60" }, "cat-will-be-coaching": { gradient: "from-indigo-950 via-dark-900 to-dark-900", border: "border-indigo-500/30", cardBorder: "border-indigo-500/25", accent: "text-indigo-300", accentBg: "bg-indigo-500/10", priceColor: "text-indigo-200", btnClass: "bg-indigo-600 hover:bg-indigo-500", badgeBg: "bg-indigo-500/15 border-indigo-500/30 text-indigo-300", checkColor: "text-indigo-300", headerBg: "from-indigo-900/50 to-dark-900", gridCols: "xl:grid-cols-3", catCardBg: "from-indigo-950/80 to-dark-900", catCardHover: "hover:border-indigo-400/60" }, "cat-synex": { gradient: "from-blue-950 via-dark-900 to-dark-900", border: "border-blue-500/30", cardBorder: "border-blue-500/25", accent: "text-blue-400", accentBg: "bg-blue-500/10", priceColor: "text-blue-300", btnClass: "bg-blue-600 hover:bg-blue-500", badgeBg: "bg-blue-500/15 border-blue-500/30 text-blue-300", checkColor: "text-blue-400", headerBg: "from-blue-900/50 to-dark-900", gridCols: "xl:grid-cols-4", catCardBg: "from-blue-950/80 to-dark-900", catCardHover: "hover:border-blue-400/60 hover:shadow-blue-900/40" }, "cat-ezra": { gradient: "from-emerald-950 via-dark-900 to-dark-900", border: "border-emerald-500/30", cardBorder: "border-emerald-500/25", accent: "text-emerald-400", accentBg: "bg-emerald-500/10", priceColor: "text-emerald-300", btnClass: "bg-emerald-600 hover:bg-emerald-500", badgeBg: "bg-emerald-500/15 border-emerald-500/30 text-emerald-300", checkColor: "text-emerald-400", headerBg: "from-emerald-900/50 to-dark-900", gridCols: "xl:grid-cols-3", catCardBg: "from-emerald-950/80 to-dark-900", catCardHover: "hover:border-emerald-400/60 hover:shadow-emerald-900/40" }, "cat-luxia": { gradient: "from-amber-950 via-dark-900 to-dark-900", border: "border-amber-500/30", cardBorder: "border-amber-500/25", accent: "text-amber-400", accentBg: "bg-amber-500/10", priceColor: "text-amber-300", btnClass: "bg-amber-600 hover:bg-amber-500", badgeBg: "bg-amber-500/15 border-amber-500/30 text-amber-300", checkColor: "text-amber-400", headerBg: "from-amber-900/50 to-dark-900", gridCols: "xl:grid-cols-2", catCardBg: "from-amber-950/80 to-dark-900", catCardHover: "hover:border-amber-400/60 hover:shadow-amber-900/40" }, "cat-club": { gradient: "from-indigo-950 via-dark-900 to-dark-900", border: "border-indigo-500/30", cardBorder: "border-indigo-500/25", accent: "text-indigo-400", accentBg: "bg-indigo-500/10", priceColor: "text-indigo-300", btnClass: "bg-indigo-600 hover:bg-indigo-500", badgeBg: "bg-indigo-500/15 border-indigo-500/30 text-indigo-300", checkColor: "text-indigo-400", headerBg: "from-indigo-900/50 to-dark-900", gridCols: "xl:grid-cols-2", catCardBg: "from-indigo-950/80 to-dark-900", catCardHover: "hover:border-indigo-400/60 hover:shadow-indigo-900/40" },
+    "cat-synex-triomarkets": { gradient: "from-orange-950 via-dark-900 to-dark-900", border: "border-orange-500/30", cardBorder: "border-orange-500/25", accent: "text-orange-400", accentBg: "bg-orange-500/10", priceColor: "text-orange-300", btnClass: "bg-orange-600 hover:bg-orange-500", badgeBg: "bg-orange-500/15 border-orange-500/30 text-orange-300", checkColor: "text-orange-400", headerBg: "from-orange-900/50 to-dark-900", gridCols: "xl:grid-cols-4", catCardBg: "from-orange-950/80 to-dark-900", catCardHover: "hover:border-orange-400/60 hover:shadow-orange-900/40" }, _none: { gradient: "from-dark-800 to-dark-900", border: "border-dark-600", cardBorder: "border-dark-600", accent: "text-rouge-400", accentBg: "bg-rouge-500/10", priceColor: "text-rouge-400", btnClass: "bg-rouge-600 hover:bg-rouge-500", badgeBg: "bg-rouge-500/15 border-rouge-500/25 text-rouge-400", checkColor: "text-rouge-400", headerBg: "from-dark-700 to-dark-900", gridCols: "xl:grid-cols-3", catCardBg: "from-dark-800 to-dark-900", catCardHover: "hover:border-rouge-500/30" } },CAT_META_FALLBACK = { _none: { icon: "[+]", desc: "Autres packages disponibles.", tag: "" } };function getCatMeta(e, t) {const n = t[e] || {},a = CAT_META_FALLBACK[e] || CAT_META_FALLBACK._none;return { icon: n.icon || a.icon, desc: n.desc || a.desc, tag: n.tag || a.tag };}function renderCatIcon(icon) {if (!icon) return "";if (typeof icon === "string" && icon.startsWith("fa-")) return "<i class=\"fas " + icon + "\"></i>";return icon;}function renderPkgCard(e, t, n) {let a = [];try {a = JSON.parse(e.features || "[]");} catch {}const s = "monthly" === e.pricing_type || "subscription" === e.payment_mode,_cur = "EUR" === e.currency ? "€" : "$",_offerPrice = e.category_id === 'cat-will-be-coaching' ? Number(e.price_eur) : Number(e.price_usd),_hasDistinctMonthly = e.payment_mode === "subscription" && e.price_monthly && Number(e.price_monthly) > 0 && (e.category_id === "cat-leader" || Number(e.price_monthly) !== Number(e.price_usd)),r = "".concat(_cur).concat(_hasDistinctMonthly ? Number(e.price_monthly).toLocaleString("fr-FR") : _offerPrice.toLocaleString("fr-FR")),_entryPrice = _hasDistinctMonthly ? _cur + Number(e.price_usd).toLocaleString("fr-FR") : "",i = (s && !_hasDistinctMonthly) ? '<span class="text-base font-normal text-gray-400">/mois</span>' : "",l = e.dreamiles_per_payment || 0,d = [];let o = null;for (const e of a) {const t = e.match(/^([A-ZÀÂÉÈÊËÎÏÔÙÛÜÇ ''&]+)\s*—\s*(.+)/u);if (t) {const e = t[1].trim();o && o.label === e || (o = { label: e, items: [] }, d.push(o)), o.items.push(t[2].trim());} else o || (o = { label: "", items: [] }, d.push(o)), o.items.push(e);}const c = {
+  "COMPRENDRE": "fa-book-open",
+  "PRÉSERVER": "fa-shield-halved",
+  "DÉVELOPPER": "fa-arrow-trend-up",
+  "PARTAGER": "fa-users",
+  "TOUT START +": "fa-layer-group",
+  "TOUT ACCESS +": "fa-layer-group",
+  "TOUT ESSENTIEL +": "fa-layer-group",
+  "TOUT PRESTIGE +": "fa-layer-group",
+  "S'ÉDUQUER": "fa-book-open",
+  "CRÉER": "fa-hammer",
+  "PROTÉGER": "fa-shield-halved",
+  "MULTIPLIER": "fa-arrow-trend-up",
+  "PROFITER": "fa-star",
+  "IDÉAL POUR": "fa-bullseye",
+  "LEADER": "fa-crown",
+  "TRADING": "fa-chart-line",
+  "ÉDUCATION": "fa-graduation-cap",
+  "COACHING": "fa-person-chalkboard",
+  "COMMUNAUTÉ": "fa-users",
+  "LIFESTYLE": "fa-champagne-glasses",
+  "VOYAGES": "fa-plane",
+  "ÉVÉNEMENTS": "fa-ticket",
+  "MARKETPLACE": "fa-store",
+  "SÉJOURS": "fa-umbrella-beach",
+  "SIGNATURE": "fa-gem",
+  "EZRA START INCLUS": "fa-circle-check",
+  "EZRA PRO INCLUS": "fa-circle-check",
+  "EZRA ELITE INCLUS": "fa-circle-check",
+  "LUXIA ACCESS INCLUS": "fa-circle-check",
+  "LUXIA SIGNATURE INCLUS": "fa-circle-check",
+  "COMPRENDRE & APPRENDRE": "fa-book-open",
+  "ACCÈS PREMIUM": "fa-star",
+  "PRIORITÉ & ACCOMPAGNEMENT": "fa-handshake"
+},x = d.map((e) => "\n\n    ".concat(
       e.label ? "\n\n    <div class=\"mt-5 mb-2\">\n\n      <div class=\"flex items-center gap-2\">\n\n        <i class=\"fas ".concat(
 
 
@@ -2622,29 +3046,26 @@ window._wizardOpenForCourse = function (courseId, title, priceUsd) {
         e, "</span>\n\n    </div>")
       ).join(""), "\n\n  ")
     ).join("");return "\n\n  <div class=\"rounded-2xl border ".concat(
-    t.cardBorder, " bg-gradient-to-b ").concat(t.gradient, " flex flex-col overflow-hidden hover:shadow-2xl hover:-translate-y-0.5 transition-all duration-300\">\n\n    <!-- En-t\xEAte prix -->\n\n    <div class=\"bg-gradient-to-b ").concat(
+    t.cardBorder, e.category_id === "cat-leader" && _hasDistinctMonthly ? " leader-subscription-card" : "", " bg-gradient-to-b ").concat(t.gradient, " flex flex-col overflow-hidden hover:shadow-2xl hover:-translate-y-0.5 transition-all duration-300\">\n\n    <!-- En-t\xEAte prix -->\n\n    <div class=\"bg-gradient-to-b ").concat(
 
     t.headerBg, " px-6 pt-6 pb-5 border-b ").concat(t.cardBorder, "\">\n\n      <div class=\"flex items-start justify-between gap-2 mb-2\">\n\n        <h3 class=\"text-xl font-extrabold text-white tracking-tight leading-tight\">").concat(
 
-    e.name, "</h3>\n\n        <span class=\"shrink-0 text-xs px-2.5 py-1 rounded-full border ").concat(
+    e.category_id === "cat-leader" ? "LEADER " + e.title : e.name, "</h3>\n\n        <span class=\"shrink-0 text-xs px-2.5 py-1 rounded-full border ").concat(
     t.badgeBg, " font-semibold whitespace-nowrap\">\n\n          ").concat(
-    s ? "Abonnement" : "Unique", "\n\n        </span>\n\n      </div>\n\n      ").concat(
+    _hasDistinctMonthly ? "Entrée + Abonnement" : (s ? "Abonnement mensuel" : "Paiement unique"), "\n\n        </span>\n\n      </div>\n\n      ").concat(
 
 
-    e.description ? "<p class=\"text-xs text-gray-400 leading-relaxed mb-4 italic\">".concat(e.description, "</p>") : "", "\n\n      <div class=\"flex items-baseline gap-1 mb-4\">\n\n        <span class=\"text-4xl font-black ").concat(
-
-    t.priceColor, "\">").concat(r, "</span>\n\n        ").concat(
-    i, "\n\n      </div>\n\n      <div class=\"flex flex-wrap gap-2\">\n\n        <span class=\"text-xs px-2.5 py-1 rounded-full ").concat(
+    e.description ? "<p class=\"text-xs text-gray-400 leading-relaxed mb-4 italic\">".concat(e.description, "</p>") : "", "\n\n      " + (_hasDistinctMonthly ? '<div class="mb-4"><div class="flex items-center gap-2 mb-2 px-3 py-1.5 rounded-lg bg-dark-700/60 border border-dark-500/50 w-fit"><span class="text-xs text-gray-400 font-medium">Droit d&#39;entrée :</span><span class="text-sm font-bold text-white">' + _entryPrice + '</span><span class="text-xs text-gray-500 ml-1">(unique)</span></div><div class="flex items-baseline gap-1"><span class="text-4xl font-black ' + t.priceColor + '">' + r + '</span><span class="text-base font-normal text-gray-400">/mois</span></div></div>' : '<div class="flex items-baseline gap-1 mb-4"><span class="text-4xl font-black ' + t.priceColor + '">' + r + '</span>' + i + '</div>') + "\n\n      <div class=\"flex flex-wrap gap-2\">\n\n        <span class=\"text-xs px-2.5 py-1 rounded-full ").concat(
 
 
     t.accentBg, " ").concat(t.accent, " border ").concat(t.cardBorder, " font-medium\">\n\n          <i class=\"fas fa-chart-bar mr-1 text-xs\"></i>").concat(
-    (e.payment_mode==='subscription'?(e.bv_per_payment||e.bv_value)+' BV/mois':e.bv_value+' BV'), "\n\n        </span>\n\n        <!-- Point 6 : direct_commission_rate masqu\xE9 c\xF4t\xE9 membre (confidentiel admin) -->\n\n        ").concat(
+    (_hasDistinctMonthly ? (e.bv_value||0)+' BV entrée · '+(e.bv_per_payment||0)+' BV/mois' : (e.payment_mode==='subscription'?(e.bv_per_payment||e.bv_value)+' BV/mois':e.bv_value+' BV')), "\n\n        </span>\n\n        <!-- Point 6 : direct_commission_rate masqu\xE9 c\xF4t\xE9 membre (confidentiel admin) -->\n\n        ").concat(
 
 
-    l > 0 ? "\n\n        <span class=\"text-xs px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-medium\">\n\n          <i class=\"fas fa-star mr-1 text-xs\"></i>".concat(
+    (e.category_id !== 'cat-will-be-coaching' && (e.dreamiles_rate > 0 || l > 0)) ? "\n\n        <span class=\"text-xs px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-medium\">\n\n          <i class=\"fas fa-star mr-1 text-xs\"></i>".concat(
 
-      l, " Dreamiles/mois\n\n        </span>") :
-    "", "\n\n      </div>\n\n    </div>\n\n    <!-- Features -->\n\n    <div class=\"px-6 py-4 flex-1\">\n\n      ").concat(
+      e.category_id === 'cat-will-be-coaching' ? '' : (e.dreamiles_rate > 0 ? '1 $ = ' + e.dreamiles_rate + ' Dreamile(s)' : l + ' Dreamiles/mois'), "\n\n        </span>") :
+    "", "\n\n      </div>\n\n      " + (_hasDistinctMonthly && !(window._memberSubscriptions || []).some(sub => sub.package_id === e.id && sub.funding_source === "admin_grant") ? (e.category_id === "cat-leader" ? '<details class="leader-subscription-info"><summary><i class="fas fa-circle-info"></i> Comment fonctionne l’abonnement <i class="fas fa-chevron-down leader-subscription-chevron"></i></summary><ul><li><i class="fas fa-check"></i>Droit d&#39;entrée unique — accès immédiat pendant 1 mois</li><li><i class="fas fa-check"></i>Abonnement mensuel pour maintenir tous les accès</li><li><i class="fas fa-ban"></i>Sans renouvellement, tous les services sont bloqués</li></ul></details>' : '<div class="mt-3 rounded-xl bg-dark-700/50 border border-dark-500/40 px-4 py-3"><div class="flex items-center gap-2 text-xs text-gray-400 mb-1"><i class="fas fa-circle-info text-gold-400/70"></i><span class="font-semibold text-gray-300">Comment ça fonctionne</span></div><ul class="space-y-1"><li class="flex items-start gap-2 text-xs text-gray-400"><i class="fas fa-check text-green-500/80 mt-0.5 shrink-0"></i>Droit d&#39;entrée unique — accès immédiat pendant 1 mois</li><li class="flex items-start gap-2 text-xs text-gray-400"><i class="fas fa-check text-green-500/80 mt-0.5 shrink-0"></i>Abonnement mensuel pour maintenir tous les accès</li><li class="flex items-start gap-2 text-xs text-gray-400"><i class="fas fa-ban text-red-500/70 mt-0.5 shrink-0"></i>Sans renouvellement, tous les services sont bloqués</li></ul></div>') : '') + "\n\n    </div>\n\n    <!-- Features -->\n\n    <div class=\"px-6 py-4 flex-1\">\n\n      ").concat(
 
 
 
@@ -2664,10 +3085,40 @@ window._wizardOpenForCourse = function (courseId, title, priceUsd) {
           return '<div class="w-full text-center py-3.5 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-300 text-sm font-semibold flex items-center justify-center gap-2"><i class="fas fa-clock"></i>' + _brLabel + '</div>';
         }
         return '<button onclick="brokerRedirect(\'' + e.id + '\',\'' + encodeURIComponent(e.name) + '\',event)" class="w-full bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-white font-bold py-3.5 rounded-xl transition-all duration-200 text-sm shadow-lg flex items-center justify-center gap-2"><i class="fas fa-external-link-alt"></i>S&#39;inscrire chez le broker</button>';
-      }if (e.payment_mode === 'subscription' && sameOwned) {
-        var _subStatus = (window._memberSubscriptions || []).find(function(s){ return s.package_id === e.id; });
+      }if (e.category_id === 'cat-will-be-coaching') {
+        if (!Number(e.is_active))
+          return '<div class="w-full text-center py-3.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-200 text-sm font-semibold"><i class="fas fa-clock mr-2"></i>Présentation uniquement — non disponible à l’achat</div>';
+        const awaiting = n.find(o => o.package_id === e.id && (o.status === 'pending' || o.status === 'proof_submitted'));
+        if (awaiting?.status === 'proof_submitted')
+          return '<div class="text-center py-3 text-amber-300">Capture reçue — validation manuelle en attente</div>';
+        if (awaiting?.status === 'pending')
+          return '<button onclick="wbcShowCapture(\'' + awaiting.id + '\')" class="w-full rounded-xl bg-indigo-600 text-white font-bold py-3.5">Déposer ma capture</button>';
+        if (superiorInCat)
+          return '<div class="w-full text-center py-3.5 rounded-xl bg-gray-700/50 border border-gray-600/40 text-gray-500 text-sm font-semibold"><i class="fas fa-lock mr-2"></i>Un niveau WBC supérieur est déjà actif</div>';
+        if (sameOwned && sameOwned.package_expires_at && Date.parse(sameOwned.package_expires_at) > Date.now()) {
+          let rights = {};
+          try { rights = JSON.parse(e.leader_entitlements || '{}'); } catch {}
+          const brokerButtons = (rights.synex ? '<button onclick="serviceRedirect(\'synex-libre\',this)" class="rounded-lg bg-orange-600 px-3 py-2 text-sm text-white">Ouvrir Synex</button>' : '')
+            + (Number(rights.kronex) > 0 ? '<button onclick="serviceRedirect(\'kronex\',this)" class="rounded-lg bg-purple-600 px-3 py-2 text-sm text-white">Ouvrir Kronex</button>' : '');
+          return '<div class="text-center py-3 text-green-400">Accès actif jusqu’au ' + fmtDate(sameOwned.package_expires_at) + '</div>'
+            + (brokerButtons ? '<div class="flex flex-wrap gap-2 justify-center">' + brokerButtons + '</div>' : '');
+        }
+        if (activeOrder) {
+          const currentPrice = Number(activeOrder.price_eur || activeOrder.amount_eur || 0);
+          const difference = Math.max(0, Number(e.price_eur || 0) - currentPrice);
+          return '<button onclick="wbcUpgrade(\'' + e.id + '\',' + difference + ')" class="w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3.5"><i class="fas fa-arrow-up mr-2"></i>Upgrader — ' + difference.toLocaleString('fr-FR') + ' €</button>';
+        }
+        return '<button onclick="wbcBuy(\'' + e.id + '\')" class="w-full rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3.5">Demander pour ' + _offerPrice.toLocaleString('fr-FR') + ' € — 36 mois</button>';
+      }var _subStatus = (window._memberSubscriptions || []).find(function(s){ return s.package_id === e.id; });
+      if (e.payment_mode === 'subscription' && (sameOwned || _subStatus)) {
         var _subAccess = _subStatus ? _subStatus.access_status : (sameOwned ? 'active' : null);
         if (_subAccess === 'active' || _subAccess === 'grace') {
+          if (_subStatus && _subStatus.funding_source === 'admin_grant') {
+            return '<div class="w-full text-center py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm font-semibold"><i class="fas fa-gift mr-2"></i>Accès offert par l’administration' + (_subStatus.coverage_ends_at ? ' jusqu’au ' + fmtDate(_subStatus.coverage_ends_at) : ' sans échéance') + '<div class="text-xs mt-1">Aucun prélèvement ni renouvellement automatique.</div></div>';
+          }
+          if (_subStatus && _subStatus.funding_source === 'wbc_prepaid') {
+            return '<div class="w-full text-center py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm font-semibold"><i class="fas fa-shield-alt mr-2"></i>Prépayé via Will Be Coaching jusqu’au ' + fmtDate(_subStatus.coverage_ends_at) + '</div>';
+          }
           return '<div class="space-y-3">'
             + '<div class="w-full text-center py-2 rounded-xl bg-green-500/10 border border-green-500/30 text-green-400 text-sm font-semibold flex items-center justify-center gap-2"><i class="fas fa-check-circle"></i>Abonnement actif</div>'
             + '<div class="grid grid-cols-2 gap-2">'
@@ -2678,9 +3129,93 @@ window._wizardOpenForCourse = function (courseId, title, priceUsd) {
           return '<div class="w-full text-center py-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-sm font-semibold flex items-center justify-center gap-2"><i class="fas fa-ban"></i>Abonnement suspendu</div>';
         }
         return '<div class="w-full text-center py-3.5 rounded-xl bg-green-500/10 border border-green-500/30 text-green-400 text-sm font-semibold flex items-center justify-center gap-2"><i class="fas fa-check-circle"></i>Abonnement actif</div>';
-      }if (sameOwned) {return '<div class="w-full text-center py-3.5 rounded-xl bg-green-500/10 border border-green-500/30 text-green-400 text-sm font-semibold flex items-center justify-center gap-2"><i class="fas fa-check-circle"></i>Package actif</div>';}if (superiorInCat) {const _supMsg = isSubPkg ? 'Vous avez déjà un abonnement supérieur' : '<i class="fas fa-lock mr-1"></i>Niveau d\'abord atteint — Upgrade requis';return '<div class="w-full text-center py-3.5 rounded-xl bg-gray-700/50 border border-gray-600/40 text-gray-500 text-sm font-semibold flex items-center justify-center gap-2 cursor-not-allowed select-none">' + _supMsg + '</div>';}if (activeOrder) {const _upgLabel = isSubPkg ? 'Passer au Premium' : 'Upgrader depuis ' + (activeOrder.package_name || 'mon package');const _upgIcon = isSubPkg ? 'fa-arrow-up' : 'fa-arrow-up';return "<button onclick=\"wizardStart('".concat(e.id, "','").concat(encodeURIComponent(e.name), "',").concat(e.price_usd, ",").concat(e.bv_value, ",true,").concat(activeOrder.price_usd || 0, ",").concat(activeOrder.bv_value || 0, ")\" class=\"w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3.5 rounded-xl transition-all duration-200 text-sm shadow-lg flex items-center justify-center gap-2\"><i class=\"fas fa-arrow-up\"></i>").concat(_upgLabel, "</button>");}return "<button onclick=\"wizardStart('".concat(e.id, "','").concat(encodeURIComponent(e.name), "',").concat(e.price_usd, ",").concat(e.bv_value, ",false,0,0)\" class=\"w-full ").concat(t.btnClass, " text-white font-bold py-3.5 rounded-xl transition-all duration-200 text-sm shadow-lg flex items-center justify-center gap-2\"><i class=\"fas fa-shopping-cart\"></i>").concat(s ? "S'abonner maintenant" : "Acquérir ce package", "</button>");})(), "\n\n    </div>\n\n  </div>");
+      }if (superiorInCat) {const _supMsg = isSubPkg ? 'Vous avez déjà un abonnement supérieur' : '<i class="fas fa-lock mr-1"></i>Un niveau supérieur est déjà actif';return '<div class="w-full text-center py-3.5 rounded-xl bg-gray-700/50 border border-gray-600/40 text-gray-500 text-sm font-semibold flex items-center justify-center gap-2 cursor-not-allowed select-none">' + _supMsg + '</div>';}if (sameOwned) {return '<div class="w-full text-center py-3.5 rounded-xl bg-green-500/10 border border-green-500/30 text-green-400 text-sm font-semibold flex items-center justify-center gap-2"><i class="fas fa-check-circle"></i>Package actif</div>';}if (activeOrder) {const _upgLabel = isSubPkg ? 'Passer au Premium' : 'Upgrader depuis ' + (activeOrder.package_name || 'mon package');const _upgIcon = isSubPkg ? 'fa-arrow-up' : 'fa-arrow-up';return "<button onclick=\"wizardStart('".concat(e.id, "','").concat(encodeURIComponent(e.name), "',").concat(e.price_usd, ",").concat(e.bv_value, ",true,").concat(activeOrder.price_usd || 0, ",").concat(activeOrder.bv_value || 0, ")\" class=\"w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3.5 rounded-xl transition-all duration-200 text-sm shadow-lg flex items-center justify-center gap-2\"><i class=\"fas fa-arrow-up\"></i>").concat(_upgLabel, "</button>");}return "<button onclick=\"wizardStart('".concat(e.id, "','").concat(encodeURIComponent(e.name), "',").concat(e.price_usd, ",").concat(e.bv_value, ",false,0,0,").concat(_hasDistinctMonthly ? Number(e.price_monthly) : 0, ")\" class=\"w-full ").concat(t.btnClass, " text-white font-bold py-3.5 rounded-xl transition-all duration-200 text-sm shadow-lg flex items-center justify-center gap-2\"><i class=\"fas fa-shopping-cart\"></i>").concat(_hasDistinctMonthly ? "Démarrer — " + _cur + Number(e.price_usd).toLocaleString("fr-FR") + " puis " + _cur + Number(e.price_monthly).toLocaleString("fr-FR") + "/mois" : (s ? "S'abonner maintenant" : "Acquérir ce package"), "</button>").concat(dreamilesPackageButton(e));})(), "\n\n    </div>\n\n  </div>");
 
-}async function renderPackages(e) {e.innerHTML = '<div class="flex items-center justify-center py-16"><div class="loader"></div></div>';try {const [t, _bsRes, _subRes] = await Promise.all([api("GET", "/members/packages"), api("GET", "/broker/status").catch(() => ({ registrations: [] })), api("GET", "/members/subscription").catch(() => ({ subscriptions: [] }))]);window._brokerRegs = _bsRes.registrations || [];window._memberSubscriptions = (_subRes.subscriptions || []);_gw = _buildGw(t.gateways || {}), _adminFeeInfo = t.adminFee || { amount: 0, active: !1, paid: !0 };_licPriceForWizard = t.licensePrice || 97;const n = {},a = {};for (const e of t.packages || []) {const t = e.category_id || "_none";n[t] || (n[t] = [], a[t] = { name: e.category_name || "Packages", icon: e.category_icon || "[+]", desc: e.category_description || "", tag: e.category_tag || "" }), n[t].push(e);}window._pkgData = { pkgByCategory: n, categoryMeta: a, myOrders: t.myOrders || [] };const s = ["cat-synex", "cat-ezra", "cat-luxia", "cat-club", "cat-synex-triomarkets"].filter((e) => n[e]),r = Object.keys(n).filter((e) => !s.includes(e)),i = [...s, ...r].map((e) => {const t = n[e],s = a[e],r = CAT_THEME[e] || CAT_THEME._none,i = getCatMeta(e, a),l = Math.min(...t.map((e) => e.price_usd)),d = Math.max(...t.map((e) => e.price_usd)),o = t.some((e) => "monthly" === e.pricing_type || "subscription" === e.payment_mode),c = "EUR" === t[0]?.currency ? "€" : "$";return l === d ? Number(l).toLocaleString("fr-FR") : (Number(l).toLocaleString("fr-FR"), Number(d).toLocaleString("fr-FR")), "\n\n      <div onclick=\"showPackageCategory('".concat(
+}
+// Separate capture-only flow: no PSP session, wallet debit or automatic approval.
+let _wbcPaying = false;
+function wbcShowCapture(orderId) {
+  if (!/^[-a-zA-Z0-9]{8,80}$/.test(orderId)) return;
+  showModal(`<div class="p-6 space-y-5 max-w-md mx-auto">
+    <h3 class="text-xl font-bold text-white">Will Be Coaching — justificatif</h3>
+    <p class="text-sm text-gray-300">Ajoutez une capture d'écran du règlement déjà effectué. L'équipe vérifiera votre demande avant d'activer le pack et ses accès pendant 36 mois.</p>
+    <p class="text-sm text-amber-300">Aucune instruction de règlement n'est encore publiée ici. Si vous n'avez pas reçu les coordonnées officielles de l'équipe, ne faites pas de virement : contactez le support avant de payer.</p>
+    <p class="text-sm text-amber-300">La capture seule ne valide pas le règlement. Aucun accès ni BV n'est accordé avant acceptation manuelle.</p>
+    <label class="block text-sm text-gray-300" for="wbc-capture-file">Capture JPG, PNG ou WebP (maximum 3 Mo)</label>
+    <input id="wbc-capture-file" type="file" accept="image/jpeg,image/png,image/webp" class="block w-full text-sm text-white">
+    <div class="flex gap-2"><button onclick="closeModal()" class="px-4 py-2 rounded-lg bg-dark-700 text-white">Annuler</button>
+    <button id="wbc-submit-capture" onclick="wbcSubmitCapture('${orderId}')" class="px-4 py-2 rounded-lg bg-indigo-600 text-white">Envoyer la capture</button></div>
+  </div>`);
+}
+async function wbcSubmitCapture(orderId) {
+  const file = document.getElementById('wbc-capture-file')?.files?.[0];
+  if (!file || !['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 3*1024*1024)
+    return showToast('Capture JPG, PNG ou WebP requise (maximum 3 Mo)', 'error');
+  const btn = document.getElementById('wbc-submit-capture');
+  if (btn) btn.disabled = true;
+  try {
+    const data = new FormData(); data.append('file', file);
+    const response = await fetch(`/api/members/packages/order/${encodeURIComponent(orderId)}/capture`, {
+      method: 'POST', headers: { Authorization: `Bearer ${memberToken}` }, body: data
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Envoi impossible');
+    closeModal(); showToast('Capture reçue — vérification manuelle en attente'); showPage('packages');
+  } catch (err) { showToast(err.message || 'Envoi impossible', 'error'); if (btn) btn.disabled = false; }
+}
+async function wbcUpgrade(packageId, expectedDifference) {
+  if (_wbcPaying) return;
+  const offer = Object.values(window._pkgData?.pkgByCategory || {}).flat()
+    .find(p => p.id === packageId && p.category_id === 'cat-will-be-coaching');
+  const difference = Number(expectedDifference || 0);
+  if (!offer || !Number(offer.is_active) || difference <= 0 ||
+      !window.confirm(`Upgrader vers ${offer.name} pour ${difference.toLocaleString('fr-FR')} € ? La date de fin des 36 mois reste inchangée et une capture du règlement sera requise.`)) return;
+  _wbcPaying = true;
+  try {
+    const order = await api('POST', '/members/packages/upgrade', {
+      target_package_id: packageId, payment_method: 'manual'
+    });
+    if (order.currency !== 'EUR' || Number(order.admin_fee) !== 0 ||
+        Number(order.total_amount) !== difference) throw new Error('Upgrade EUR non conforme');
+    wbcShowCapture(order.order_id);
+  } catch (err) {
+    if (err.existing_order_id && err.existing_status === 'pending') wbcShowCapture(err.existing_order_id);
+    else showToast(err?.error || err?.message || 'Impossible de créer l’upgrade', 'error');
+  } finally { _wbcPaying = false; }
+}
+async function wbcBuy(packageId) {
+  if (_wbcPaying) return;
+  const offer = Object.values(window._pkgData?.pkgByCategory || {}).flat()
+    .find(p => p.id === packageId && p.category_id === 'cat-will-be-coaching');
+  if (!offer || !Number(offer.is_active) || !window.confirm(`Demander ${offer.name} : ${Number(offer.price_eur).toLocaleString('fr-FR')} € en paiement unique, sans frais d'administration ni mensualité ? Vous devrez fournir une capture d'écran.`)) return;
+  _wbcPaying = true;
+  try {
+    const order = await api('POST', '/members/packages/order', {
+      package_id: packageId, payment_method: 'manual', product_type: 'package', add_license: false
+    });
+    if (order.currency !== 'EUR' || Number(order.admin_fee) !== 0 ||
+        Number(order.total_amount) !== Number(offer.price_eur)) throw new Error('Commande EUR non conforme');
+    wbcShowCapture(order.order_id);
+  } catch (err) {
+    if (err.existing_order_id && err.existing_status === 'pending') wbcShowCapture(err.existing_order_id);
+    else showToast(err?.error || err?.message || 'Impossible de créer la demande', 'error');
+  } finally { _wbcPaying = false; }
+}
+function renderLegacyPackageEntitlements(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const escLegacy = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  return `<section id="legacy-package-entitlements" class="mb-7 rounded-2xl border border-emerald-500/30 bg-emerald-950/20 overflow-hidden">
+    <header class="px-5 py-4 border-b border-emerald-500/20 flex items-center gap-3">
+      <span class="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center"><i class="fas fa-shield-check text-emerald-300"></i></span>
+      <div><h3 class="font-bold text-white">Mon pack historique</h3><p class="text-xs text-emerald-200/70">Droit conservé depuis l’ancien BackOffice — non disponible à la vente.</p></div>
+    </header>
+    <div class="divide-y divide-emerald-500/10">${items.map(item => `<article class="p-5 flex flex-col sm:flex-row sm:items-center gap-3">
+      <div class="flex-1"><div class="font-bold text-emerald-200">${escLegacy(item.legacy_package_name)}</div><div class="text-xs text-gray-400 mt-1">Accès correspondant : ${escLegacy(item.corresponding_package_name)} · acquis le ${fmtDate(item.granted_at)}</div></div>
+      <div class="flex items-center gap-3"><span class="font-black text-white">$${Number(item.legacy_price_usd || 0).toLocaleString('en-US')}</span><span class="text-xs px-3 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"><i class="fas fa-check-circle mr-1"></i>Conservé</span></div>
+    </article>`).join('')}</div>
+  </section>`;
+}
+async function renderPackages(e) {e.innerHTML = '<div class="flex items-center justify-center py-16"><div class="loader"></div></div>';try {const [t, _bsRes, _subRes, _dmRes] = await Promise.all([api("GET", "/members/packages"), api("GET", "/broker/status").catch(() => ({ registrations: [] })), api("GET", "/members/subscription").catch(() => ({ subscriptions: [] })), api("GET", "/members/dreamiles/store").catch(() => ({ offers: [], wallet: { balance: 0 } }))]);window._brokerRegs = _bsRes.registrations || [];window._memberSubscriptions = (_subRes.subscriptions || []);window._dreamilesOfferMap=new Map((_dmRes.offers||[]).map(o=>[o.target_type+':'+o.target_id,o]));window._dreamilesBalance=Number(_dmRes.wallet?.balance||0);const legacyHtml=renderLegacyPackageEntitlements(t.legacyEntitlements||[]);_gw = _buildGw(t.gateways || {}), _adminFeeInfo = t.adminFee || { amount: 0, active: !1, paid: !0 };_licPriceForWizard = t.licensePrice || 97;const n = {},a = {};for (const e of t.packages || []) {const t = e.category_id || "_none";n[t] || (n[t] = [], a[t] = { name: e.category_name || "Packages", icon: e.category_icon || "[+]", desc: e.category_description || "", tag: e.category_tag || "" }), n[t].push(e);}window._pkgData = { pkgByCategory: n, categoryMeta: a, myOrders: t.myOrders || [] };const s = ["cat-leader", "cat-synex", "cat-will-be-coaching", "cat-ezra", "cat-luxia", "cat-club", "cat-synex-triomarkets"].filter((e) => n[e]),r = Object.keys(n).filter((e) => !s.includes(e)),i = [...s, ...r].map((e) => {const t = n[e],s = a[e],r = CAT_THEME[e] || CAT_THEME._none,i = getCatMeta(e, a),l = Math.min(...t.map((e) => e.price_eur ?? e.price_usd)),d = Math.max(...t.map((e) => e.price_eur ?? e.price_usd)),o = t.some((e) => "monthly" === e.pricing_type || "subscription" === e.payment_mode),c = "EUR" === t[0]?.currency ? "€" : "$";return l === d ? Number(l).toLocaleString("fr-FR") : (Number(l).toLocaleString("fr-FR"), Number(d).toLocaleString("fr-FR")), "\n\n      <div onclick=\"showPackageCategory('".concat(
           e, "')\"\n\n        class=\"group cursor-pointer rounded-2xl border ").concat(
           r.border, " ").concat(r.catCardHover, "\n\n               bg-gradient-to-br ").concat(
           r.catCardBg, " p-7\n\n               hover:shadow-2xl hover:-translate-y-1 transition-all duration-300\">\n\n\n\n        <!-- Ic\xF4ne + nom -->\n\n        <div class=\"flex items-center gap-4 mb-4\">\n\n          <div class=\"w-14 h-14 rounded-2xl ").concat(
@@ -2700,7 +3235,7 @@ window._wizardOpenForCourse = function (courseId, title, priceUsd) {
 
 
 
-          i.desc, "</p>\n\n\n\n        <!-- Prix range + nb packages -->\n\n        <div class=\"flex items-end justify-between\">\n\n          <div>\n\n            <div class=\"text-xs text-gray-500 mb-0.5 uppercase tracking-wide\">\xC0 partir de</div>\n\n            <div class=\"font-black text-xl ").concat(
+          i.desc, "</p>\n\n        ").concat(e === 'cat-will-be-coaching' && t.every(p => !Number(p.is_active)) ? '<p class="text-xs text-indigo-200 mb-4">Présentation uniquement — offres non disponibles à l’achat</p>' : '', "\n\n        <!-- Prix range + nb packages -->\n\n        <div class=\"flex items-end justify-between\">\n\n          <div>\n\n            <div class=\"text-xs text-gray-500 mb-0.5 uppercase tracking-wide\">\xC0 partir de</div>\n\n            <div class=\"font-black text-xl ").concat(
 
 
 
@@ -2728,6 +3263,7 @@ window._wizardOpenForCourse = function (courseId, title, priceUsd) {
 
       i, "\n\n      </div>\n\n      ").concat(
 
+      legacyHtml, "\n\n      ",
       (t.myOrders || []).length > 0 ? '<div class="mt-10">' + renderMyOrders(t.myOrders) + "</div>" : "", "\n\n    </div>\n\n    <div id=\"pkg-view-detail\" class=\"hidden\"></div>");
 
   } catch (t) {e.innerHTML = "<div class=\"p-4 text-red-400\">Erreur : ".concat(t.error || t.message, "</div>");}}function showPackageCategory(e) {const { pkgByCategory: t, categoryMeta: n } = window._pkgData || {};if (!t || !t[e]) return;const a = t[e],s = n[e],r = CAT_THEME[e] || CAT_THEME._none,i = getCatMeta(e, n),l = r.gridCols || "xl:grid-cols-3";window.scrollTo({ top: 0, behavior: "smooth" }), document.getElementById("pkg-view-categories").classList.add("hidden");const d = document.getElementById("pkg-view-detail");d.classList.remove("hidden"), d.innerHTML = "\n\n  <!-- Breadcrumb / Retour -->\n\n  <div class=\"mb-6 flex items-center gap-3\">\n\n    <button onclick=\"backToCategories()\"\n\n      class=\"group flex items-center gap-2 text-sm text-gray-400 hover:text-white transition-colors\">\n\n      <i class=\"fas fa-arrow-left group-hover:-translate-x-1 transition-transform duration-200\"></i>\n\n      Retour aux cat\xE9gories\n\n    </button>\n\n    <span class=\"text-gray-600\">/</span>\n\n    <span class=\"text-sm ".concat(
@@ -2755,7 +3291,7 @@ window._wizardOpenForCourse = function (courseId, title, priceUsd) {
 
 
 
-    l, " gap-6 items-start\">\n\n    ").concat(
+    l, e === "cat-leader" ? " leader-package-grid" : "", " gap-6 items-start\">\n\n    ").concat(
     a.map((e) => renderPkgCard(e, r, (window._pkgData || {}).myOrders || [])).join(""), "\n\n  </div>\n\n\n\n  <!-- Retour bas -->\n\n  <div class=\"mt-10 text-center\">\n\n    <button onclick=\"backToCategories()\"\n\n      class=\"inline-flex items-center gap-2 text-sm text-gray-400 hover:text-white border border-dark-600 hover:border-dark-400 px-5 py-2.5 rounded-xl transition-all\">\n\n      <i class=\"fas fa-th-large\"></i>\n\n      Voir toutes les cat\xE9gories\n\n    </button>\n\n  </div>");
 
 
@@ -2842,13 +3378,13 @@ async function serviceRedirect(type, btnEl) {
     e.map((e) => "\n\n      <div class=\"px-6 py-4 flex flex-col sm:flex-row sm:items-center gap-3\">\n\n        <div class=\"flex-1\">\n\n          <div class=\"font-medium text-sm\">".concat(
 
 
-      e.pkg_name, "</div>\n\n          <div class=\"text-xs text-gray-500 mt-0.5\">R\xE9f. ").concat(
-      e.id.substring(0, 12), "\u2026 \xB7 ").concat(fmtDate(e.created_at), "</div>\n\n        </div>\n\n        <div class=\"flex items-center gap-3 flex-wrap\">\n\n          <span class=\"font-bold text-rouge-400\">$").concat(
+      e.package_name || e.pkg_name || 'Package', "</div>\n\n          <div class=\"text-xs text-gray-500 mt-0.5\">R\xE9f. ").concat(
+      e.id.substring(0, 12), "\u2026 \xB7 ").concat(fmtDate(e.created_at), "</div>\n\n        </div>\n\n        <div class=\"flex items-center gap-3 flex-wrap\">\n\n          <span class=\"font-bold text-rouge-400\">").concat(
 
 
-      Number(e.amount_usd).toLocaleString("en-US"), "</span>\n\n          <span class=\"text-xs px-3 py-1 rounded-full border ").concat(
-      n[e.status] || "text-gray-400 bg-gray-500/10 border-gray-500/30", "\">").concat(t[e.status] || e.status, "</span>\n\n          ").concat(
-      "pending" === e.status ? "<button onclick=\"wizardProofOnly('".concat(e.id, "')\" class=\"text-xs bg-blue-600/20 text-blue-400 border border-blue-500/30 px-3 py-1.5 rounded-lg hover:bg-blue-600/30 transition\"><i class=\"fas fa-upload mr-1\"></i>Soumettre preuve</button>") : "", "\n\n          ").concat(
+      e.currency === 'EUR' ? '€' : '$', Number(e.currency === 'EUR' ? e.amount_eur : e.amount_usd).toLocaleString("en-US"), "</span>\n\n          <span class=\"text-xs px-3 py-1 rounded-full border ").concat(
+      n[e.status] || "text-gray-400 bg-gray-500/10 border-gray-500/30", "\">").concat(e.currency === 'EUR' && e.status === 'pending' ? 'Capture attendue — vérification manuelle' : t[e.status] || e.status, "</span>\n\n          ").concat(
+      "pending" === e.status ? "<button onclick=\"".concat(e.currency === 'EUR' ? 'wbcShowCapture' : 'wizardProofOnly', "('" , e.id, "')\" class=\"text-xs bg-blue-600/20 text-blue-400 border border-blue-500/30 px-3 py-1.5 rounded-lg hover:bg-blue-600/30 transition\"><i class=\"fas fa-upload mr-1\"></i>", e.currency === 'EUR' ? 'Déposer ma capture' : 'Soumettre preuve', "</button>") : "", "\n\n          ").concat(
       "rejected" === e.status ? '<span class="text-xs text-orange-400 bg-orange-500/10 border border-orange-500/30 px-3 py-1.5 rounded-lg flex items-center gap-1"><i class="fas fa-info-circle"></i>Commandez à nouveau</span>' : "", "\n\n        </div>\n\n      </div>")
 
     ).join(""), "\n\n    </div>\n\n  </div>");
@@ -2862,7 +3398,7 @@ async function serviceRedirect(type, btnEl) {
 
     n, "%\"></div>\n\n    </div>\n\n  </div>");
 
-}function wizardStart(e, t, n, a, s, r, i) {_wizardReset(), _wizardData.pkgId = e, _wizardData.pkgName = decodeURIComponent(t), _wizardData.price = Number(n), _wizardData.bv = Number(a), _wizardData.isUpgrade = !!s, _wizardData.currentPrice = Number(r || 0), _wizardData.currentBV = Number(i || 0), _wizardData.diffPrice = _wizardData.isUpgrade ? Math.max(0, _wizardData.price - _wizardData.currentPrice) : _wizardData.price, _wizardData.diffBV = _wizardData.isUpgrade ? Math.max(0, _wizardData.bv - _wizardData.currentBV) : _wizardData.bv, _wizardData.addLicense = !1, _wizardData.licensePrice = typeof _licPriceForWizard !== "undefined" ? _licPriceForWizard : 97;const l = _adminFeeInfo.mode || "once",d = _adminFeeInfo.active && ("multiple" === l || !_adminFeeInfo.paid),o = d ? Number(_adminFeeInfo.amount) : 0,c = _wizardData.isUpgrade ? "\n\n    <div class=\"bg-green-900/20 border border-green-500/30 rounded-lg p-3 text-sm space-y-1\">\n\n      <div class=\"flex justify-between text-gray-400\">\n\n        <span><i class=\"fas fa-minus-circle text-gray-500 mr-1\"></i>Package actuel (d\xE9j\xE0 pay\xE9)</span>\n\n        <span>$".concat(
+}function wizardStart(e, t, n, a, s, r, i, m) {_wizardReset(), _wizardData.pkgId = e, _wizardData.pkgName = decodeURIComponent(t), _wizardData.price = Number(n), _wizardData.bv = Number(a), _wizardData.isUpgrade = !!s, _wizardData.currentPrice = Number(r || 0), _wizardData.currentBV = Number(i || 0), _wizardData.priceMonthly = Number(m || 0), _wizardData.diffPrice = _wizardData.isUpgrade ? Math.max(0, _wizardData.price - _wizardData.currentPrice) : _wizardData.price, _wizardData.diffBV = _wizardData.isUpgrade ? Math.max(0, _wizardData.bv - _wizardData.currentBV) : _wizardData.bv, _wizardData.addLicense = !1, _wizardData.licensePrice = typeof _licPriceForWizard !== "undefined" ? _licPriceForWizard : 97;_wizardData.isSynexPackage = (window._pkgData?.pkgByCategory?.['cat-synex'] || []).some(p => p.id === e) || ['pkg-production','pkg-developpement','pkg-pinacle','pkg-influence'].includes(e);const l = _adminFeeInfo.mode || "once",d = _wizardData.isSynexPackage && _adminFeeInfo.active && ("multiple" === l || !_adminFeeInfo.paid),o = d ? Number(_adminFeeInfo.amount) : 0,c = _wizardData.isUpgrade ? "\n\n    <div class=\"bg-green-900/20 border border-green-500/30 rounded-lg p-3 text-sm space-y-1\">\n\n      <div class=\"flex justify-between text-gray-400\">\n\n        <span><i class=\"fas fa-minus-circle text-gray-500 mr-1\"></i>Package actuel (d\xE9j\xE0 pay\xE9)</span>\n\n        <span>$".concat(
 
 
 
@@ -2882,7 +3418,8 @@ async function serviceRedirect(type, btnEl) {
 
 
     _wizardData.pkgName, "</span>\n\n        <span class=\"text-rouge-400 font-bold text-xl\">$").concat(
-    _wizardData.diffPrice.toLocaleString("en-US"), "</span>\n\n      </div>\n\n      <div class=\"flex gap-4 text-sm text-gray-400\">\n\n        <span><i class=\"fas fa-chart-bar mr-1\"></i>+").concat(
+    _wizardData.diffPrice.toLocaleString("en-US"), "</span>\n\n      </div>\n\n      ").concat(
+    _wizardData.priceMonthly > 0 && !_wizardData.isUpgrade ? "<div class=\"flex items-center gap-2 text-sm text-amber-300/90 bg-amber-900/20 border border-amber-500/30 rounded-lg px-3 py-2\"><i class=\"fas fa-rotate text-amber-400/80\"></i>puis <strong>$" + _wizardData.priceMonthly.toLocaleString('en-US') + "/mois</strong> &mdash; abonnement mensuel automatique</div>" : "", "\n\n      <div class=\"flex gap-4 text-sm text-gray-400\">\n\n        <span><i class=\"fas fa-chart-bar mr-1\"></i>+").concat(
 
 
     _wizardData.diffBV, " BV cr\xE9dit\xE9s</span>\n\n        ").concat(
@@ -2892,7 +3429,7 @@ async function serviceRedirect(type, btnEl) {
     d ? "\n\n      <div class=\"bg-orange-900/20 border border-orange-500/30 rounded-lg p-3 text-sm text-orange-300\">\n\n        <i class=\"fas fa-info-circle mr-2\"></i>Frais d'administration : <strong>$".concat(
 
       o.toFixed(2), "</strong>").concat("once" === l ? " (1ère commande uniquement)" : " (facturés à chaque achat)", "\n\n      </div>") :
-    '\n      <div class="bg-green-900/10 border border-green-500/20 rounded-lg p-3 text-sm text-green-400">\n        <i class="fas fa-check-circle mr-2"></i>Frais d\'administration : déjà réglés\n      </div>', "\n\n    </div>\n\n    <div class=\"flex gap-3\">\n\n      <button onclick=\"wizardClose()\" class=\"flex-1 py-3 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm\">Annuler</button>\n\n      <button onclick=\"wizardStep2()\" class=\"flex-1 py-3 bg-rouge-500 text-dark-900 font-bold rounded-xl hover:bg-rouge-500 transition text-sm\">\n\n        Continuer <i class=\"fas fa-arrow-right ml-2\"></i>\n\n      </button>\n\n    </div>\n\n  </div>")
+    (_wizardData.isSynexPackage ? '\n      <div class="bg-green-900/10 border border-green-500/20 rounded-lg p-3 text-sm text-green-400">\n        <i class="fas fa-check-circle mr-2"></i>Frais d\'administration : déjà réglés\n      </div>' : '<div class="bg-green-900/10 border border-green-500/20 rounded-lg p-3 text-sm text-green-400">Aucun frais d\'administration sur ce package (licence éventuelle inchangée).</div>'), "\n\n    </div>\n\n    <div class=\"flex gap-3\">\n\n      <button onclick=\"wizardClose()\" class=\"flex-1 py-3 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm\">Annuler</button>\n\n      <button onclick=\"wizardStep2()\" class=\"flex-1 py-3 bg-rouge-500 text-dark-900 font-bold rounded-xl hover:bg-rouge-500 transition text-sm\">\n\n        Continuer <i class=\"fas fa-arrow-right ml-2\"></i>\n\n      </button>\n\n    </div>\n\n  </div>")
 
 
 
@@ -2943,7 +3480,7 @@ async function serviceRedirect(type, btnEl) {
 
     _wizardData.pkgId, "','").concat(encodeURIComponent(_wizardData.pkgName), "',").concat(_wizardData.price, ",").concat(_wizardData.bv, ",").concat(_wizardData.isUpgrade, ",").concat(_wizardData.currentPrice, ",").concat(_wizardData.currentBV, ")\"\n\n      class=\"text-sm text-gray-500 hover:text-gray-300 transition\"><i class=\"fas fa-arrow-left mr-1\"></i>Retour</button>\n\n  </div>")
 
-  );}function wizardSetLicense(e) {_wizardData.addLicense = e, wizardStep3();}function wizardStep3() {const e = _adminFeeInfo.mode || "once",t = _adminFeeInfo.active && ("multiple" === e || !_adminFeeInfo.paid),n = t ? Number(_adminFeeInfo.amount) : 0,a = _wizardData.addLicense ? _wizardData.licensePrice || 97 : 0,s = (_wizardData.isUpgrade ? _wizardData.diffPrice : _wizardData.price) + a + n;_wizardData.totalAmt = s;const r = _wizardData.isUpgrade ? "\n\n      <div class=\"flex justify-between text-xs text-gray-500 pb-2 border-b border-dark-600\">\n\n        <span>Package actuel (d\xE9j\xE0 pay\xE9)</span>\n\n        <span>$".concat(
+  );}function wizardSetLicense(e) {_wizardData.addLicense = e, wizardStep3();}function wizardStep3() {const e = _adminFeeInfo.mode || "once",t = (_wizardData.isSynexPackage || _wizardData.addLicense) && _adminFeeInfo.active && ("multiple" === e || !_adminFeeInfo.paid),n = t ? Number(_adminFeeInfo.amount) : 0,a = _wizardData.addLicense ? _wizardData.licensePrice || 97 : 0,s = (_wizardData.isUpgrade ? _wizardData.diffPrice : _wizardData.price) + a + n;_wizardData.totalAmt = s;const r = _wizardData.isUpgrade ? "\n\n      <div class=\"flex justify-between text-xs text-gray-500 pb-2 border-b border-dark-600\">\n\n        <span>Package actuel (d\xE9j\xE0 pay\xE9)</span>\n\n        <span>$".concat(
 
 
     _wizardData.currentPrice.toLocaleString("en-US"), " \xB7 ").concat(_wizardData.currentBV, " BV</span>\n\n      </div>\n\n      <div class=\"flex justify-between\">\n\n        <span class=\"text-gray-400\">Upgrade \u2192 ").concat(
@@ -3005,7 +3542,9 @@ async function serviceRedirect(type, btnEl) {
 
 
   }).join("");
-  let _preWbal = 0;try {const _pwr = await api("GET", "/members/wallet");_preWbal = Number(_pwr.wallet?.balance || _pwr.member?.wallet_balance) || 0;window._memberWalletBalance = _preWbal;} catch (_pwe) {_preWbal = 0;}window._wStep4Data = { e: e, t: t, n: n, a: a, s: s, r: r, i: i, _v2Btns: _v2Btns, _v2ManualBtns: _v2ManualBtns, _preWbal: _preWbal };setTimeout(function () {_wizardRenderStep4(window._wStep4Data);}, 0);}
+  let _preWbal = 0;try {const _pwr = await api("GET", "/members/wallet");_preWbal = Number(_pwr.wallet?.balance || _pwr.member?.wallet_balance) || 0;window._memberWalletBalance = _preWbal;} catch (_pwe) {_preWbal = 0;}
+  let _dmStore=null,_dmStoreError=null;try {_dmStore=await api("GET","/members/dreamiles/store");} catch (_dme) {_dmStoreError=_dme;console.warn('[Paiement DreamMiles] Boutique indisponible:',_dme?.error||_dme?.message||_dme);}
+  window._wStep4Data = { e: e, t: t, n: n, a: a, s: s, r: r, i: i, _v2Btns: _v2Btns, _v2ManualBtns: _v2ManualBtns, _preWbal: _preWbal, _dmStore: _dmStore, _dmStoreError: _dmStoreError };setTimeout(function () {_wizardRenderStep4(window._wStep4Data);}, 0);}
 function _wizardRenderStep4(_d) {var e = _d.e,t = _d.t,n = _d.n,a = _d.a,s = _d.s,r = _d.r,i = _d.i,_v2Btns = _d._v2Btns,_v2ManualBtns = _d._v2ManualBtns,_preWbal = _d._preWbal;window._wStep4Data = _d;_buildPayButtons(_d);}
 function _buildPayButtons(_d) {var e = _d.e,t = _d.t,n = _d.n,a = _d.a,s = _d.s,r = _d.r,i = _d.i,_v2Btns = _d._v2Btns,_v2ManualBtns = _d._v2ManualBtns,_preWbal = _d._preWbal;const l = !(n || a || s || r || i || cp_enabled || _v2Methods.length > 0 || true),d = i ? '\n  <button onclick="wizardSelectPayment(\'stripe\')"\n    class="w-full border-2 border-purple-500/40 rounded-xl p-4 text-left hover:border-purple-400 transition flex items-center gap-4 bg-purple-900/10">\n    <div class="flex gap-1.5 w-8 justify-center">\n      <i class="fas fa-credit-card text-purple-400 text-xl"></i>\n    </div>\n    <div>\n      <div class="font-bold text-white">Carte bancaire <span class="text-purple-400">/ Apple Pay / Google Pay</span></div>\n      <div class="text-xs text-gray-400">Paiement immédiat · Visa, Mastercard, Amex, Apple Pay, Google Pay</div>\n    </div>\n    <span class="ml-auto text-[9px] bg-green-500/20 text-green-400 border border-green-500/30 px-2 py-0.5 rounded-full font-semibold whitespace-nowrap">Recommandé</span>\n  </button>' : "",cp = cp_enabled ? '\n  <button onclick="wizardSelectPayment(\'coinpayments\')"\n    class="w-full border-2 border-orange-500/40 rounded-xl p-4 text-left hover:border-orange-400 transition flex items-center gap-4 bg-orange-900/10">\n    <div class="flex gap-1.5 w-8 justify-center">\n      <i class="fas fa-coins text-orange-400 text-xl"></i>\n    </div>\n    <div>\n      <div class="font-bold text-white">Cryptomonnaie <span class="text-orange-400">via CoinPayments</span></div>\n      <div class="text-xs text-gray-400">Bitcoin, Ethereum, USDT TRC20, Litecoin et plus</div>\n    </div>\n    <span class="ml-auto text-[9px] bg-orange-500/20 text-orange-400 border border-orange-500/30 px-2 py-0.5 rounded-full font-semibold whitespace-nowrap">Crypto</span>\n  </button>' : "",o = n ? '\n  <button onclick="wizardSelectPayment(\'paypal\')"\n    class="w-full border-2 border-blue-500/40 rounded-xl p-4 text-left hover:border-blue-400 transition flex items-center gap-4 bg-blue-900/10">\n    <div class="flex gap-1.5 w-8 justify-center">\n      <i class="fab fa-paypal text-blue-400 text-xl"></i>\n      <i class="far fa-credit-card text-blue-300 text-xl"></i>\n    </div>\n    <div>\n      <div class="font-bold text-white">PayPal <span class="text-blue-400">/ Carte bancaire</span></div>\n      <div class="text-xs text-gray-400">Paiement immédiat et sécurisé · Visa, Mastercard, PayPal</div>\n    </div>\n  </button>' : "",c = a ? "\n\n  <button onclick=\"wizardSelectPayment('bank')\"\n\n    class=\"w-full border-2 border-dark-500 rounded-xl p-4 text-left hover:border-green-400 transition flex items-center gap-4\">\n\n    <i class=\"fas fa-university text-green-400 text-2xl w-8 text-center\"></i>\n\n    <div><div class=\"font-bold text-white\">Virement bancaire</div><div class=\"text-xs text-gray-400\">2\u20133 jours ouvrables \xB7 ".concat(
 
@@ -3051,8 +3590,8 @@ function _buildWalletBtn() {var _d = window._wStep4Data;if (!_d) return;var _pre
 
       _wbal.toLocaleString('en-US', { minimumFractionDigits: 2 }), " / $").concat(_wamt.toLocaleString('en-US', { minimumFractionDigits: 2 }), " requis</div>\n\n    </div>\n\n  </div>");
 
-  }window._wPmtSimple.w = w;setTimeout(_wizardRenderFinal, 0);}
-function _wizardRenderFinal() {var _d = window._wStep4Data,_b = window._wPmtSimple;if (!_d || !_b) return;var e = _d.e;var l = _b.l,d = _b.d,cp = _b.cp,o = _b.o,c = _b.c,x = _b.x,p = _b.p,w = _b.w,_v2Btns = _d._v2Btns,_v2ManualBtns = _d._v2ManualBtns;_wizardShow("\n\n  ".concat(
+  }window._wPmtSimple.w = w;window._wPmtSimple.dm=dreamilesWizardPaymentButton(_d._dmStore,_wizardData);setTimeout(_wizardRenderFinal, 0);}
+function _wizardRenderFinal() {var _d = window._wStep4Data,_b = window._wPmtSimple;if (!_d || !_b) return;var e = _d.e;var l = _b.l,d = _b.d,cp = _b.cp,o = _b.o,c = _b.c,x = _b.x,p = _b.p,w = _b.w,dm = _b.dm,_v2Btns = _d._v2Btns,_v2ManualBtns = _d._v2ManualBtns;const dmError=_d._dmStoreError&&dreamilesWizardTarget(_wizardData)?'<div class="bg-red-900/10 border border-red-500/30 rounded-xl p-3 text-xs text-red-400"><i class="fas fa-circle-exclamation mr-2"></i>Impossible de charger le moyen de paiement DreamMiles. Actualisez puis réessayez.</div>':'';_wizardShow("\n\n  ".concat(
     _wizardProgress(4, 7), "\n\n  <div class=\"p-6 space-y-5\">\n\n    <div>\n\n      <h3 class=\"text-lg font-bold text-white\">Moyen de paiement</h3>\n\n      <p class=\"text-sm text-gray-400 mt-1\">Total \xE0 envoyer : <span class=\"text-rouge-400 font-bold\">$").concat(
 
 
@@ -3061,10 +3600,31 @@ function _wizardRenderFinal() {var _d = window._wStep4Data,_b = window._wPmtSimp
 
 
     l ? '<div class="bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-4 text-yellow-300 text-sm"><i class="fas fa-exclamation-triangle mr-2"></i>Aucune passerelle configurée. Contactez votre administrateur.</div>' : "", "\n\n      ").concat(
-    w).concat(d).concat(cp).concat(o).concat(c).concat(x).concat(p).concat(_v2Btns).concat(_v2ManualBtns, "\n\n    </div>\n\n    <button onclick=\"_wizardData.licenseOnly?wizardClose():wizardStep3()\" class=\"text-sm text-gray-500 hover:text-gray-300 transition\"><i class=\"fas fa-arrow-left mr-1\"></i>Retour</button>\n\n  </div>")
+    w).concat(dm).concat(dmError).concat(d).concat(cp).concat(o).concat(c).concat(x).concat(p).concat(_v2Btns).concat(_v2ManualBtns, "\n\n    </div>\n\n    <button onclick=\"_wizardData.licenseOnly?wizardClose():wizardStep3()\" class=\"text-sm text-gray-500 hover:text-gray-300 transition\"><i class=\"fas fa-arrow-left mr-1\"></i>Retour</button>\n\n  </div>")
 
 
-  );}function wizardSelectPayment(e) {_wizardData.paymentMethod = e, wizardStep5();}async function wizardSelectPaymentV2(methodId, provider, displayName) {_wizardData.paymentMethod = "v2_psp";_wizardData.v2MethodId = methodId;_wizardData.v2Provider = provider;_wizardData.v2DisplayName = displayName;wizardStep5V2();}
+  );}
+async function wizardSelectDreamiles(){
+  const store=window._wStep4Data?._dmStore,offer=dreamilesWizardOffer(store,_wizardData);
+  if(!offer){showToast('Offre DreamMiles indisponible','error');return;}
+  const cost=Number(offer.cost),balance=Number(store?.wallet?.balance||0);
+  if(!Number.isFinite(cost)||cost<=0||balance<cost){showToast('Solde DreamMiles insuffisant','error');return;}
+  if(!confirm(`Payer ${cost.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} DreamMiles pour ${offer.title} ?`))return;
+  const storageKey='dm-store-key:'+offer.id;let key=sessionStorage.getItem(storageKey);
+  if(!key){key='member-'+(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));sessionStorage.setItem(storageKey,key);}
+  _wizardShow('<div class="p-10 flex flex-col items-center gap-4"><div class="loader"></div><p class="text-gray-400 text-sm">Paiement DreamMiles en cours…</p></div>');
+  try{
+    const result=await api('POST','/members/dreamiles/store/purchase',{offer_id:offer.id,idempotency_key:key});
+    sessionStorage.removeItem(storageKey);
+    const purchase=result.purchase||{};_wizardData.orderId=purchase.license_id||purchase.package_order_id||purchase.id||'';
+    const returnPage=_wizardData.licenseOnly?'license':'packages',remaining=Number(result.new_balance);
+    _wizardShow(`<div class="p-8 text-center space-y-5"><div class="w-20 h-20 rounded-full bg-yellow-500/20 flex items-center justify-center mx-auto"><i class="fas fa-gem text-yellow-400 text-4xl"></i></div><div><p class="text-white font-bold text-xl">Paiement DreamMiles confirmé !</p><p class="text-yellow-400 text-sm mt-1">${String(offer.title)} est activé.</p>${Number.isFinite(remaining)?`<p class="text-gray-400 text-xs mt-2">Nouveau solde : ${remaining.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} DM</p>`:''}</div><button onclick="wizardClose();showPage('${returnPage}')" class="w-full py-3 bg-yellow-500 text-dark-900 font-bold rounded-xl hover:bg-yellow-400 transition"><i class="fas fa-check mr-2"></i>Continuer</button></div>`);
+  }catch(error){
+    if(error.code!=='FULFILLMENT_REVIEW')sessionStorage.removeItem(storageKey);
+    _wizardShow(`<div class="p-8 text-center space-y-4"><i class="fas fa-circle-exclamation text-red-400 text-3xl"></i><p class="text-red-400">${error.error||error.message||'Paiement DreamMiles impossible'}</p><button onclick="wizardStep4()" class="py-2 px-6 bg-dark-700 text-gray-300 rounded-xl text-sm"><i class="fas fa-arrow-left mr-1"></i>Retour aux moyens de paiement</button></div>`);
+  }
+}
+function wizardSelectPayment(e) {_wizardData.paymentMethod = e, wizardStep5();}async function wizardSelectPaymentV2(methodId, provider, displayName) {_wizardData.paymentMethod = "v2_psp";_wizardData.v2MethodId = methodId;_wizardData.v2Provider = provider;_wizardData.v2DisplayName = displayName;wizardStep5V2();}
 async function wizardSelectPaymentV2Manual(methodId, provider, displayName) {_wizardData.paymentMethod = "v2_manual";_wizardData.v2MethodId = methodId;_wizardData.v2Provider = provider;_wizardData.v2DisplayName = displayName;await wizardStep5V2Manual();}
 async function wizardStep5V2Manual() {
   const methodId = _wizardData.v2MethodId;
@@ -3173,6 +3733,10 @@ async function _submitV2ManualProof(orderId) {
 
       );
       _wizardReset();
+    } else if (_wizardData.licenseOnly) {
+      const licenseId = _wizardData.licenseId || orderId;
+      await api("POST", "/members/license/".concat(licenseId, "/proof"), { proof_url: proofUrl, note: refInput?.value?.trim() || "" });
+      wizardStep7();
     } else if (_wizardData.isPhysicalCard) {
       await api("POST", "/members/physical-card/submit-proof", { order_id: orderId, proof_url: proofUrl, reference: refInput?.value?.trim() || null });
       _wizardShow("\n      <div class=\"p-8 text-center space-y-5\">\n        <div class=\"w-20 h-20 rounded-full bg-amber-500/20 flex items-center justify-center mx-auto\">\n          <i class=\"fas fa-check-circle text-amber-400 text-4xl\"></i>\n        </div>\n        <div>\n          <p class=\"text-white font-bold text-xl\">Commande enregistr\xE9e !</p>\n          <p class=\"text-amber-400 text-sm mt-1\">Votre preuve a \xE9t\xE9 envoy\xE9e. Votre carte sera fabriqu\xE9e et exp\xE9di\xE9e apr\xE8s validation sous 24\u201348h.</p>\n          <p class=\"text-gray-500 text-xs mt-2\">R\xE9f. commande : ".concat(
@@ -3651,7 +4215,7 @@ async function renderProfile(e) {
   const t = currentMember;
   const referralUrl = t && t.license_active ? "".concat(window.location.origin, "/register/").concat(t.unique_id) : "";
   const regMethodLabel = { M1: "Libre (M1)", M2: "Placement direct (M2)", M3: "Via parrainage (M3)", admin: "Créé par admin" }[t?.registration_method] || "—";
-  e.innerHTML = "\n  <div class=\"max-w-2xl space-y-5\">\n\n    <!-- En-t\xEAte -->\n    <div class=\"flex items-center justify-between flex-wrap gap-3\">\n      <h2 class=\"text-xl font-bold text-white flex items-center gap-2\">\n        <i class=\"fas fa-user-circle text-rouge-400\"></i> Mon Profil\n      </h2>\n      <div class=\"flex items-center gap-2\">\n        <span class=\"text-xs text-gray-500\">".concat(
+  e.innerHTML = "\n  <div class=\"max-w-2xl space-y-5\"><button type=\"button\" onclick=\"showExistingMemberPasswordNotice(true)\" class=\"bg-rouge-500 text-white px-4 py-3 rounded-xl\">Modifier mon mot de passe</button>\n\n    <!-- En-t\xEAte -->\n    <div class=\"flex items-center justify-between flex-wrap gap-3\">\n      <h2 class=\"text-xl font-bold text-white flex items-center gap-2\">\n        <i class=\"fas fa-user-circle text-rouge-400\"></i> Mon Profil\n      </h2>\n      <div class=\"flex items-center gap-2\">\n        <span class=\"text-xs text-gray-500\">".concat(
 
 
 
@@ -3661,7 +4225,7 @@ async function renderProfile(e) {
 
 
     t?.unique_id || "", "</span>\n        ").concat(
-    t?.member_status ? "<span class=\"text-xs px-2 py-0.5 rounded-full font-medium ".concat({ AMI: "bg-rouge-500/15 text-rouge-400", Partenaire: "bg-green-500/20 text-green-400", Client: "bg-blue-500/20 text-blue-400", Membre: "bg-gray-500/20 text-gray-400" }[t.member_status] || "", "\">").concat(t.member_status, "</span>") : "", "\n      </div>\n    </div>\n\n    <!-- \u2550\u2550\u2550 BARRE D'ONGLETS \u2550\u2550\u2550 -->\n    <div class=\"flex gap-1 bg-dark-800 border border-dark-600 rounded-2xl p-1.5\">\n      <button onclick=\"switchProfileTab('identity')\" id=\"ptab-identity\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-id-card text-xs\"></i>\n        <span class=\"hidden sm:inline\">Identit\xE9</span>\n        <span class=\"sm:hidden\">ID</span>\n      </button>\n      <button onclick=\"switchProfileTab('coords')\" id=\"ptab-coords\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-map-marker-alt text-xs\"></i>\n        <span class=\"hidden sm:inline\">Coordonn\xE9es</span>\n        <span class=\"sm:hidden\">Adresse</span>\n      </button>\n      <button onclick=\"switchProfileTab('payment')\" id=\"ptab-payment\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-wallet text-xs\"></i>\n        <span class=\"hidden sm:inline\">Paiement</span>\n        <span class=\"sm:hidden\">Paie.</span>\n      </button>\n      <button onclick=\"switchProfileTab('security')\" id=\"ptab-security\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-lock text-xs\"></i>\n        <span class=\"hidden sm:inline\">S\xE9curit\xE9</span>\n        <span class=\"sm:hidden\">S\xE9cu.</span>\n      </button>\n    </div>\n\n    <!-- \u2550\u2550\u2550 ONGLET 1 : IDENTIT\xC9 \u2550\u2550\u2550 -->\n    <div id=\"ptab-panel-identity\" class=\"space-y-5\">\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-4\">\n        <h3 class=\"font-semibold text-white flex items-center gap-2 pb-2 border-b border-dark-600\">\n          <i class=\"fas fa-id-card text-rouge-400 text-sm\"></i> Informations personnelles\n        </h3>\n        <div class=\"grid grid-cols-2 gap-4\">\n          <div>\n            <label class=\"form-label\">Pr\xE9nom <span class=\"text-red-400\">*</span></label>\n            <input id=\"p-firstname\" class=\"form-input\" value=\"").concat(
+    t?.member_status ? "<span class=\"text-xs px-2 py-0.5 rounded-full font-medium ".concat({ AMI: "bg-rouge-500/15 text-rouge-400", Partenaire: "bg-green-500/20 text-green-400", Client: "bg-blue-500/20 text-blue-400", Membre: "bg-gray-500/20 text-gray-400" }[t.member_status] || "", "\">").concat(t.member_status, "</span>") : "", "\n      </div>\n    </div>\n\n    <!-- \u2550\u2550\u2550 BARRE D'ONGLETS \u2550\u2550\u2550 -->\n    <div class=\"flex gap-1 bg-dark-800 border border-dark-600 rounded-2xl p-1.5\">\n      <button onclick=\"switchProfileTab('identity')\" id=\"ptab-identity\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-id-card text-xs\"></i>\n        <span class=\"hidden sm:inline\">Identit\xE9</span>\n        <span class=\"sm:hidden\">ID</span>\n      </button>\n      <button onclick=\"switchProfileTab('coords')\" id=\"ptab-coords\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-map-marker-alt text-xs\"></i>\n        <span class=\"hidden sm:inline\">Coordonn\xE9es</span>\n        <span class=\"sm:hidden\">Adresse</span>\n      </button>\n      <button onclick=\"switchProfileTab('payment')\" id=\"ptab-payment\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-wallet text-xs\"></i>\n        <span class=\"hidden sm:inline\">Paiement</span>\n        <span class=\"sm:hidden\">Paie.</span>\n      </button>\n      <button onclick=\"switchProfileTab('security')\" id=\"ptab-security\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-lock text-xs\"></i>\n        <span class=\"hidden sm:inline\">S\xE9curit\xE9</span>\n        <span class=\"sm:hidden\">S\xE9cu.</span>\n      </button>      <button onclick=\"switchProfileTab('leadx')\" id=\"ptab-leadx\"\n        class=\"profile-tab flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2\">\n        <i class=\"fas fa-shopping-bag text-xs\"></i>\n        <span class=\"hidden sm:inline\">LeadX</span>\n        <span class=\"sm:hidden\">LX</span>\n      </button>\n    </div>\n\n    <!-- \u2550\u2550\u2550 ONGLET 1 : IDENTIT\xC9 \u2550\u2550\u2550 -->\n    <div id=\"ptab-panel-identity\" class=\"space-y-5\">\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-4\">\n        <h3 class=\"font-semibold text-white flex items-center gap-2 pb-2 border-b border-dark-600\">\n          <i class=\"fas fa-id-card text-rouge-400 text-sm\"></i> Informations personnelles\n        </h3>\n        <div class=\"grid grid-cols-2 gap-4\">\n          <div>\n            <label class=\"form-label\">Pr\xE9nom <span class=\"text-red-400\">*</span></label>\n            <input id=\"p-firstname\" class=\"form-input\" value=\"").concat(
 
 
 
@@ -3831,7 +4395,7 @@ async function renderProfile(e) {
 
     referralUrl ? "\n        <div class=\"flex gap-2\">\n          <input id=\"profile-referral-input\" type=\"text\" value=\"".concat(
 
-      referralUrl, "\" readonly\n            class=\"flex-1 bg-dark-700 border border-dark-600 rounded-xl px-4 py-2.5 text-rouge-400 text-xs font-mono focus:outline-none truncate\">\n          <button onclick=\"copyProfileReferralLink()\" class=\"bg-rouge-500 text-dark-900 font-bold px-4 py-2.5 rounded-xl hover:bg-rouge-500 transition flex-shrink-0\">\n            <i class=\"fas fa-copy\"></i>\n          </button>\n        </div>\n        <p class=\"text-xs text-gray-500 mt-2\">\n          <i class=\"fas fa-info-circle mr-1\"></i>Partagez ce lien pour parrainer de nouveaux membres (m\xE9thode M3).\n        </p>") : "\n        <div class=\"flex items-start gap-3 bg-orange-900/20 border border-orange-500/30 rounded-xl p-4\">\n          <i class=\"fas fa-lock text-orange-400 mt-0.5 flex-shrink-0\"></i>\n          <div>\n            <p class=\"text-orange-300 font-medium text-sm\">Licence requise pour parrainer</p>\n            <p class=\"text-orange-400/70 text-xs mt-1\">Activez votre licence Finstrategia pour obtenir votre lien de parrainage.</p>\n            <button onclick=\"showPage('license')\" class=\"mt-2 text-xs bg-rouge-500 text-dark-900 font-bold px-3 py-1.5 rounded-lg hover:bg-rouge-500 transition\">\n              <i class=\"fas fa-key mr-1\"></i>Activer ma licence\n            </button>\n          </div>\n        </div>", "\n      </div>\n    </div>\n\n    <!-- \u2550\u2550\u2550 ONGLET 3 : PAIEMENT \u2550\u2550\u2550 -->\n    <div id=\"ptab-panel-payment\" class=\"hidden\">\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-4\" id=\"payout-section\">\n        <h3 class=\"font-semibold text-white mb-2 flex items-center gap-2\">\n          <i class=\"fas fa-wallet text-rouge-400\"></i> Coordonn\xE9es de paiement\n          <span class=\"text-xs text-gray-500 font-normal ml-2\">Sauvegard\xE9es une fois, utilis\xE9es \xE0 chaque retrait</span>\n        </h3>\n\n        <!-- Onglets m\xE9thode -->\n        <div class=\"flex gap-2 flex-wrap\" id=\"payout-tab-btns\">\n          <button onclick=\"switchPayoutTab('paypal')\" id=\"payout-tab-paypal\"\n            class=\"px-4 py-2 rounded-xl text-sm font-medium border transition\">\n            <i class=\"fab fa-paypal mr-1.5\"></i>PayPal\n          </button>\n          <button onclick=\"switchPayoutTab('bank_transfer')\" id=\"payout-tab-bank_transfer\"\n            class=\"px-4 py-2 rounded-xl text-sm font-medium border transition\">\n            <i class=\"fas fa-university mr-1.5\"></i>Virement bancaire\n          </button>\n          <button onclick=\"switchPayoutTab('crypto')\" id=\"payout-tab-crypto\"\n            class=\"px-4 py-2 rounded-xl text-sm font-medium border transition\">\n            <i class=\"fas fa-coins mr-1.5\"></i>Cryptomonnaie\n          </button>\n        </div>\n\n        <!-- PayPal -->\n        <div id=\"payout-panel-paypal\" class=\"space-y-3 hidden\">\n          <div>\n            <label class=\"form-label\">Adresse email PayPal <span class=\"text-red-400\">*</span></label>\n            <input id=\"pi-paypal-email\" type=\"email\" placeholder=\"votre@paypal.com\"\n              class=\"form-input w-full\">\n          </div>\n          <p class=\"text-xs text-gray-500\"><i class=\"fas fa-info-circle mr-1\"></i>\n            L'email doit correspondre exactement \xE0 votre compte PayPal v\xE9rifi\xE9.</p>\n        </div>\n\n        <!-- Virement bancaire -->\n        <div id=\"payout-panel-bank_transfer\" class=\"space-y-3 hidden\">\n          <div class=\"grid grid-cols-1 md:grid-cols-2 gap-3\">\n            <div class=\"md:col-span-2\">\n              <label class=\"form-label\">Titulaire du compte <span class=\"text-red-400\">*</span></label>\n              <input id=\"pi-bank-holder\" type=\"text\" placeholder=\"Pr\xE9nom NOM (exactement comme sur le RIB)\"\n                class=\"form-input w-full\">\n            </div>\n            <div>\n              <label class=\"form-label\">IBAN <span class=\"text-red-400\">*</span></label>\n              <input id=\"pi-bank-iban\" type=\"text\" placeholder=\"FR76 XXXX XXXX XXXX XXXX XXXX XXX\"\n                class=\"form-input w-full\" style=\"letter-spacing:0.05em\">\n            </div>\n            <div>\n              <label class=\"form-label\">BIC / SWIFT <span class=\"text-red-400\">*</span></label>\n              <input id=\"pi-bank-bic\" type=\"text\" placeholder=\"BNPAFRPP\" class=\"form-input w-full\">\n            </div>\n            <div>\n              <label class=\"form-label\">Nom de la banque</label>\n              <input id=\"pi-bank-name\" type=\"text\" placeholder=\"BNP Paribas\" class=\"form-input w-full\">\n            </div>\n            <div>\n              <label class=\"form-label\">Num\xE9ro de compte</label>\n              <input id=\"pi-bank-account\" type=\"text\" placeholder=\"Num\xE9ro de compte (optionnel)\" class=\"form-input w-full\">\n            </div>\n            <div class=\"md:col-span-2\">\n              <label class=\"form-label\">Adresse de la banque</label>\n              <input id=\"pi-bank-address\" type=\"text\" placeholder=\"Adresse compl\xE8te de la banque (optionnel)\" class=\"form-input w-full\">\n            </div>\n          </div>\n        </div>\n\n        <!-- Crypto -->\n        <div id=\"payout-panel-crypto\" class=\"space-y-3 hidden\">\n          <div>\n            <label class=\"form-label\">R\xE9seau blockchain <span class=\"text-red-400\">*</span></label>\n            <select id=\"pi-crypto-network\" class=\"form-input w-full\">\n              <option value=\"\">S\xE9lectionner un r\xE9seau\u2026</option>\n              <option value=\"BTC\">Bitcoin (BTC)</option>\n              <option value=\"ETH\">Ethereum (ETH - ERC20)</option>\n              <option value=\"USDT_TRC20\">USDT - TRC20 (Tron)</option>\n              <option value=\"USDT_ERC20\">USDT - ERC20 (Ethereum)</option>\n              <option value=\"BNB\">BNB Smart Chain (BEP20)</option>\n              <option value=\"SOL\">Solana (SOL)</option>\n              <option value=\"OTHER\">Autre</option>\n            </select>\n          </div>\n          <div>\n            <label class=\"form-label\">Adresse du portefeuille <span class=\"text-red-400\">*</span></label>\n            <input id=\"pi-crypto-address\" type=\"text\" placeholder=\"0x... ou bc1...\"\n              class=\"form-input w-full font-mono text-xs\" style=\"letter-spacing:0.03em\">\n          </div>\n          <div class=\"bg-yellow-900/20 border border-yellow-500/20 rounded-xl p-3\">\n            <p class=\"text-xs text-yellow-400\">\n              <i class=\"fas fa-triangle-exclamation mr-1\"></i>\n              V\xE9rifiez soigneusement l'adresse et le r\xE9seau. Toute erreur peut entra\xEEner une perte d\xE9finitive des fonds.\n            </p>\n          </div>\n        </div>\n\n        <button onclick=\"savePayoutInfo(this)\" id=\"payout-save-btn\"\n          class=\"bg-dark-700 hover:bg-dark-600 text-white border border-dark-500 font-bold px-6 py-2.5 rounded-xl transition text-sm\">\n          <i class=\"fas fa-save mr-2\"></i>Sauvegarder mes coordonn\xE9es\n        </button>\n      </div>\n    </div>\n\n    <!-- \u2550\u2550\u2550 ONGLET 4 : S\xC9CURIT\xC9 \u2550\u2550\u2550 -->\n    <div id=\"ptab-panel-security\" class=\"hidden space-y-5\">\n      <!-- PIN de retrait -->\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-4\">\n        <h3 class=\"font-semibold text-white flex items-center gap-2 pb-2 border-b border-dark-600\">\n          <i class=\"fas fa-key text-rouge-400 text-sm\"></i> PIN de retrait\n        </h3>\n        <p class=\"text-sm text-gray-400\">Le PIN (4 chiffres) est requis pour valider chaque retrait.</p>\n        <div>\n          <label class=\"form-label\">Mot de passe actuel</label>\n          <input id=\"pin-pwd\" type=\"password\" class=\"form-input\" placeholder=\"Votre mot de passe\">\n        </div>\n        <div>\n          <label class=\"form-label\">Nouveau PIN (4 chiffres)</label>\n          <input id=\"pin-new\" type=\"password\" maxlength=\"4\" placeholder=\"\u2022\u2022\u2022\u2022\" class=\"form-input\" style=\"letter-spacing:0.3em;font-size:1.2rem;\">\n        </div>\n        <button onclick=\"savePin()\" class=\"bg-dark-700 text-white font-bold px-6 py-2.5 rounded-xl hover:bg-dark-600 transition flex items-center gap-2\">\n          <i class=\"fas fa-key\"></i> Modifier le PIN\n        </button>\n      </div>\n\n      <!-- Info s\xE9curit\xE9 -->\n      <div class=\"bg-dark-800/50 border border-dark-600/50 rounded-2xl p-5\">\n        <div class=\"flex items-start gap-3\">\n          <div class=\"w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center flex-shrink-0\">\n            <i class=\"fas fa-shield-alt text-blue-400 text-sm\"></i>\n          </div>\n          <div>\n            <p class=\"text-sm font-medium text-white mb-1\">Conseils de s\xE9curit\xE9</p>\n            <ul class=\"text-xs text-gray-400 space-y-1\">\n              <li><i class=\"fas fa-check text-green-400 mr-1.5\"></i>N'utilisez jamais le m\xEAme PIN qu'ailleurs</li>\n              <li><i class=\"fas fa-check text-green-400 mr-1.5\"></i>Ne partagez jamais votre PIN ou mot de passe</li>\n              <li><i class=\"fas fa-check text-green-400 mr-1.5\"></i>En cas de doute, changez votre PIN imm\xE9diatement</li>\n            </ul>\n          </div>\n        </div>\n      </div>\n    </div>\n\n  </div>");
+      referralUrl, "\" readonly\n            class=\"flex-1 bg-dark-700 border border-dark-600 rounded-xl px-4 py-2.5 text-rouge-400 text-xs font-mono focus:outline-none truncate\">\n          <button onclick=\"copyProfileReferralLink()\" class=\"bg-rouge-500 text-dark-900 font-bold px-4 py-2.5 rounded-xl hover:bg-rouge-500 transition flex-shrink-0\">\n            <i class=\"fas fa-copy\"></i>\n          </button>\n        </div>\n        <p class=\"text-xs text-gray-500 mt-2\">\n          <i class=\"fas fa-info-circle mr-1\"></i>Partagez ce lien pour parrainer de nouveaux membres (m\xE9thode M3).\n        </p>") : "\n        <div class=\"flex items-start gap-3 bg-orange-900/20 border border-orange-500/30 rounded-xl p-4\">\n          <i class=\"fas fa-lock text-orange-400 mt-0.5 flex-shrink-0\"></i>\n          <div>\n            <p class=\"text-orange-300 font-medium text-sm\">Licence requise pour parrainer</p>\n            <p class=\"text-orange-400/70 text-xs mt-1\">Activez votre licence Finstrategia pour obtenir votre lien de parrainage.</p>\n            <button onclick=\"showPage('license')\" class=\"mt-2 text-xs bg-rouge-500 text-dark-900 font-bold px-3 py-1.5 rounded-lg hover:bg-rouge-500 transition\">\n              <i class=\"fas fa-key mr-1\"></i>Activer ma licence\n            </button>\n          </div>\n        </div>", "\n      </div>\n    </div>\n\n    <!-- \u2550\u2550\u2550 ONGLET 3 : PAIEMENT \u2550\u2550\u2550 -->\n    <div id=\"ptab-panel-payment\" class=\"hidden\">\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-4\" id=\"payout-section\">\n        <h3 class=\"font-semibold text-white mb-2 flex items-center gap-2\">\n          <i class=\"fas fa-wallet text-rouge-400\"></i> Coordonn\xE9es de paiement\n          <span class=\"text-xs text-gray-500 font-normal ml-2\">Sauvegard\xE9es une fois, utilis\xE9es \xE0 chaque retrait</span>\n        </h3>\n\n        <!-- Onglets m\xE9thode -->\n        <div class=\"flex gap-2 flex-wrap\" id=\"payout-tab-btns\">\n          <button onclick=\"switchPayoutTab('paypal')\" id=\"payout-tab-paypal\"\n            class=\"px-4 py-2 rounded-xl text-sm font-medium border transition\">\n            <i class=\"fab fa-paypal mr-1.5\"></i>PayPal\n          </button>\n          <button onclick=\"switchPayoutTab('bank_transfer')\" id=\"payout-tab-bank_transfer\"\n            class=\"px-4 py-2 rounded-xl text-sm font-medium border transition\">\n            <i class=\"fas fa-university mr-1.5\"></i>Virement bancaire\n          </button>\n          <button onclick=\"switchPayoutTab('crypto')\" id=\"payout-tab-crypto\"\n            class=\"px-4 py-2 rounded-xl text-sm font-medium border transition\">\n            <i class=\"fas fa-coins mr-1.5\"></i>Cryptomonnaie\n          </button>\n        </div>\n\n        <!-- PayPal -->\n        <div id=\"payout-panel-paypal\" class=\"space-y-3 hidden\">\n          <div>\n            <label class=\"form-label\">Adresse email PayPal <span class=\"text-red-400\">*</span></label>\n            <input id=\"pi-paypal-email\" type=\"email\" placeholder=\"votre@paypal.com\"\n              class=\"form-input w-full\">\n          </div>\n          <p class=\"text-xs text-gray-500\"><i class=\"fas fa-info-circle mr-1\"></i>\n            L'email doit correspondre exactement \xE0 votre compte PayPal v\xE9rifi\xE9.</p>\n        </div>\n\n        <!-- Virement bancaire -->\n        <div id=\"payout-panel-bank_transfer\" class=\"space-y-3 hidden\">\n          <div class=\"grid grid-cols-1 md:grid-cols-2 gap-3\">\n            <div class=\"md:col-span-2\">\n              <label class=\"form-label\">Titulaire du compte <span class=\"text-red-400\">*</span></label>\n              <input id=\"pi-bank-holder\" type=\"text\" placeholder=\"Pr\xE9nom NOM (exactement comme sur le RIB)\"\n                class=\"form-input w-full\">\n            </div>\n            <div>\n              <label class=\"form-label\">IBAN <span class=\"text-red-400\">*</span></label>\n              <input id=\"pi-bank-iban\" type=\"text\" placeholder=\"FR76 XXXX XXXX XXXX XXXX XXXX XXX\"\n                class=\"form-input w-full\" style=\"letter-spacing:0.05em\">\n            </div>\n            <div>\n              <label class=\"form-label\">BIC / SWIFT <span class=\"text-red-400\">*</span></label>\n              <input id=\"pi-bank-bic\" type=\"text\" placeholder=\"BNPAFRPP\" class=\"form-input w-full\">\n            </div>\n            <div>\n              <label class=\"form-label\">Nom de la banque</label>\n              <input id=\"pi-bank-name\" type=\"text\" placeholder=\"BNP Paribas\" class=\"form-input w-full\">\n            </div>\n            <div>\n              <label class=\"form-label\">Num\xE9ro de compte</label>\n              <input id=\"pi-bank-account\" type=\"text\" placeholder=\"Num\xE9ro de compte (optionnel)\" class=\"form-input w-full\">\n            </div>\n            <div class=\"md:col-span-2\">\n              <label class=\"form-label\">Adresse de la banque</label>\n              <input id=\"pi-bank-address\" type=\"text\" placeholder=\"Adresse compl\xE8te de la banque (optionnel)\" class=\"form-input w-full\">\n            </div>\n          </div>\n        </div>\n\n        <!-- Crypto -->\n        <div id=\"payout-panel-crypto\" class=\"space-y-3 hidden\">\n          <div>\n            <label class=\"form-label\">R\xE9seau blockchain <span class=\"text-red-400\">*</span></label>\n            <select id=\"pi-crypto-network\" class=\"form-input w-full\">\n              <option value=\"\">S\xE9lectionner un r\xE9seau\u2026</option>\n              <option value=\"BTC\">Bitcoin (BTC)</option>\n              <option value=\"ETH\">Ethereum (ETH - ERC20)</option>\n              <option value=\"USDT_TRC20\">USDT - TRC20 (Tron)</option>\n              <option value=\"USDT_ERC20\">USDT - ERC20 (Ethereum)</option>\n              <option value=\"BNB\">BNB Smart Chain (BEP20)</option>\n              <option value=\"SOL\">Solana (SOL)</option>\n              <option value=\"OTHER\">Autre</option>\n            </select>\n          </div>\n          <div>\n            <label class=\"form-label\">Adresse du portefeuille <span class=\"text-red-400\">*</span></label>\n            <input id=\"pi-crypto-address\" type=\"text\" placeholder=\"0x... ou bc1...\"\n              class=\"form-input w-full font-mono text-xs\" style=\"letter-spacing:0.03em\">\n          </div>\n          <div class=\"bg-yellow-900/20 border border-yellow-500/20 rounded-xl p-3\">\n            <p class=\"text-xs text-yellow-400\">\n              <i class=\"fas fa-triangle-exclamation mr-1\"></i>\n              V\xE9rifiez soigneusement l'adresse et le r\xE9seau. Toute erreur peut entra\xEEner une perte d\xE9finitive des fonds.\n            </p>\n          </div>\n        </div>\n\n        <button onclick=\"savePayoutInfo(this)\" id=\"payout-save-btn\"\n          class=\"bg-dark-700 hover:bg-dark-600 text-white border border-dark-500 font-bold px-6 py-2.5 rounded-xl transition text-sm\">\n          <i class=\"fas fa-save mr-2\"></i>Sauvegarder mes coordonn\xE9es\n        </button>\n      </div>\n    </div>\n\n    <!-- \u2550\u2550\u2550 ONGLET 4 : S\xC9CURIT\xC9 \u2550\u2550\u2550 -->\n    <div id=\"ptab-panel-security\" class=\"hidden space-y-5\">\n      <!-- PIN de retrait -->\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-4\">\n        <h3 class=\"font-semibold text-white flex items-center gap-2 pb-2 border-b border-dark-600\">\n          <i class=\"fas fa-key text-rouge-400 text-sm\"></i> PIN de retrait\n        </h3>\n        <p class=\"text-sm text-gray-400\">Le PIN (4 chiffres) est requis pour valider chaque retrait.</p>\n        <div>\n          <label class=\"form-label\">Mot de passe actuel</label>\n          <input id=\"pin-pwd\" type=\"password\" class=\"form-input\" placeholder=\"Votre mot de passe\">\n        </div>\n        <div>\n          <label class=\"form-label\">Nouveau PIN (4 chiffres)</label>\n          <input id=\"pin-new\" type=\"password\" maxlength=\"4\" placeholder=\"\u2022\u2022\u2022\u2022\" class=\"form-input\" style=\"letter-spacing:0.3em;font-size:1.2rem;\">\n        </div>\n        <button onclick=\"savePin()\" class=\"bg-dark-700 text-white font-bold px-6 py-2.5 rounded-xl hover:bg-dark-600 transition flex items-center gap-2\">\n          <i class=\"fas fa-key\"></i> Modifier le PIN\n        </button>\n      </div>\n\n      <!-- Info s\xE9curit\xE9 -->\n      <div class=\"bg-dark-800/50 border border-dark-600/50 rounded-2xl p-5\">\n        <div class=\"flex items-start gap-3\">\n          <div class=\"w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center flex-shrink-0\">\n            <i class=\"fas fa-shield-alt text-blue-400 text-sm\"></i>\n          </div>\n          <div>\n            <p class=\"text-sm font-medium text-white mb-1\">Conseils de s\xE9curit\xE9</p>\n            <ul class=\"text-xs text-gray-400 space-y-1\">\n              <li><i class=\"fas fa-check text-green-400 mr-1.5\"></i>N'utilisez jamais le m\xEAme PIN qu'ailleurs</li>\n              <li><i class=\"fas fa-check text-green-400 mr-1.5\"></i>Ne partagez jamais votre PIN ou mot de passe</li>\n              <li><i class=\"fas fa-check text-green-400 mr-1.5\"></i>En cas de doute, changez votre PIN imm\xE9diatement</li>\n            </ul>\n          </div>\n        </div>\n      </div>\n    </div>\n\n    <!-- === ONGLET 5 : LEADX === -->\n    <div id=\"ptab-panel-leadx\" class=\"hidden space-y-5\">\n      <div class=\"bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-4\">\n        <h3 class=\"font-semibold text-white flex items-center gap-2 pb-3 border-b border-dark-600 mb-4\">\n          <i class=\"fas fa-shopping-bag text-rouge-400 text-sm\"></i> Mes commandes LeadX\n        </h3>\n        <div id=\"leadx-orders-container\">\n          <div class=\"flex items-center justify-center py-8 text-gray-500\">\n            <i class=\"fas fa-spinner fa-spin mr-2\"></i> Chargement...\n          </div>\n        </div>\n      </div>\n    </div>\n\n  </div>");
 
 
 
@@ -3999,7 +4563,7 @@ async function renderProfile(e) {
   setTimeout(() => switchProfileTab('identity'), 10);
 }
 function switchProfileTab(tab) {
-  const tabs = ['identity', 'coords', 'payment', 'security'];
+  const tabs = ['identity', 'coords', 'payment', 'security', 'leadx'];
   tabs.forEach(function (t) {
     const btn = document.getElementById('ptab-' + t);
     const panel = document.getElementById('ptab-panel-' + t);
@@ -4016,6 +4580,7 @@ function switchProfileTab(tab) {
     }
   });
   if (tab === 'payment') {setTimeout(function () {loadPayoutInfo && loadPayoutInfo();}, 50);}
+  if (tab === 'leadx') {setTimeout(function () {loadLeadXOrders && loadLeadXOrders();}, 50);}
 }
 var _profCountryDropdownHovered = false;
 function profShowCountryList() {
@@ -4030,6 +4595,45 @@ function profHideCountryList() {
   const list = document.getElementById('p-country-list');
   if (list) list.classList.add('hidden');
 }
+async function loadLeadXOrders() {
+  const container = document.getElementById('leadx-orders-container');
+  if (!container) return;
+  container.innerHTML = '<div class="flex items-center justify-center py-8 text-gray-500"><i class="fas fa-spinner fa-spin mr-2"></i> Chargement...</div>';
+  try {
+    const data = await api('GET', '/leadx/orders');
+    const orders = data.orders || [];
+    if (orders.length === 0) {
+      container.innerHTML = '<div class="text-center py-8 text-gray-500"><i class="fas fa-shopping-bag text-3xl mb-3 block text-gray-600"></i><p class="text-sm">Aucune commande LeadX pour l\'instant.</p></div>';
+      return;
+    }
+    const statusColors = {
+      paid: 'text-green-400 bg-green-500/15',
+      delivered: 'text-blue-400 bg-blue-500/15',
+      refunded: 'text-orange-400 bg-orange-500/15',
+      cancelled: 'text-red-400 bg-red-500/15'
+    };
+    const statusLabels = { paid: 'Payée', delivered: 'Livrée', refunded: 'Remboursée', cancelled: 'Annulée' };
+    container.innerHTML = '<div class="space-y-3">' + orders.map(function(o) {
+      const sc = statusColors[o.status] || 'text-gray-400 bg-gray-500/15';
+      const sl = statusLabels[o.status] || o.status;
+      const drmLine = o.drm_spent > 0 ? '<span class="text-xs text-purple-400"><i class="fas fa-gem mr-1"></i>' + o.drm_spent + ' DRM</span>' : '';
+      return '<div class="bg-dark-700/60 rounded-xl p-4 flex items-start justify-between gap-3">' +
+        '<div class="flex-1 min-w-0">' +
+          '<div class="font-medium text-white text-sm truncate">' + (o.product_name || 'Produit LeadX') + '</div>' +
+          '<div class="text-xs text-gray-400 mt-1">' + (o.order_date ? new Date(o.order_date).toLocaleDateString('fr-FR') : '') + '</div>' +
+          (drmLine ? '<div class="mt-1">' + drmLine + '</div>' : '') +
+        '</div>' +
+        '<div class="flex flex-col items-end gap-1 flex-shrink-0">' +
+          '<span class="text-sm font-bold text-white">$' + (o.total_usd || 0).toFixed(2) + '</span>' +
+          '<span class="text-xs px-2 py-0.5 rounded-full font-medium ' + sc + '">' + sl + '</span>' +
+        '</div>' +
+      '</div>';
+    }).join('') + '</div>';
+  } catch(e) {
+    container.innerHTML = '<div class="flex items-start gap-3 bg-orange-900/20 border border-orange-500/30 rounded-xl p-4 text-sm text-orange-300"><i class="fas fa-exclamation-triangle mt-0.5"></i><span>' + (e?.error || 'Erreur chargement commandes LeadX') + '</span></div>';
+  }
+}
+
 function profFilterCountries(q) {
   var list = document.getElementById("p-country-list");
   if (!list) return;
@@ -5163,7 +5767,9 @@ async function renderKYC(el) {
       app ? _kycBuildApplicationCard(app, memberLevel) : '', "\n\n      <!-- Section actions -->\n      ").concat(
 
 
-      _kycBuildActionSection(memberLevel, app, cfgRes?.levels || [], statusRes), "\n\n    </div>");
+      _kycBuildActionSection(memberLevel, app, cfgRes?.levels || [], statusRes), "\n\n      <!-- Historique dossiers passés -->\n      ").concat(
+
+      _kycBuildHistory(statusRes), "\n\n    </div>");
 
 
 
@@ -5379,6 +5985,41 @@ function _kycBuildActionSection(memberLevel, app, levels, statusRes) {
 
 
 
+}
+
+function _kycBuildHistory(statusRes) {
+  const history = (statusRes?.history || []).filter(h => h.status !== 'draft');
+  if (history.length < 2) return ''; // Inutile si 1 seul dossier (déjà affiché dans la carte active)
+
+  const rows = history.slice(0, 8).map(h => {
+    const stLabel = kycStatusLabel(h.status);
+    const stClass = kycStatusClass(h.status);
+    const date = fmtDate(h.submitted_at || h.created_at);
+    return `
+    <div class="flex items-center justify-between py-2.5 border-b border-dark-600/50 last:border-0">
+      <div class="flex items-center gap-3">
+        <div class="w-7 h-7 rounded-full bg-dark-600 flex items-center justify-center flex-shrink-0">
+          <span class="text-xs font-bold text-gray-300">${h.level_requested || h.target_level || '?'}</span>
+        </div>
+        <div>
+          <div class="text-sm text-gray-300">Niveau ${h.level_requested || h.target_level || '?'}</div>
+          <div class="text-xs text-gray-500">${date}</div>
+        </div>
+      </div>
+      <span class="text-xs font-semibold ${stClass}">
+        <i class="fas fa-circle text-[6px] mr-1"></i>${stLabel}
+      </span>
+    </div>`;
+  }).join('');
+
+  return `
+  <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+    <h3 class="font-semibold text-white mb-3 flex items-center gap-2 text-sm">
+      <i class="fas fa-history text-gray-400"></i>
+      Historique des dossiers
+    </h3>
+    <div>${rows}</div>
+  </div>`;
 }
 
 function _kycGetRequiredDocs(level, statusRes) {
@@ -7864,7 +8505,7 @@ async function generatePurchaseReceipt() {
     ['Package / Produit', o.package_name || 'N/A'],
     ['Référence', o.id ? o.id.substring(0, 16).toUpperCase() : 'N/A'],
     ['Date commande', _fmtDate(o.created_at)],
-    ['Méthode paiement', o.payment_method || 'N/A'],
+    ['Méthode paiement', o.payment_method === 'admin_grant' ? 'Attribution gratuite' : o.payment_method || 'N/A'],
     ['Valeur BV', (o.bv_value || 0) + ' BV']];
 
     let yi1 = y + 11;
@@ -9083,12 +9724,21 @@ async function renderServices(el) {
 
 
   let services = [],cfg = {},activePkg = null;
+  window._ezraOfficialUrl = null;
+  window._finstrategiaSsoStartUrl = null;
+  window._finstrategiaAppUrl = null;
+  window._ezraTutorials = [];
+  window._ezraReady = false;
   try {
     const [svcRes, cfgRes] = await Promise.all([
     api('GET', '/members/services'), // ← route dynamique avec accès par package
     api('GET', '/landing/config')]
     );
     services = svcRes.services || [];
+    window._ezraOfficialUrl = svcRes.ezra_official_url || null;
+    window._finstrategiaSsoStartUrl = svcRes.finstrategia_sso_start_url || null;
+    window._finstrategiaAppUrl = svcRes.finstrategia_app_url || null;
+    window._ezraTutorials = Array.isArray(svcRes.ezra_tutorials) ? svcRes.ezra_tutorials.slice(0, 3) : [];
     activePkg = svcRes.active_package || null;
     cfg = cfgRes.data || cfgRes.config || {};
   } catch (e) {
@@ -9367,11 +10017,32 @@ async function renderServices(el) {
     const [catBg, catColor] = catColors(s.category);
     const accent = accentFromBg(s.bg_color);
     const logo = s.logo_data_uri || s.logo_url;
+    const isEzra = s.slug === 'ezra';
+    const isCampus = s.slug === 'campus' || (s.name || '').trim().toLowerCase() === 'campus';
+    const isFinstrategia = s.slug === 'finstrategia';
     const href = isAccessible && s.url ? s.url : null;
 
-    // Si accessible et URL : lien cliquable
-    const tag = href ? 'a' : 'div';
-    const attrs = href ? "href=\"".concat(href, "\" target=\"_blank\" rel=\"noopener noreferrer\"") : '';
+    // FINSTRATEGIA passe obligatoirement par son endpoint /start afin qu'il crée state côté partenaire.
+    const tag = (isEzra || isCampus || isFinstrategia) && isAccessible ? 'button' : 'div';
+    const isLeadX = (s.name || '').toLowerCase().includes('leadx');
+    const isStars  = (s.name || '').toLowerCase().includes('stars');
+    const escapedName    = (s.name       || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const escapedUrl     = (s.url        || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const escapedLogo    = (s.logo_url   || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const escapedDataUri = (s.logo_data_uri || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const attrs = isCampus && isAccessible
+      ? 'type="button" onclick="showPage(\'campus\')" style="cursor:pointer;text-align:left;width:100%" aria-label="Ouvrir le Campus"'
+      : isEzra && isAccessible
+      ? 'type="button" onclick="openEzraService()" style="cursor:pointer;text-align:left;width:100%" aria-label="Ouvrir le service EZRA"'
+      : isFinstrategia && isAccessible
+      ? 'type="button" onclick="beginFinstrategiaSSO(this)" style="cursor:pointer;text-align:left;width:100%" aria-label="Se connecter à FINSTRATEGIA"'
+      : href
+      ? isLeadX
+        ? "onclick=\"openLeadXMarketplace('iframe','".concat(escapedLogo, "','").concat(escapedDataUri, "')\" style=\"cursor:pointer\"")
+        : isStars
+          ? "onclick=\"openStarsIframe('".concat(escapedLogo, "','").concat(escapedDataUri, "')\" style=\"cursor:pointer\"")
+          : "onclick=\"openServiceIframe('".concat(escapedName, "','").concat(escapedUrl, "','").concat(escapedLogo, "','").concat(escapedDataUri, "')\" style=\"cursor:pointer\"")
+      : '';
     const lockedClass = !isAccessible && !isComing ? 'locked' : '';
 
     return "\n    <".concat(
@@ -9418,7 +10089,7 @@ async function renderServices(el) {
       isAccessible ? '#22c55e' : isComing ? '#f59e0b' : '#4b5563', "\"></span>\n            ").concat(
       isAccessible ? 'Accessible' : isComing ? 'Bientôt' : 'Non inclus', "\n          </span>\n          ").concat(
 
-      isAccessible && href ? "<div class=\"svc-arrow\"><i class=\"fas fa-arrow-right\"></i></div>" : '', "\n        </div>\n      </div>\n    </").concat(
+      isAccessible && (href || isEzra || isCampus || isFinstrategia) ? "<div class=\"svc-arrow\"><i class=\"fas fa-arrow-right\" style=\"font-size:10px\"></i></div>" : '', "\n        </div>\n      </div>\n    </").concat(
 
 
       tag, ">");
@@ -9484,6 +10155,197 @@ async function renderServices(el) {
   window._svcData = services;
   window._svcActiveCat = 'Tous';
   window._svcBuildCard = buildCard;
+}
+
+// Parcours EZRA : le guide est informatif ; le site externe exige une connexion EZRA distincte.
+// L'ancien champ services.url n'est volontairement jamais utilisé ici.
+async function openEzraService() {
+  const container = document.getElementById('page-content');
+  if (!container || currentPage !== 'services') return;
+  container.innerHTML = '<p class="text-gray-400 p-6" role="status">Vérification de votre accès EZRA…</p>';
+  try {
+    const response = await api('GET', '/members/services');
+    if (currentPage !== 'services') return;
+    const ezra = (response.services || []).find((service) => service.slug === 'ezra');
+    if (!ezra || !ezra.is_accessible || ezra.status !== 'active') {
+      window._ezraReady = false;
+      showPage('services');
+      showToast('EZRA n’est pas inclus dans vos accès actifs.', 'error');
+      return;
+    }
+    window._ezraReady = true;
+    window._ezraOfficialUrl = response.ezra_official_url || null;
+    renderEzraChoice();
+  } catch (error) {
+    window._ezraReady = false;
+    if (currentPage === 'services') {
+      container.innerHTML = '<p class="text-red-300 p-6" role="alert">Impossible de vérifier votre accès EZRA. Revenez aux services et réessayez.</p><button type="button" class="text-white underline p-6" onclick="showPage(\'services\')">Retour aux services</button>';
+    }
+  }
+}
+
+function ezraWebsiteLinks(container) {
+  const url = window._ezraOfficialUrl;
+  if (!url) return;
+  // URL lue sur la route membre authentifiée, jamais injectée dans du HTML.
+  container.querySelectorAll('.ezra-website-link').forEach((link) => {
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  });
+}
+
+function renderEzraChoice() {
+  if (!window._ezraReady || currentPage !== 'services') return;
+  const container = document.getElementById('page-content');
+  if (!container) return;
+  container.innerHTML = `
+    <section class="max-w-3xl mx-auto text-gray-100" aria-labelledby="ezra-title">
+      <button type="button" id="ezra-back-services" class="text-sm text-gray-300 hover:text-white mb-6 py-2"><i class="fas fa-arrow-left mr-2" aria-hidden="true"></i>Mes Services</button>
+      <header class="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-950 to-dark-900 p-6 sm:p-8 mb-6">
+        <p class="text-emerald-300 text-xs font-bold uppercase tracking-widest mb-2">Votre espace EZRA</p>
+        <h1 id="ezra-title" class="text-2xl sm:text-3xl font-bold text-white mb-3">Bienvenue dans EZRA</h1>
+        <p class="text-gray-300 leading-relaxed">Choisissez comment accéder à EZRA. Votre compte EZRA est distinct de votre compte LEADER : vous vous connecterez vous-même sur le site EZRA.</p>
+      </header>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <article class="bg-dark-800 border border-dark-600 rounded-2xl p-6 flex flex-col gap-3">
+          <i class="fas fa-globe text-emerald-400 text-2xl" aria-hidden="true"></i>
+          <h2 class="font-bold text-lg">Rester sur le site</h2>
+          <p class="text-sm text-gray-400 flex-1">Ouvrir la version web officielle d’EZRA dans le Back Office LEADER. La connexion est manuelle.</p>
+          ${window._ezraOfficialUrl
+            ? '<button type="button" id="ezra-open-web" class="inline-flex justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" aria-label="Rester sur le site : ouvrir EZRA dans le Back Office">Rester sur le site <i class="fas fa-window-maximize ml-2 mt-1" aria-hidden="true"></i></button>'
+            : '<p class="rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-sm p-3" role="status">Lien web officiel en attente de confirmation. Aucun autre site ne sera ouvert.</p><button type="button" disabled class="rounded-xl bg-dark-600 text-gray-400 px-4 py-3 cursor-not-allowed">Rester sur le site</button>'}
+        </article>
+        <article class="bg-dark-800 border border-dark-600 rounded-2xl p-6 flex flex-col gap-3">
+          <i class="fas fa-mobile-screen-button text-emerald-400 text-2xl" aria-hidden="true"></i>
+          <h2 class="font-bold text-lg">Télécharger l’application</h2>
+          <p class="text-sm text-gray-400 flex-1">Découvrez comment ajouter le site EZRA à l’écran d’accueil de votre téléphone. Aucun fichier ne sera téléchargé.</p>
+          <button type="button" id="ezra-open-guide" class="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">Télécharger l’application <i class="fas fa-book-open ml-2" aria-hidden="true"></i></button>
+        </article>
+      </div>
+    </section>`;
+  container.querySelector('#ezra-back-services').addEventListener('click', () => showPage('services'));
+  container.querySelector('#ezra-open-guide').addEventListener('click', renderEzraGuide);
+  container.querySelector('#ezra-open-web')?.addEventListener('click', () => {
+    if (window._ezraReady && window._ezraOfficialUrl && currentPage === 'services') {
+      openServiceIframe('EZRA', window._ezraOfficialUrl, '', '');
+    }
+  });
+}
+
+function ezraTutorialCarouselHtml() {
+  const videos = Array.isArray(window._ezraTutorials) ? window._ezraTutorials.slice(0, 3) : [];
+  if (!videos.length) return '';
+  return `
+    <section id="ezra-tutorial-carousel" class="rounded-2xl border border-emerald-500/25 bg-dark-800 p-4 sm:p-5 mb-6" aria-labelledby="ezra-tutorial-title">
+      <div class="flex items-center justify-between gap-4 mb-4">
+        <div><p class="text-emerald-300 text-xs font-bold uppercase tracking-widest">Tutoriels vidéo</p><h2 id="ezra-tutorial-title" class="text-lg font-bold text-white mt-1"></h2></div>
+        <span id="ezra-tutorial-counter" class="text-xs text-gray-400"></span>
+      </div>
+      <div id="ezra-tutorial-viewport" class="relative overflow-hidden rounded-xl bg-black touch-pan-y" style="aspect-ratio:16 / 9;">
+        <iframe id="ezra-tutorial-frame" class="absolute inset-0 w-full h-full border-0" allow="autoplay; fullscreen; picture-in-picture; clipboard-write; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        <button type="button" id="ezra-tutorial-prev" class="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/65 text-white hover:bg-emerald-600 transition" aria-label="Tutoriel précédent"><i class="fas fa-chevron-left"></i></button>
+        <button type="button" id="ezra-tutorial-next" class="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/65 text-white hover:bg-emerald-600 transition" aria-label="Tutoriel suivant"><i class="fas fa-chevron-right"></i></button>
+      </div>
+      <div id="ezra-tutorial-dots" class="flex justify-center gap-2 mt-4" aria-label="Choisir un tutoriel">
+        ${videos.map((_, index) => `<button type="button" data-slide="${index}" class="w-2.5 h-2.5 rounded-full bg-gray-600 transition" aria-label="Afficher le tutoriel ${index + 1}"></button>`).join('')}
+      </div>
+      <p class="text-xs text-gray-500 text-center mt-3">Glissez vers la gauche ou la droite pour changer de vidéo.</p>
+    </section>`;
+}
+
+function initEzraTutorialCarousel(container) {
+  const root = container.querySelector('#ezra-tutorial-carousel');
+  const videos = Array.isArray(window._ezraTutorials) ? window._ezraTutorials.slice(0, 3) : [];
+  if (!root || !videos.length) return;
+  const frame = root.querySelector('#ezra-tutorial-frame');
+  const title = root.querySelector('#ezra-tutorial-title');
+  const counter = root.querySelector('#ezra-tutorial-counter');
+  const prev = root.querySelector('#ezra-tutorial-prev');
+  const next = root.querySelector('#ezra-tutorial-next');
+  const dots = [...root.querySelectorAll('[data-slide]')];
+  let active = 0;
+  let touchStart = null;
+
+  const show = (requested) => {
+    active = (requested + videos.length) % videos.length;
+    const video = videos[active];
+    try {
+      const url = new URL(video.embed_url);
+      if (url.protocol !== 'https:' || url.hostname !== 'player.vimeo.com' || !/^\/video\/\d+$/.test(url.pathname)) return;
+      url.searchParams.set('title', '0');
+      url.searchParams.set('byline', '0');
+      url.searchParams.set('portrait', '0');
+      frame.src = url.href;
+      frame.title = video.title || `Tutoriel EZRA ${active + 1}`;
+    } catch { return; }
+    title.textContent = video.title || `Tutoriel ${active + 1}`;
+    counter.textContent = `${active + 1} / ${videos.length}`;
+    dots.forEach((dot, index) => {
+      dot.classList.toggle('bg-emerald-400', index === active);
+      dot.classList.toggle('bg-gray-600', index !== active);
+      dot.setAttribute('aria-current', index === active ? 'true' : 'false');
+    });
+    prev.disabled = next.disabled = videos.length < 2;
+    prev.classList.toggle('hidden', videos.length < 2);
+    next.classList.toggle('hidden', videos.length < 2);
+  };
+
+  prev.addEventListener('click', () => show(active - 1));
+  next.addEventListener('click', () => show(active + 1));
+  dots.forEach((dot) => dot.addEventListener('click', () => show(Number(dot.dataset.slide))));
+  root.querySelector('#ezra-tutorial-viewport').addEventListener('touchstart', (event) => { touchStart = event.changedTouches[0]?.clientX ?? null; }, { passive: true });
+  root.querySelector('#ezra-tutorial-viewport').addEventListener('touchend', (event) => {
+    if (touchStart === null || videos.length < 2) return;
+    const delta = (event.changedTouches[0]?.clientX ?? touchStart) - touchStart;
+    if (Math.abs(delta) >= 45) show(active + (delta < 0 ? 1 : -1));
+    touchStart = null;
+  }, { passive: true });
+  show(0);
+}
+
+function renderEzraGuide() {
+  if (!window._ezraReady || currentPage !== 'services') return;
+  const container = document.getElementById('page-content');
+  if (!container) return;
+  container.innerHTML = `
+    <article class="max-w-3xl mx-auto text-gray-200 leading-relaxed" aria-labelledby="ezra-guide-title">
+      <button type="button" id="ezra-back-choice" class="text-sm text-gray-300 hover:text-white mb-6 py-2"><i class="fas fa-arrow-left mr-2" aria-hidden="true"></i>Retour aux choix EZRA</button>
+      <header class="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-950 to-dark-900 p-6 sm:p-8 mb-6">
+        <p class="text-emerald-300 text-xs uppercase font-bold tracking-widest mb-2">Guide du membre</p>
+        <h1 id="ezra-guide-title" class="text-2xl sm:text-3xl font-bold text-white mb-3">Bienvenue dans EZRA</h1>
+        <p>Chaque trader a son parcours. Aucun ne devrait avoir à le construire seul. Découvrez comment installer EZRA, activer votre accès, commencer vos formations, consulter les signaux et profiter de votre espace.</p>
+      </header>
+      ${ezraTutorialCarouselHtml()}
+      <div class="ezra-guide-content space-y-6">
+        <section aria-labelledby="ezra-install"><h2 id="ezra-install">1. Installez EZRA sur votre téléphone</h2>
+          <p>Vous pouvez utiliser EZRA directement depuis votre navigateur ou l’ajouter à l’écran d’accueil pour y accéder plus facilement.</p>
+          <h3>Sur Android — Google Chrome</h3><ol><li>Ouvrez le site officiel EZRA dans Chrome.</li><li>Appuyez sur les trois points du navigateur.</li><li>Sélectionnez « Installer l’application » ou « Ajouter à l’écran d’accueil ».</li><li>Confirmez l’installation ou l’ajout. Retrouvez ensuite EZRA sur votre écran d’accueil.</li></ol>
+          <h3>Sur iPhone — Safari</h3><ol><li>Ouvrez le site officiel EZRA dans Safari.</li><li>Appuyez sur le bouton de partage ou ouvrez les options de la page.</li><li>Sélectionnez « Sur l’écran d’accueil » puis confirmez l’ajout.</li></ol>
+          <p class="text-sm text-gray-400 mt-3">Les options peuvent varier selon l’appareil et le navigateur. L’ajout se fait depuis le site EZRA, et non depuis cette page LEADER.</p>
+          ${window._ezraOfficialUrl ? '<a class="ezra-website-link inline-block font-semibold text-emerald-300 underline" aria-label="Ouvrir le site officiel EZRA dans un nouvel onglet">Ouvrir EZRA dans mon navigateur</a>' : '<p class="text-amber-200 text-sm">Le lien officiel EZRA sera disponible après confirmation de son adresse.</p>'}
+        </section>
+        <section aria-labelledby="ezra-account"><h2 id="ezra-account">2. Connectez-vous et activez votre accès</h2>
+          <p>Votre inscription et votre paiement dans LEADER sont déjà effectués. Sur le site EZRA, créez votre compte EZRA ou connectez-vous si vous en possédez déjà un. Vous pouvez utiliser le même prénom, le même nom et l’adresse e-mail renseignée dans LEADER. <strong>N’utilisez pas nécessairement le même mot de passe que pour LEADER.</strong></p>
+          <p>Après connexion, renseignez dans le formulaire d’activation EZRA votre prénom, votre nom, votre adresse e-mail utilisée dans LEADER et le package EZRA acheté : EZRA START, EZRA PRO ou EZRA ELITE. Cliquez sur « Envoyer ma demande d’activation ».</p>
+          <p>L’équipe EZRA vérifie votre package et confirme, si nécessaire, les informations de votre achat dans LEADER. Elle active les services correspondant à l’achat confirmé. Aucun nouveau paiement n’est à effectuer. Durant la vérification, votre demande reste en attente. Si le package sélectionné diffère de votre achat, l’équipe attribue les droits correspondant à l’achat confirmé.</p>
+        </section>
+        <section aria-labelledby="ezra-dashboard"><h2 id="ezra-dashboard">3. Découvrez votre espace client</h2><p>Une fois votre accès activé, votre tableau de bord EZRA présente notamment un message de bienvenue, les signaux des dernières 24 heures, les traders suivis et l’accès à votre communauté. Le menu de gauche donne accès aux services disponibles selon votre package.</p></section>
+        <section aria-labelledby="ezra-academy"><h2 id="ezra-academy">4. Commencez votre formation avec MindX Academy</h2><p>Depuis le tableau de bord, choisissez « Commencer Academy MindX » ou retrouvez MindX Academy dans le menu EDUCATION. Explorez les modules et les leçons disponibles, lancez les vidéos et progressez à votre rythme.</p></section>
+        <section aria-labelledby="ezra-signals"><h2 id="ezra-signals">5. Consultez les signaux de trading</h2><p>Depuis le tableau de bord, consultez « Signaux (24h) », « Traders suivis » et « Signal actif ». Le menu « Mon Fil » donne accès aux publications ; « Traders » et « Archives » permettent de retrouver les informations disponibles.</p><p>Un signal peut présenter l’instrument, le sens BUY ou SELL, le prix d’entrée, le Stop Loss et les objectifs TP1, TP2 et TP3. Vérifiez toujours l’état du signal et le marché avant toute décision.</p></section>
+        <section aria-labelledby="ezra-lexicount"><h2 id="ezra-lexicount">6. Copier et utiliser un signal avec LexiCount</h2><ol><li>Consultez « Signal actif » : instrument, direction et niveaux indiqués.</li><li>Utilisez les boutons de copie à côté du prix d’entrée, du Stop Loss et des Take Profit.</li><li>Dans LexiCount, renseignez les niveaux de prix, votre capital et le risque souhaité ; vérifiez la taille de lot obtenue.</li><li>Dans MetaTrader 5 (MT5), sélectionnez l’instrument et renseignez direction, lot, entrée, Stop Loss et Take Profit.</li><li>Vérifiez que le signal est toujours valable et que le risque respecte votre plan avant de confirmer.</li></ol><p class="text-amber-200 text-sm mt-3">Les signaux comportent des risques. Aucun résultat n’est garanti.</p></section>
+        <section aria-labelledby="ezra-notifications"><h2 id="ezra-notifications">7. Restez informé grâce aux notifications</h2><p>Consultez « Notifications » dans le menu EZRA et vérifiez votre boîte e-mail. Les notifications push Web pourront être proposées sur les appareils compatibles après confirmation de leur fonctionnement. Vérifiez toujours les informations avant d’agir.</p></section>
+        <section aria-labelledby="ezra-community"><h2 id="ezra-community">8. Rejoignez votre communauté</h2><p>Depuis « Communauté » dans le menu ou « Explorer » sur le tableau de bord, retrouvez votre espace d’échange, partagez vos expériences et échangez avec les autres membres.</p></section>
+        <section aria-labelledby="ezra-profile"><h2 id="ezra-profile">9. Personnalisez votre expérience</h2><p>En bas du menu EZRA, retrouvez votre profil, le choix de la langue et l’option « Déconnexion ».</p></section>
+        <section aria-labelledby="ezra-help"><h2 id="ezra-help">10. Besoin d’assistance ?</h2><p>Pour toute difficulté d’accès, d’activation, d’installation, de formation ou de consultation des signaux, contactez l’assistance officielle LEADER. Notre équipe vous orientera vers la solution adaptée.</p></section>
+      </div>
+      <footer class="text-center text-gray-400 py-8"><p class="mb-3">Comprendre. Décider. Progresser.</p><button type="button" id="ezra-guide-finish" class="text-emerald-300 underline p-2">Retour aux choix EZRA</button></footer>
+    </article>`;
+  container.querySelector('#ezra-back-choice').addEventListener('click', renderEzraChoice);
+  container.querySelector('#ezra-guide-finish').addEventListener('click', renderEzraChoice);
+  ezraWebsiteLinks(container);
+  initEzraTutorialCarousel(container);
+  container.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // ── Filtre services (catégorie + recherche) ────────────────────────────────
@@ -10316,13 +11178,19 @@ async function renderSubscription(el) {
     const isSuspended = sub.access_status === 'suspended';
     const isGrace     = sub.access_status === 'grace';
     const lr          = sub.last_renewal;
+    const isPrepaid   = sub.funding_source === 'wbc_prepaid';
+    const isAdminGrant = sub.funding_source === 'admin_grant';
+    const restrictedRights = isPrepaid || (isAdminGrant && String(sub.source_package_id || '').startsWith('pkg-wbc-'));
+    let sourceRights = {};
+    if (restrictedRights) { try { sourceRights = JSON.parse(sub.source_entitlements || '{}'); } catch {} }
+    const hasBrokerRight = !restrictedRights || !!sourceRights.synex || Number(sourceRights.kronex) > 0;
 
-    // Bloc brokers — affiché seulement si abonnement actif
-    const brokerBlock = (isActive || isGrace) ? `
+    // Une couverture WBC respecte toujours les droits du niveau acheté.
+    const brokerBlock = (isActive || isGrace) && hasBrokerRight ? `
       <div class="mt-4 space-y-3">
         <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider">Accès brokers inclus</div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          ${brokers.synex_libre?.enabled !== false ? `
+          ${brokers.synex_libre?.enabled !== false && (!restrictedRights || !!sourceRights.synex) ? `
           <div class="bg-dark-700 border border-dark-500 rounded-xl p-4">
             <div class="flex items-center gap-2 mb-2">
               <div class="w-8 h-8 rounded-lg bg-orange-500/20 flex items-center justify-center">
@@ -10339,7 +11207,7 @@ async function renderSubscription(el) {
               <i class="fas fa-external-link-alt"></i>Ouvrir Synex Libre
             </button>
           </div>` : ''}
-          ${brokers.kronex?.enabled !== false ? `
+          ${brokers.kronex?.enabled !== false && (!restrictedRights || Number(sourceRights.kronex) > 0) ? `
           <div class="bg-dark-700 border border-dark-500 rounded-xl p-4">
             <div class="flex items-center gap-2 mb-2">
               <div class="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center">
@@ -10359,12 +11227,12 @@ async function renderSubscription(el) {
         </div>
       </div>` : (isSuspended ? `
       <div class="mt-4 bg-red-900/20 border border-red-500/30 rounded-xl p-4 text-sm text-red-300">
-        <i class="fas fa-ban mr-2"></i>Accès aux brokers suspendu — régularisez votre abonnement pour y accéder à nouveau.
+        <i class="fas fa-ban mr-2"></i>${isAdminGrant ? 'Votre accès offert est arrivé à échéance.' : 'Accès aux brokers suspendu — régularisez votre abonnement pour y accéder à nouveau.'}
         Contactez le <button onclick="showPage('support')" class="underline">support</button>.
       </div>` : '');
 
     // Infos renouvellement
-    const renewalInfo = lr ? `
+    const renewalInfo = lr && !isAdminGrant ? `
       <div class="mt-3 pt-3 border-t border-dark-600 flex items-center justify-between text-xs text-gray-400">
         <span>Dernier renouvellement — ${lr.period}</span>
         ${renewalBadge(lr.status)}
@@ -10379,14 +11247,18 @@ async function renderSubscription(el) {
             ${statusBadge(sub.access_status)}
           </div>
           <div class="flex items-center gap-4 text-sm text-gray-400 mb-4">
-            <span><i class="fas fa-calendar-alt mr-1"></i>${sub.price_monthly}$/mois</span>
-            <span><i class="fas fa-clock mr-1"></i>Depuis ${new Date(sub.created_at).toLocaleDateString('fr-FR')}</span>
+            ${isAdminGrant
+              ? `<span><i class="fas fa-gift mr-1 text-emerald-400"></i>Accès offert par l’administration</span><span>${sub.coverage_ends_at ? 'Jusqu’au ' + new Date(sub.coverage_ends_at).toLocaleDateString('fr-FR', {timeZone:'Indian/Mauritius'}) : 'Sans échéance'}</span><span>Aucun prélèvement ni renouvellement automatique</span>`
+              : isPrepaid
+              ? `<span><i class="fas fa-check-circle mr-1 text-emerald-400"></i>Prépayé via ${sub.source_package_name || 'Will Be Coaching'}</span><span><i class="fas fa-clock mr-1"></i>Couvert jusqu’au ${new Date(sub.coverage_ends_at).toLocaleDateString('fr-FR')}</span>`
+              : `<span><i class="fas fa-calendar-alt mr-1"></i>${sub.price_monthly}$/mois</span><span><i class="fas fa-clock mr-1"></i>Depuis ${new Date(sub.created_at).toLocaleDateString('fr-FR')}</span>`}
           </div>
           ${brokerBlock}
           ${renewalInfo}
         </div>
       </div>`;
   }).join('');
+  const hasMonthlySubscription = subs.some(sub => sub.funding_source !== 'wbc_prepaid' && sub.funding_source !== 'admin_grant');
 
   // ── Historique renouvellements ───────────────────────────────────────────────
   const histRows = history.length ? history.map(h => `
@@ -10405,7 +11277,7 @@ async function renderSubscription(el) {
           <h1 class="text-2xl font-bold text-white flex items-center gap-2">
             <i class="fas fa-crown text-rouge-400"></i> Mes Abonnements
           </h1>
-          <p class="text-gray-400 text-sm mt-1">Gestion de votre abonnement mensuel et accès brokers</p>
+          <p class="text-gray-400 text-sm mt-1">Gestion de vos accès et abonnements</p>
         </div>
         <button onclick="renderSubscription(document.getElementById('page-content'))"
                 class="flex items-center gap-2 text-xs text-gray-400 hover:text-white border border-dark-600 hover:border-rouge-500/40 px-3 py-1.5 rounded-lg transition">
@@ -10430,10 +11302,10 @@ async function renderSubscription(el) {
         </div>
       </div>
 
-      <!-- Info paiement -->
+      ${hasMonthlySubscription ? `<!-- Info paiement -->
       <div class="bg-dark-800/60 border border-dark-600 rounded-xl p-4 text-xs text-gray-400 space-y-1">
         <div class="font-semibold text-gray-300 mb-2"><i class="fas fa-info-circle mr-1.5 text-blue-400"></i>Comment fonctionne le prélèvement mensuel ?</div>
-        <div class="flex items-start gap-2"><span class="text-emerald-400 font-bold w-5 shrink-0">1.</span><span>Chaque 1er du mois, votre wallet principal est prélevé en priorité.</span></div>
+        <div class="flex items-start gap-2"><span class="text-emerald-400 font-bold w-5 shrink-0">1.</span><span>Chaque échéance, votre wallet principal est prélevé en priorité.</span></div>
         <div class="flex items-start gap-2"><span class="text-blue-400 font-bold w-5 shrink-0">2.</span><span>Si insuffisant, votre carte bancaire sauvegardée est débitée automatiquement.</span></div>
         <div class="flex items-start gap-2"><span class="text-orange-400 font-bold w-5 shrink-0">3.</span><span>En cas d'échec CB, 3 nouvelles tentatives à J+1, J+3, J+5, puis passage en paiement Triomarkets.</span></div>
         <div class="flex items-start gap-2"><span class="text-red-400 font-bold w-5 shrink-0">4.</span><span>Sans paiement sous 7 jours, l'abonnement est suspendu. Contactez le support pour le réactiver.</span></div>
@@ -10456,7 +11328,7 @@ async function renderSubscription(el) {
             <i class="fas fa-cog"></i> Gérer ma carte
           </button>
         </div>
-      </div>
+      </div>` : `<div class="bg-emerald-900/10 border border-emerald-500/20 rounded-xl p-4 text-sm text-emerald-200"><i class="fas fa-shield-alt mr-2"></i>Les accès offerts ou prépayés n’entraînent aucun prélèvement mensuel automatique.</div>`}
     </div>`;
 }
 
@@ -10548,6 +11420,7 @@ async function renderSavedCard(el) {
           <!-- Zone Stripe Elements (injectée dynamiquement) -->
           <div id="stripe-card-form" class="hidden space-y-4">
             <div id="stripe-card-element" class="bg-dark-700 border border-dark-500 rounded-xl p-3 text-white min-h-[44px]"></div>
+            <label class="flex gap-2 text-xs text-gray-300"><input type="checkbox" id="stripe-recurring-consent" class="accent-blue-500 mt-0.5" />J'autorise l'enregistrement de cette carte chez Stripe et son utilisation pour les renouvellements de mon abonnement : première échéance 30 jours après activation, puis tous les 30 jours, si mon portefeuille est insuffisant. Je peux retirer cette carte ici à tout moment.</label>
             <div id="stripe-card-errors" class="text-red-400 text-xs hidden"></div>
             <div class="flex gap-3">
               <button onclick="_cancelAddCard()"
@@ -10566,7 +11439,7 @@ async function renderSavedCard(el) {
       <!-- Info sécurité -->
       <div class="bg-dark-800/40 border border-dark-600/50 rounded-xl p-4 text-xs text-gray-500 space-y-1.5">
         <div class="font-semibold text-gray-400 mb-1.5"><i class="fas fa-info-circle text-blue-400 mr-1.5"></i>Comment ça marche ?</div>
-        <div class="flex items-start gap-2"><span class="text-emerald-400 w-4 shrink-0">1.</span><span>Chaque 1er du mois, si votre wallet est insuffisant, votre carte est débitée automatiquement.</span></div>
+        <div class="flex items-start gap-2"><span class="text-emerald-400 w-4 shrink-0">1.</span><span>Pour la nouvelle gamme LEADER : 30 jours après l'activation, puis tous les 30 jours, si votre wallet est insuffisant, votre carte enregistrée est débitée automatiquement.</span></div>
         <div class="flex items-start gap-2"><span class="text-orange-400 w-4 shrink-0">2.</span><span>En cas d'échec, 3 nouvelles tentatives auront lieu à J+1, J+3 et J+5.</span></div>
         <div class="flex items-start gap-2"><span class="text-blue-400 w-4 shrink-0">3.</span><span>Vous recevrez un email à chaque tentative réussie ou échouée.</span></div>
         <div class="flex items-start gap-2"><span class="text-red-400 w-4 shrink-0">4.</span><span>Vous pouvez supprimer ou changer votre carte à tout moment depuis cette page.</span></div>
@@ -10669,6 +11542,11 @@ function _cancelAddCard() {
 
 async function _confirmAddCard() {
   if (!_stripeInstance || !_stripeCardElement || !_setupIntentClientSecret) return;
+  if (!document.getElementById('stripe-recurring-consent')?.checked) {
+    const error = document.getElementById('stripe-card-errors');
+    if (error) { error.textContent = 'Veuillez accepter explicitement les prélèvements futurs avant d’enregistrer votre carte.'; error.classList.remove('hidden'); }
+    return;
+  }
 
   const confirmBtn = document.getElementById('confirm-add-card-btn');
   const errDiv = document.getElementById('stripe-card-errors');
@@ -10691,6 +11569,7 @@ async function _confirmAddCard() {
     const r = await api('POST', '/members/saved-payment/confirm', {
       setup_intent_id:    setupIntent.id,
       stripe_customer_id: _stripeCustomerId,
+      off_session_consent: true,
     });
 
     if (!r.success) throw new Error(r.error || 'Erreur lors de la sauvegarde');
@@ -10726,3 +11605,201 @@ async function _deleteSavedCard() {
     showToast(e.message || 'Erreur lors de la suppression', 'error');
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SSO FINSTRATEGIA — state est généré et vérifié exclusivement par FINSTRATEGIA.
+// Son endpoint /start revient sur LEADER avec ?finstrategia_sso_state=..., puis
+// LEADER émet le code opaque et renvoie state inchangé au callback partenaire.
+// ─────────────────────────────────────────────────────────────────────────────
+function openFinstrategiaIframe(appUrl) {
+  const url = appUrl || window._finstrategiaAppUrl || 'https://finstrategia.com/mon-espace';
+  let parsed;
+  try { parsed = new URL(url); } catch { parsed = null; }
+  if (!parsed || parsed.protocol !== 'https:' || parsed.hostname !== 'finstrategia.com' || parsed.pathname !== '/mon-espace') {
+    showToast('Adresse FINSTRATEGIA invalide', 'error');
+    return;
+  }
+  openServiceIframe('FINSTRATEGIA Intelligence', parsed.href, '', '');
+  const iframe = document.getElementById('svc-iframe-el');
+  if (iframe) {
+    iframe.id = 'finstrategia-iframe';
+    iframe.title = 'FINSTRATEGIA Intelligence';
+    iframe.setAttribute('allow', 'storage-access; fullscreen; payment; clipboard-write; clipboard-read');
+  }
+}
+
+function beginFinstrategiaSSO(button) {
+  const appUrl = window._finstrategiaAppUrl;
+  if (!appUrl) {
+    showToast('Connexion FINSTRATEGIA temporairement indisponible', 'error');
+    return;
+  }
+  if (button) button.setAttribute('aria-busy', 'true');
+  openFinstrategiaIframe(appUrl);
+  if (button) button.removeAttribute('aria-busy');
+}
+
+function removeFinstrategiaQueryParam(name) {
+  const params = new URLSearchParams(window.location.search);
+  params.delete(name);
+  const cleanQuery = params.toString();
+  window.history.replaceState({}, document.title, window.location.pathname + (cleanQuery ? '?' + cleanQuery : '') + window.location.hash);
+}
+
+let _finstrategiaResumeRunning = false;
+async function resumeFinstrategiaSSO() {
+  if (_finstrategiaResumeRunning || !memberToken) return;
+  const params = new URLSearchParams(window.location.search);
+  const state = params.get('finstrategia_sso_state');
+  const complete = params.get('finstrategia_sso_complete');
+  if (!state && complete !== '1') return;
+  _finstrategiaResumeRunning = true;
+
+  try {
+    if (complete === '1') {
+      // Nettoyage immédiat avant tout appel asynchrone : un rafraîchissement ou
+      // un retour arrière ne peut pas relancer l'iframe en boucle.
+      removeFinstrategiaQueryParam('finstrategia_sso_complete');
+      const servicesResponse = await api('GET', '/members/services');
+      const appUrl = servicesResponse?.finstrategia_app_url;
+      if (!appUrl) throw { error: 'FINSTRATEGIA indisponible' };
+      window._finstrategiaAppUrl = appUrl;
+      showPage('services');
+      openFinstrategiaIframe(appUrl);
+      return;
+    }
+
+    // Retirer state de la barre d'adresse immédiatement ; il reste uniquement en mémoire.
+    removeFinstrategiaQueryParam('finstrategia_sso_state');
+    if (!/^[A-Za-z0-9_-]{4,256}$/.test(state)) throw { error: 'État SSO invalide' };
+    const result = await api('POST', '/integrations/finstrategia/sso/authorize', { state });
+    if (!result?.redirect_url) throw { error: 'Réponse SSO invalide' };
+    window.location.assign(result.redirect_url);
+  } catch (e) {
+    _finstrategiaResumeRunning = false;
+    showToast(e?.error?.message || e?.error || e?.message || 'Connexion FINSTRATEGIA impossible', 'error');
+    showPage('services');
+  }
+}
+
+window.addEventListener('message', function(event) {
+  if (event.origin !== 'https://finstrategia.com') return;
+  const frame = document.getElementById('finstrategia-iframe');
+  if (!frame || event.source !== frame.contentWindow) return;
+  const type = typeof event.data === 'string' ? event.data : event.data?.type;
+
+  if (type === 'finstrategia:ready') {
+    const loader = document.getElementById('svc-iframe-loader');
+    if (loader) loader.style.display = 'none';
+    return;
+  }
+
+  if (type === 'finstrategia:sso-required') {
+    const restartUrl = typeof event.data === 'object' ? event.data?.restart_url : null;
+    let parsed;
+    try { parsed = new URL(restartUrl); } catch { parsed = null; }
+    if (!parsed || parsed.origin !== 'https://finstrategia.com' || parsed.pathname !== '/api/v1/sso/leader/start') {
+      showToast('Demande SSO FINSTRATEGIA invalide', 'error');
+      return;
+    }
+    window.location.assign(parsed.href);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MODALE IFRAME SERVICE
+// ─────────────────────────────────────────────────────────────────────────────
+function openServiceIframe(name, url, logoUrl, logoDataUri) {
+  // Supprimer un overlay existant si déjà ouvert
+  const existing = document.getElementById('svc-fullscreen-overlay');
+  if (existing) existing.remove();
+
+  // Logo HTML
+  let logoHtml = '';
+  if (logoDataUri) {
+    logoHtml = `<img src="${logoDataUri}" style="width:100%;height:100%;object-fit:cover;border-radius:6px;">`;
+  } else if (logoUrl) {
+    logoHtml = `<img src="${logoUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:6px;">`;
+  } else {
+    logoHtml = `<i class="fas fa-globe" style="color:#6B7280;font-size:14px;"></i>`;
+  }
+
+  // Créer l'overlay plein écran (fixed, hors du flux du backoffice)
+  const overlay = document.createElement('div');
+  overlay.id = 'svc-fullscreen-overlay';
+  overlay.style.cssText = `
+    position: fixed;
+    top: 0; left: 0;
+    width: 100vw; height: 100vh;
+    z-index: 99999;
+    background: #000;
+    display: flex;
+    flex-direction: column;
+  `;
+
+  overlay.innerHTML = `
+    <!-- Loader plein écran -->
+    <div id="svc-iframe-loader"
+         style="position:absolute; inset:0; display:flex; flex-direction:column;
+                align-items:center; justify-content:center; background:#111827;
+                z-index:10; gap:12px;">
+      <div class="loader"></div>
+      <span style="color:#9CA3AF; font-size:13px;">Chargement en cours…</span>
+    </div>
+
+    <!-- Boutons flottants (coin supérieur droit) -->
+    <div style="position:absolute; top:12px; right:12px; z-index:20;
+                display:flex; align-items:center; gap:8px;">
+      <!-- Nouvel onglet -->
+      <a href="${url || '#'}" target="_blank" rel="noopener noreferrer"
+         style="display:flex; align-items:center; gap:6px; padding:6px 12px;
+                border-radius:8px; background:rgba(17,24,39,0.85); border:1px solid #374151;
+                color:#9CA3AF; font-size:12px; text-decoration:none;
+                backdrop-filter:blur(4px); transition:color 0.2s;"
+         onmouseover="this.style.color='#fff'" onmouseout="this.style.color='#9CA3AF'">
+        <i class="fas fa-external-link-alt" style="font-size:11px;"></i>
+        Nouvel onglet
+      </a>
+      <!-- Fermer ✕ -->
+      <button onclick="closeServiceIframe()"
+              style="width:36px; height:36px; border-radius:8px;
+                     background:rgba(17,24,39,0.85); border:1px solid #374151;
+                     color:#9CA3AF; cursor:pointer; font-size:15px;
+                     display:flex; align-items:center; justify-content:center;
+                     backdrop-filter:blur(4px); transition:color 0.2s;"
+              onmouseover="this.style.color='#F87171';this.style.borderColor='#F87171';"
+              onmouseout="this.style.color='#9CA3AF';this.style.borderColor='#374151';">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+
+    <!-- iframe plein écran -->
+    <iframe id="svc-iframe-el"
+            src="${url || ''}"
+            frameborder="0"
+            allow="fullscreen; payment; clipboard-write; clipboard-read"
+            allowfullscreen
+            referrerpolicy="origin"
+            style="width:100%; height:100%; display:block; border:none; flex:1;"
+            onload="const l=document.getElementById('svc-iframe-loader'); if(l) l.style.display='none';">
+    </iframe>
+  `;
+
+  document.body.appendChild(overlay);
+}
+
+function closeServiceIframe() {
+  // Supprimer l'overlay plein écran
+  const overlay = document.getElementById('svc-fullscreen-overlay');
+  if (overlay) overlay.remove();
+  // Retour à la grille des services
+  showPage('services');
+}
+
+// Fermer avec la touche Échap
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') {
+    const overlay = document.getElementById('svc-fullscreen-overlay');
+    if (overlay) closeServiceIframe();
+  }
+});

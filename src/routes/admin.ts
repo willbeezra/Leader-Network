@@ -3,23 +3,52 @@
 // CDC v6.0 — Plan de compensation intégral déployé
 // ============================================================
 import { Hono } from 'hono'
-import { verifyJWT } from '../lib/auth.js'
+import { bodyLimit } from 'hono/body-limit'
+import { hashMemberPassword, passwordPolicy } from '../lib/password-hash.js'
+import { defer,normalizeEmail,passwordChangedEmail,rateLimit,recoveryEnabled,requestPasswordRecovery } from '../lib/password-recovery.js'
+import { nextLicenseExpiry, isUnverifiedImportedLicense } from '../lib/license-entitlement.js'
+import { verifyJWT, verifyPassword } from '../lib/auth.js'
 import { hashPassword, generateId, generateUniqueId } from '../lib/auth.js'
 import {
-  calculateMemberRank, propagateBV, checkFastStart, initFastStart,
-  processMonthlyCommissions, activateAndReward, recalculateMemberStatus,
+  calculateMemberRank, getQualifiedDirectIdsByRank, propagateBV, checkFastStart, initFastStart,
+  processMonthlyCommissions, checkMonthlyQualification, getPeriodLegBV, activateAndReward, recalculateMemberStatus,
   placeMemberFromHoldingTank, processBVQueue, processRankQueue, processDailyPayments,
   walletOperation, createNotification, orchestrateur, resetMonthlyBV,
   forceRecalcAllRanks, RANK_ORDER, getRankIndex,
   recordCCWithdrawal, getCCBalance,
   recalculBonusRetroactif, upgradePrimeLeadership, getMauritiusDateStr,
-  processMonthlySubscriptions
+  processMonthlySubscriptions, processSubscriptionCBRetries, creditSubscriptionRewards,
+  checkSubscriptionAccess, sendSubscriptionReminderEmails, syncToLuxia as enqueueLuxiaDelivery,
+  recoverActivatedSynexPurchaseBV
 } from '../lib/mlm.js'
 import type { Bindings } from '../types/index.js'
-import { requirePermission, requireAnyPermission } from '../middleware/permissions.js'
+import { requirePermission, requireAnyPermission, getAdminPermissions } from '../middleware/permissions.js'
 import { sendEmail } from '../lib/mailer.js'
+import { syncToLeadX } from './leadx.js'
+import { assertDreamilesLegacy, previewDreamilesCutover } from '../lib/dreamiles.js'
+import { assertLegacyDreamilesMember, scheduleAcquisitionRate, newMemberDreamilesWallet } from '../lib/dreamiles-acquisition.js'
+import { adminDreamilesStore, saveDreamilesStore, retryDreamilesStorePurchase } from '../lib/dreamiles-store.js'
+import { reverseSynexDreamiles, SYNEX_DM } from '../lib/synex-dreamiles.js'
+import { validateUpgradeIntegrity } from '../lib/package-upgrade.js'
+import { previewPackageGrant, createPackageGrant, listPackageGrants, PackageGrantError } from '../lib/admin-package-grants.js'
 
 const admin = new Hono<{ Bindings: Bindings }>()
+
+// ── SYNC LUXIA — Appel sortant vers Luxia (non-bloquant) ─────────────────────
+// Notifie Luxia d'un mouvement Dreamiles depuis Leader Network
+// Retry 3x avec backoff exponentiel (1s → 2s → 4s) sur erreurs 5xx
+// Ne bloque JAMAIS l'opération principale — fire-and-forget sécurisé
+async function syncToLuxia(
+  env: any,
+  email: string,
+  dreamiles: number,
+  action: 'credit' | 'debit' | 'expiry' | 'adjust',
+  description: string,
+  idempotency_key?: string
+): Promise<void> {
+  // The D1 trigger owns durable enqueueing; never bypass it with a direct POST.
+  await enqueueLuxiaDelivery(env, email, dreamiles, action, description, idempotency_key)
+}
 
 // ── MIDDLEWARE AUTH ADMIN ───────────────────────────────────
 // Vérifie JWT + existence réelle en DB → garantie absolue que adminId est valide
@@ -47,6 +76,35 @@ admin.use('/*', async (c, next) => {
   // 3. Stocker l'ID réel (garanti existant en DB)
   c.set('adminId' as any, adminRow.id as string)
   await next()
+})
+
+// Explicit free grants are separate from paid-order validation and the catalogue.
+const grantBodyLimit = bodyLimit({ maxSize: 8192 })
+async function handlePackageGrant(c: any, create = false) {
+  try {
+    const body = await c.req.json()
+    const adminId = c.get('adminId')
+    const { perms, isSuperAdmin } = await getAdminPermissions(adminId, c.env.DB)
+    if (!isSuperAdmin && !perms.has('licenses.edit')) {
+      const pkg = await c.env.DB.prepare('SELECT includes_license FROM packages WHERE id=?').bind(body?.package_id || '').first()
+      if (pkg?.includes_license) return c.json({ error: 'La permission de gestion des licences est requise pour ce package.' }, 403)
+    }
+    const result = create ? await createPackageGrant(c.env.DB, body, adminId) : await previewPackageGrant(c.env.DB, body)
+    return c.json(result)
+  } catch (error) {
+    if (error instanceof PackageGrantError) return c.json({ error: error.message }, error.status)
+    if (error instanceof SyntaxError) return c.json({ error: 'Demande JSON invalide' }, 400)
+    console.error('[admin package grants]', error)
+    return c.json({ error: 'Attribution indisponible. Réessayez avec la même demande ; aucun doublon ne sera créé.' }, 500)
+  }
+}
+admin.post('/packages/grants/preview', requirePermission('packages.edit'), requirePermission('members.edit'),
+  grantBodyLimit, c => handlePackageGrant(c))
+admin.post('/packages/grants', requirePermission('packages.edit'), requirePermission('members.edit'),
+  grantBodyLimit, c => handlePackageGrant(c, true))
+admin.get('/packages/grants', requirePermission('packages.view'), requirePermission('members.view'), async c => {
+  try { return c.json(await listPackageGrants(c.env.DB, c.req.query('member_id'))) }
+  catch (error) { console.error('[package grants history]', error); return c.json({ error: 'Historique indisponible' }, 500) }
 })
 
 // ── DASHBOARD ──────────────────────────────────────────────
@@ -81,17 +139,17 @@ admin.get('/dashboard', async (c) => {
     lastCronRun, lastDailyPayment, licencesExpirees, retraits48h,
   ] = await Promise.all([
     // ── existants ──────────────────────────────────────────────────────────
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members`).first() as any,
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE member_status='AMI' AND license_active=1`).first() as any,
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE member_status='Partenaire' AND license_active=1`).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'`).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND member_status='AMI' AND license_active=1`).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND member_status='Partenaire' AND license_active=1`).first() as any,
     c.env.DB.prepare(`SELECT (
       SELECT COUNT(*) FROM package_orders WHERE status='proof_submitted' AND activation_done=0
     ) + (
       SELECT COUNT(*) FROM finstrategia_licenses WHERE status IN ('pending','proof_submitted')
     ) as cnt`).first() as any,
     c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM withdrawals WHERE status='pending'`).first() as any,
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE kyc_status='pending'`).first() as any,
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM holding_tank ht JOIN members m ON m.id=ht.member_id WHERE ht.status='waiting' AND m.in_holding_tank=1`).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND kyc_status='pending'`).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM holding_tank ht JOIN members m ON m.id=ht.member_id WHERE ht.status='waiting' AND m.in_holding_tank=1 AND COALESCE(m.unique_id,'') NOT LIKE 'DELETED-%'`).first() as any,
     c.env.DB.prepare(`SELECT SUM(amount) as total FROM commissions WHERE status IN ('approved','paid')`).first() as any,
     c.env.DB.prepare(`SELECT SUM(net_amount) as total FROM withdrawals WHERE status='completed'`).first() as any,
     c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM bv_queue WHERE status='pending'`).first() as any,
@@ -104,9 +162,9 @@ admin.get('/dashboard', async (c) => {
       FROM package_orders po JOIN packages p ON p.id=po.package_id
       WHERE po.status='validated' AND strftime('%Y-%m',po.created_at)=?`).bind(lastMois).first() as any,
     // ── Bloc 2 : Membres ───────────────────────────────────────────────────
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE strftime('%Y-%m',created_at)=?`).bind(thisMois).first() as any,
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE date(created_at) >= ?`).bind(thisWeekStart).first() as any,
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE license_active=1`).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND strftime('%Y-%m',created_at)=?`).bind(thisMois).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND date(created_at) >= ?`).bind(thisWeekStart).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND license_active=1`).first() as any,
     // ── Bloc 3 : Wallets ───────────────────────────────────────────────────
     c.env.DB.prepare(`SELECT COALESCE(SUM(balance),0) as total FROM wallets`).first() as any,
     c.env.DB.prepare(`SELECT COALESCE(SUM(pending_balance),0) as total FROM wallets`).first() as any,
@@ -131,7 +189,8 @@ admin.get('/dashboard', async (c) => {
     c.env.DB.prepare(`SELECT value, updated_at FROM system_config WHERE key='last_orchestrator_run'`).first() as any,
     c.env.DB.prepare(`SELECT value, updated_at FROM system_config WHERE key='last_daily_payment'`).first() as any,
     c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members
-      WHERE license_active=1 AND license_expires_at IS NOT NULL AND license_expires_at < datetime('now')`).first() as any,
+      WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+        AND license_active=1 AND license_expires_at IS NOT NULL AND license_expires_at < datetime('now')`).first() as any,
     c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM withdrawals
       WHERE status='pending' AND created_at < datetime('now','-48 hours')`).first() as any,
   ])
@@ -169,16 +228,20 @@ admin.get('/dashboard', async (c) => {
            LIMIT 1
          )
      ) ap ON ap.member_id = m.id
+     WHERE COALESCE(m.unique_id,'') NOT LIKE 'DELETED-%'
      ORDER BY m.created_at DESC LIMIT 8`
   ).all()
 
   const rankDistribution = await c.env.DB.prepare(
-    `SELECT current_rank, COUNT(*) as cnt FROM members GROUP BY current_rank ORDER BY cnt DESC`
+    `SELECT current_rank, COUNT(*) as cnt FROM members
+     WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+     GROUP BY current_rank ORDER BY cnt DESC`
   ).all()
 
   const monthlyStats = await c.env.DB.prepare(
     `SELECT strftime('%Y-%m', created_at) as month, COUNT(*) as new_members
-     FROM members GROUP BY month ORDER BY month DESC LIMIT 6`
+     FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+     GROUP BY month ORDER BY month DESC LIMIT 6`
   ).all()
 
   return c.json({
@@ -231,7 +294,7 @@ admin.get('/dashboard', async (c) => {
 admin.get('/members', requirePermission('members.view'), async (c) => {
   const { page='1', per_page='20', search, status, rank } = c.req.query()
   const offset = (parseInt(page)-1)*parseInt(per_page)
-  let where = 'WHERE 1=1'; const params: any[] = []
+  let where = `WHERE COALESCE(m.unique_id, '') NOT LIKE 'DELETED-%'`; const params: any[] = []
   if (search) {
     where += ` AND (m.first_name LIKE ? OR m.last_name LIKE ? OR m.email LIKE ? OR m.unique_id LIKE ?)`
     const s = `%${search}%`; params.push(s,s,s,s)
@@ -252,9 +315,19 @@ admin.get('/members', requirePermission('members.view'), async (c) => {
         (SELECT p.slug FROM package_orders po JOIN packages p ON p.id=po.package_id
          WHERE po.member_id=m.id AND po.status='validated'
            AND p.slug != 'licence' ORDER BY po.created_at DESC LIMIT 1) as package_slug,
-        (SELECT p.name FROM package_orders po JOIN packages p ON p.id=po.package_id
-         WHERE po.member_id=m.id AND po.status='validated'
-           AND p.slug != 'licence' ORDER BY po.created_at DESC LIMIT 1) as package_name,
+        COALESCE(
+          (SELECT lpe.legacy_package_name || ' — ' || printf('%.0f USD', lpe.legacy_price_usd)
+           FROM legacy_package_entitlements lpe
+           JOIN package_orders lpo
+             ON lpo.member_id=lpe.member_id
+            AND lpo.package_id=lpe.package_id
+            AND lpo.amount_usd=lpe.legacy_price_usd
+           WHERE lpe.member_id=m.id AND lpo.status='validated'
+           ORDER BY lpo.created_at DESC, lpe.granted_at DESC LIMIT 1),
+          (SELECT p.name FROM package_orders po JOIN packages p ON p.id=po.package_id
+           WHERE po.member_id=m.id AND po.status='validated'
+             AND p.slug != 'licence' ORDER BY po.created_at DESC LIMIT 1)
+        ) as package_name,
         (SELECT sp.first_name || ' ' || sp.last_name FROM members sp WHERE sp.id = m.sponsor_id) as sponsor_name,
         (SELECT sp.unique_id FROM members sp WHERE sp.id = m.sponsor_id) as sponsor_unique_id
        FROM members m ${where} ORDER BY m.created_at DESC LIMIT ? OFFSET ?`
@@ -331,6 +404,25 @@ admin.get('/members/:id/sponsorship', requirePermission('members.view'), async (
   })
 })
 
+// GET /api/admin/members/list-full — DOIT être avant /members/:id sinon Hono capture "list-full" comme ID
+admin.get('/members/list-full', requirePermission('reports.view'), async (c) => {
+  const db = c.env.DB
+  const { search = '' } = c.req.query()
+  let sql = `SELECT id, unique_id, first_name, last_name, email, member_status,
+                    binary_parent_id, binary_position
+             FROM members
+             WHERE COALESCE(unique_id, '') NOT LIKE 'DELETED-%'`
+  const params: any[] = []
+  if (search.trim()) {
+    sql += ` AND (first_name LIKE ? OR last_name LIKE ? OR email LIKE ? OR unique_id LIKE ?)`
+    const s = `%${search.trim()}%`
+    params.push(s, s, s, s)
+  }
+  sql += ` ORDER BY first_name ASC, last_name ASC LIMIT 500`
+  const rows = await db.prepare(sql).bind(...params).all()
+  return c.json({ members: rows.results || [] })
+})
+
 admin.get('/members/:id', requirePermission('members.view'), async (c) => {
   const id = c.req.param('id')
   const member = await c.env.DB.prepare(
@@ -357,7 +449,7 @@ admin.get('/members/:id', requirePermission('members.view'), async (c) => {
       `SELECT * FROM commissions WHERE member_id=? ORDER BY created_at DESC LIMIT 10`
     ).bind(id).all(),
     c.env.DB.prepare(
-      `SELECT * FROM finstrategia_licenses WHERE member_id=? ORDER BY created_at DESC LIMIT 20`
+      `SELECT * FROM reportable_finstrategia_licenses WHERE member_id=? ORDER BY created_at DESC LIMIT 20`
     ).bind(id).all(),
     c.env.DB.prepare(
       `SELECT SUM(bv_amount) as total, COUNT(*) as cnt FROM bv_logs WHERE member_id=?`
@@ -378,7 +470,8 @@ admin.post('/members', requirePermission('members.edit'), async (c) => {
 
   const id = generateId()
   const unique_id = generateUniqueId()
-  const password_hash = await hashPassword(password || 'Leader2026!')
+  if(password && passwordPolicy(password)) return c.json({error:passwordPolicy(password)},400)
+  const password_hash = await hashMemberPassword(password || crypto.randomUUID()+crypto.randomUUID())
 
   await c.env.DB.prepare(
     `INSERT INTO members (id,unique_id,email,password_hash,first_name,last_name,phone,country,sponsor_id,member_status,in_holding_tank)
@@ -398,9 +491,79 @@ admin.post('/members', requirePermission('members.edit'), async (c) => {
   return c.json({ id, unique_id }, 201)
 })
 
+admin.post('/members/:id/password-recovery', requirePermission('members.edit'), async c=>{
+  if(!await recoveryEnabled(c.env.DB)) return c.json({error:'Récupération temporairement indisponible.'},503)
+  const adminId=String(c.get('adminId' as any))
+  if(!await rateLimit(c.env.DB,c.env.JWT_SECRET,'admin-reset-request',adminId,20)) return c.json({error:'Trop de demandes.'},429)
+  const member=await c.env.DB.prepare(`SELECT email FROM members WHERE id=? AND unique_id<>'ROOT' COLLATE NOCASE AND account_status IN ('active','grace')`).bind(c.req.param('id')).first<any>()
+  const email=normalizeEmail(member?.email)
+  if(!email) return c.json({error:'Compte ou adresse email indisponible. Vérifiez la fiche membre.'},400)
+  if(!await rateLimit(c.env.DB,c.env.JWT_SECRET,'reset-request-email',email,3)) return c.json({error:'Un lien a déjà été demandé récemment. Réessayez plus tard.'},429)
+  await defer(c,requestPasswordRecovery(c.env.DB,email,c.env,adminId))
+  return c.json({success:true,message:'Demande de réinitialisation enregistrée pour l’adresse du membre.'})
+})
+
+// Separate action: saving profile details must never silently replace a password.
+admin.put('/members/:id/password', requirePermission('members.edit'),
+  bodyLimit({ maxSize:4096, onError:c=>c.json({error:'Demande trop volumineuse.'},413) }), async c=>{
+  c.header('Cache-Control','no-store')
+  try {
+    const origin=c.req.header('Origin')
+    if(origin && origin!==new URL(c.req.url).origin) return c.json({error:'Origine non autorisée.'},403)
+    const adminId=String(c.get('adminId' as any))
+    if(!await rateLimit(c.env.DB,c.env.JWT_SECRET,'admin-member-password',adminId,10)) {
+      return c.json({error:'Trop de tentatives. Réessayez dans 15 minutes.'},429)
+    }
+    const body=await c.req.json()
+    const policy=passwordPolicy(body?.new_password)
+    if(policy) return c.json({error:policy},400)
+    if(body.new_password!==body.confirm_password) return c.json({error:'Les deux mots de passe du membre ne correspondent pas.'},400)
+    if(typeof body.admin_password!=='string' || !body.admin_password || body.admin_password.length>1024) {
+      return c.json({error:'Saisissez votre mot de passe administrateur pour confirmer.'},400)
+    }
+    const actor=await c.env.DB.prepare('SELECT id,email,password_hash FROM admin_users WHERE id=?').bind(adminId).first<any>()
+    if(!actor || !await verifyPassword(body.admin_password,actor.password_hash)) {
+      return c.json({error:'Votre mot de passe administrateur est incorrect.',code:'ADMIN_PASSWORD_INCORRECT'},400)
+    }
+    const member=await c.env.DB.prepare(`SELECT id,unique_id,email,first_name,password_hash,auth_version FROM members
+      WHERE id=? AND unique_id<>'ROOT' COLLATE NOCASE AND account_status IN ('active','grace')`)
+      .bind(c.req.param('id')).first<any>()
+    if(!member) return c.json({error:'Compte membre indisponible.'},404)
+    if(!await rateLimit(c.env.DB,c.env.JWT_SECRET,'admin-member-password-target',member.id,5)) {
+      return c.json({error:'Trop de changements pour ce membre. Réessayez dans 15 minutes.'},429)
+    }
+    const passwordHash=await hashMemberPassword(body.new_password),requestId=crypto.randomUUID()
+    const nextVersion=Number(member.auth_version)+1
+    // The existing password trigger revokes JWTs, reset links and SSO sessions.
+    // Audit entries share its transaction and contain no password or hash.
+    const results=await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE members SET password_hash=?,updated_at=datetime('now')
+        WHERE id=? AND password_hash=? AND auth_version=? AND unique_id<>'ROOT' COLLATE NOCASE
+        AND account_status IN ('active','grace')
+        AND EXISTS(SELECT 1 FROM admin_users WHERE id=? AND password_hash=?) RETURNING id`)
+        .bind(passwordHash,member.id,member.password_hash,member.auth_version,actor.id,actor.password_hash),
+      c.env.DB.prepare(`INSERT INTO admin_audit_log(id,admin_id,admin_email,member_id,member_unique_id,action,description,metadata)
+        SELECT ?,?,?,id,unique_id,'member_password_change','Mot de passe membre modifié par un administrateur.',?
+        FROM members WHERE id=? AND password_hash=? AND auth_version=?`)
+        .bind(requestId,actor.id,actor.email,JSON.stringify({source:'admin_member_password_form',sessions_revoked:true}),member.id,passwordHash,nextVersion),
+      c.env.DB.prepare(`INSERT INTO member_security_events(id,member_id,actor_admin_id,event_type,outcome)
+        SELECT ?,id,?,'password_changed_by_admin','success' FROM members WHERE id=? AND password_hash=? AND auth_version=?`)
+        .bind(requestId,actor.id,member.id,passwordHash,nextVersion),
+    ])
+    if(!results[0].results?.length) return c.json({error:'Le compte a changé pendant la demande. Rechargez sa fiche et réessayez.'},409)
+    await defer(c,passwordChangedEmail(c.env.DB,{...member,request_id:requestId},c.env))
+    return c.json({success:true,message:'Mot de passe du membre modifié. Ses anciennes sessions sont déconnectées.'})
+  }catch(error){
+    if(error instanceof SyntaxError) return c.json({error:'Demande invalide.'},400)
+    console.error('[admin-member-password] Change unavailable')
+    return c.json({error:'Modification impossible pour le moment. Réessayez.'},503)
+  }
+})
+
 admin.put('/members/:id', requirePermission('members.edit'), async (c) => {
   const id = c.req.param('id')
   const body = await c.req.json() as Record<string, any>
+  if(body.password) return c.json({error:'Utilisez le bouton Modifier le mot de passe du membre ou envoyez un lien de réinitialisation.'},400)
 
   // Récupérer les valeurs actuelles pour ne pas écraser les champs non envoyés
   const current = await c.env.DB.prepare(
@@ -416,8 +579,10 @@ admin.put('/members/:id', requirePermission('members.edit'), async (c) => {
   const birth_date         = body.birth_date         ?? current.birth_date
   const country_of_origin  = body.country_of_origin  ?? current.country_of_origin
 
-  // Email : vérifier unicité si l'admin le change
+  // Email : vérifier unicité si l'admin le change. Une nouvelle adresse
+  // invalide toujours la preuve de contrôle de l'ancienne adresse.
   let email = current.email
+  let emailChanged = false
   if (body.email && body.email.trim() !== '' && body.email.trim().toLowerCase() !== current.email?.toLowerCase()) {
     const newEmail = body.email.trim().toLowerCase()
     const existing = await c.env.DB.prepare(
@@ -425,6 +590,7 @@ admin.put('/members/:id', requirePermission('members.edit'), async (c) => {
     ).bind(newEmail, id).first()
     if (existing) return c.json({ error: 'Cet email est déjà utilisé par un autre membre' }, 409)
     email = newEmail
+    emailChanged = true
   }
 
   // Synchronisation kyc_level ↔ kyc_status :
@@ -439,16 +605,34 @@ admin.put('/members/:id', requirePermission('members.edit'), async (c) => {
   }
 
   await c.env.DB.prepare(
-    `UPDATE members SET first_name=?,last_name=?,email=?,phone=?,country=?,kyc_status=?,kyc_level=?,birth_date=?,country_of_origin=?,updated_at=datetime('now') WHERE id=?`
-  ).bind(first_name, last_name, email, phone||null, country||null, kyc_status||null, kyc_level, birth_date||null, country_of_origin||null, id).run()
-
-  // Réinitialisation du mot de passe si fourni
-  if (body.password) {
-    const { hashPassword } = await import('../lib/auth.js')
-    const hash = await hashPassword(body.password)
+    `UPDATE members SET first_name=?,last_name=?,email=?,phone=?,country=?,kyc_status=?,kyc_level=?,birth_date=?,country_of_origin=?,
+      email_verified=CASE WHEN ?=1 THEN 0 ELSE email_verified END,
+      email_verified_at=CASE WHEN ?=1 THEN NULL ELSE email_verified_at END,
+      updated_at=datetime('now') WHERE id=?`
+  ).bind(
+    first_name, last_name, email, phone||null, country||null, kyc_status||null,
+    kyc_level, birth_date||null, country_of_origin||null,
+    emailChanged ? 1 : 0, emailChanged ? 1 : 0, id,
+  ).run()
+  if (emailChanged) {
     await c.env.DB.prepare(
-      `UPDATE members SET password_hash=?, updated_at=datetime('now') WHERE id=?`
-    ).bind(hash, id).run()
+      `UPDATE member_email_verification_tokens SET expires_at=? WHERE member_id=? AND consumed_at IS NULL`
+    ).bind(Math.floor(Date.now() / 1000), id).run()
+  }
+
+  // Notifier LeadX si kyc_status a changé (fire-and-forget)
+  if (body.kyc_status !== undefined && body.kyc_status !== current.kyc_status) {
+    const memberRank = await c.env.DB.prepare(`SELECT current_rank, member_status FROM members WHERE id=?`).bind(id).first() as any
+    syncToLeadX(c.env, 'member.kyc_update', {
+      leader_member_id: id,
+      email:            email,
+      first_name:       first_name,
+      last_name:        last_name,
+      kyc_status:       kyc_status,
+      kyc_level:        kyc_level,
+      member_status:    memberRank?.member_status,
+      current_rank:     memberRank?.current_rank
+    }).catch(() => {})
   }
 
   return c.json({ success: true })
@@ -456,6 +640,8 @@ admin.put('/members/:id', requirePermission('members.edit'), async (c) => {
 
 admin.delete('/members/:id', requirePermission('members.delete'), async (c) => {
   const id = c.req.param('id')
+  if (await c.env.DB.prepare('SELECT id FROM admin_package_grants WHERE member_id=? LIMIT 1').bind(id).first())
+    return c.json({ error: 'Ce membre possède des attributions historisées. Suspendez son compte pour conserver la traçabilité.' }, 409)
   await c.env.DB.prepare(`DELETE FROM notifications WHERE member_id=?`).bind(id).run()
   await c.env.DB.prepare(`DELETE FROM bv_logs WHERE member_id=?`).bind(id).run()
   await c.env.DB.prepare(`DELETE FROM commissions WHERE member_id=?`).bind(id).run()
@@ -603,6 +789,9 @@ admin.delete('/members/:id/overrides', requirePermission('members.edit'), async 
 // Déclenche immédiatement les bonus pour un membre (prime leadership + rayonnement + influence)
 // Purge d'abord toutes les données du mois courant pour repartir proprement.
 admin.post('/members/:id/trigger-bonuses', requirePermission('members.edit'), async (c) => {
+  // Ancien bouton destructif : purge commissions, CC/RS et wallet du mois.
+  // Un titre n'autorise plus cette opération ni aucun rattrapage rétroactif.
+  return c.json({ error: 'Relance destructive désactivée : les primes Leadership dépendent uniquement des BV du mois clôturé.' }, 409)
   const memberId = c.req.param('id')
   try {
     // Période courante (YYYY-MM)
@@ -937,7 +1126,7 @@ admin.get('/activations', requirePermission('packages.view'), async (c) => {
 
   const orders = type !== 'license' ? await c.env.DB.prepare(
     `SELECT po.id, po.member_id, po.package_id, po.status, po.activation_done,
-            po.amount_usd, po.payment_method, po.paypal_order_id as reference, po.created_at, po.updated_at,
+            po.amount_usd, po.amount_eur, po.currency, po.payment_method, po.paypal_order_id as reference, po.created_at, po.updated_at,
             po.ai_score, po.pre_validated_at,
             CASE WHEN po.proof_url IS NOT NULL AND po.proof_url != '' THEN 1 ELSE 0 END as has_proof,
             p.name as pkg_name, p.bv_value, p.type as pkg_type, p.includes_license,
@@ -972,6 +1161,17 @@ admin.get('/activations/order-proof/:id', requirePermission('packages.view'), as
     `SELECT proof_url FROM package_orders WHERE id = ?`
   ).bind(id).first() as any
   if (!row) return c.json({ error: 'Commande introuvable' }, 404)
+  if (row.proof_url === `wbc-proof:${id}`) {
+    const file = await c.env.KYC_DOCS.get(`wbc-proofs/${id}`)
+    if (!file) return c.json({ error: 'Capture indisponible' }, 404)
+    const mime = file.httpMetadata?.contentType || 'image/jpeg'
+    if (!['image/jpeg','image/png','image/webp'].includes(mime)) return c.json({ error: 'Type de fichier invalide' }, 415)
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    let encoded = ''
+    for (let i=0; i<bytes.length; i+=8192)
+      encoded += String.fromCharCode(...bytes.subarray(i,i+8192))
+    return c.json({ proof_url: `data:${mime};base64,${btoa(encoded)}` })
+  }
   return c.json({ proof_url: row.proof_url || null })
 })
 
@@ -985,10 +1185,39 @@ admin.post('/activations/validate-order/:id', requirePermission('packages.edit')
 
   // ── 1. Récupérer la commande ──────────────────────────────
   const order = await c.env.DB.prepare(
-    `SELECT id, member_id, package_id, status, activation_done, bv_value, amount_usd
-     FROM package_orders WHERE id = ?`
+    `SELECT po.id,po.member_id,po.package_id,po.status,po.activation_done,
+            po.bv_value,po.price_usd,po.price_eur,po.amount_usd,po.amount_eur,po.currency,po.payment_method,
+            po.proof_url,po.admin_fee_amount,po.linked_license_id,po.product_type,
+            po.upgrade_from_package_id,po.upgrade_diff_amount,po.upgrade_diff_bv,p.price_eur AS pkg_price_eur
+     FROM package_orders po JOIN packages p ON p.id=po.package_id WHERE po.id = ?`
   ).bind(orderId).first() as any
   if (!order) return c.json({ error: 'Commande introuvable' }, 404)
+  if (String(order.package_id).startsWith('pkg-wbc-') && !order.activation_done) {
+    const validEuroAmount = order.product_type === 'upgrade'
+      ? Number(order.amount_eur) === Number(order.upgrade_diff_amount) &&
+        Number(order.price_eur) > Number(order.amount_eur)
+      : Number(order.amount_eur) === Number(order.pkg_price_eur)
+    if (order.status !== 'proof_submitted' || order.proof_url !== `wbc-proof:${orderId}` ||
+        order.payment_method !== 'manual' || order.currency !== 'EUR' || !validEuroAmount ||
+        Number(order.amount_usd) !== 0 || Number(order.admin_fee_amount) !== 0 || order.linked_license_id ||
+        !(await c.env.KYC_DOCS.head(`wbc-proofs/${orderId}`))) {
+      return c.json({ error: 'Capture et montant EUR conformes requis avant validation humaine' }, 409)
+    }
+  }
+
+  // Une commande upgrade déjà activée n'est idempotente que si son état final est intact.
+  if (order.activation_done && order.product_type === 'upgrade' && order.status !== 'validated') {
+    return c.json({ error: 'Upgrade activé avec un statut incohérent — rapprochement requis' }, 409)
+  }
+
+  // Un upgrade manuel exige toujours une preuve réellement soumise.
+  if (order.product_type === 'upgrade' &&
+      (order.status !== 'proof_submitted' || !order.proof_url)) {
+    return c.json({ error: 'Une preuve soumise est requise avant validation de l’upgrade' }, 409)
+  }
+
+  const upgradeError = await validateUpgradeIntegrity(c.env.DB, order)
+  if (upgradeError) return c.json({ error: upgradeError }, 409)
 
   // ── 2. Guard : membre existant ────────────────────────────
   const member = await c.env.DB.prepare(
@@ -999,30 +1228,43 @@ admin.post('/activations/validate-order/:id', requirePermission('packages.edit')
     return c.json({ error: 'Membre introuvable pour cette commande' }, 400)
   }
 
-  // ── 3. Idempotence : déjà activé → retourner succès ──────
+  // ── 3. Idempotence historique inchangée pour les autres types de commandes.
   if (order.activation_done) {
+    if (order.payment_method === 'admin_grant') {
+      const result = await activateAndReward(c.env.DB, orderId, 'admin-grant-retry', c.env)
+      return c.json(result, result.success ? 200 : 409)
+    }
+    // Revalidation of an interrupted normal SYNEX purchase resumes binary BV
+    // only. Never replay commissions, VR, Fast Start or another bonus here.
+    if (order.status === 'validated' && order.product_type !== 'upgrade' && SYNEX_DM[order.package_id]) {
+      await recoverActivatedSynexPurchaseBV(c.env.DB,orderId)
+    }
     if (order.status !== 'validated') {
       await c.env.DB.prepare(
-        `UPDATE package_orders
-         SET status='validated', validated_by=?, validated_at=datetime('now'), updated_at=datetime('now')
-         WHERE id=?`
-      ).bind(adminId, orderId).run()
+        `UPDATE package_orders SET status='validated',validated_by=?,validated_at=datetime('now'),updated_at=datetime('now') WHERE id=?`
+      ).bind(adminId,orderId).run()
     }
     const newRank = await calculateMemberRank(c.env.DB, order.member_id)
     return c.json({ success: true, message: 'Déjà activé (idempotent)', newRank })
   }
 
-  // ── 4. Marquer validated (sans FK — colonne TEXT libre) ───
-  await c.env.DB.prepare(
-    `UPDATE package_orders
-     SET status='validated', validated_by=?, validated_at=datetime('now'), updated_at=datetime('now')
-     WHERE id=?`
-  ).bind(adminId, orderId).run()
+  // ── 4. Claim atomique uniquement pour WBC et upgrade ; autres parcours inchangés.
+  if (String(order.package_id).startsWith('pkg-wbc-') || order.product_type === 'upgrade') {
+    const claimed = await c.env.DB.prepare(`UPDATE package_orders
+      SET status='validated',validated_by=?,validated_at=datetime('now'),updated_at=datetime('now')
+      WHERE id=? AND status='proof_submitted' AND activation_done=0 RETURNING id`
+    ).bind(adminId,orderId).first()
+    if (!claimed) return c.json({ error: 'Commande déjà prise en charge : actualisez la liste' }, 409)
+  } else {
+    await c.env.DB.prepare(`UPDATE package_orders
+      SET status='validated',validated_by=?,validated_at=datetime('now'),updated_at=datetime('now') WHERE id=?`
+    ).bind(adminId,orderId).run()
+  }
 
   // ── 5. Déclencher activateAndReward ───────────────────────
   let result: { success: boolean; message: string }
   try {
-    result = await activateAndReward(c.env.DB, orderId)
+    result = await activateAndReward(c.env.DB, orderId, 'admin-validate', c.env)
   } catch (err: any) {
     // Vérifier si l'activation a quand même réussi malgré l'erreur
     const check = await c.env.DB.prepare(
@@ -1034,13 +1276,10 @@ admin.post('/activations/validate-order/:id', requirePermission('packages.edit')
       const oldRankErr = (await c.env.DB.prepare(`SELECT current_rank FROM members WHERE id=?`).bind(order.member_id).first() as any)?.current_rank || 'none'
       const newRankErr = await calculateMemberRank(c.env.DB, order.member_id)
       if (newRankErr !== 'none' && getRankIndex(newRankErr) > getRankIndex(oldRankErr)) {
-        // Promotion détectée dans le chemin d'erreur → mettre à jour le rang ET créditer prime/CC
-        const periodErr = getMauritiusDateStr().substring(0, 7)
+        // Promotion du titre uniquement, sans prime automatique.
         await c.env.DB.prepare(`UPDATE members SET current_rank=?, rank_achieved_at=datetime('now'), updated_at=datetime('now') WHERE id=?`).bind(newRankErr, order.member_id).run()
-        await upgradePrimeLeadership(c.env.DB, order.member_id, newRankErr, periodErr)
-      } else if (newRankErr !== oldRankErr) {
-        await c.env.DB.prepare(`UPDATE members SET current_rank=?, updated_at=datetime('now') WHERE id=?`).bind(newRankErr, order.member_id).run()
-      }
+        // Commission calculée séparément à la clôture du mois.
+      } // Un titre acquis n'est pas rétrogradé lors d'une validation.
       return c.json({
         success: true,
         message: 'Activé avec succès',
@@ -1067,12 +1306,8 @@ admin.post('/activations/validate-order/:id', requirePermission('packages.edit')
       const oldRankIdem = (await c.env.DB.prepare(`SELECT current_rank FROM members WHERE id=?`).bind(order.member_id).first() as any)?.current_rank || 'none'
       const newRankIdem = await calculateMemberRank(c.env.DB, order.member_id)
       if (newRankIdem !== 'none' && getRankIndex(newRankIdem) > getRankIndex(oldRankIdem)) {
-        const periodIdem = getMauritiusDateStr().substring(0, 7)
         await c.env.DB.prepare(`UPDATE members SET current_rank=?, rank_achieved_at=datetime('now'), updated_at=datetime('now') WHERE id=?`).bind(newRankIdem, order.member_id).run()
-        await upgradePrimeLeadership(c.env.DB, order.member_id, newRankIdem, periodIdem)
-      } else if (newRankIdem !== oldRankIdem) {
-        await c.env.DB.prepare(`UPDATE members SET current_rank=?, updated_at=datetime('now') WHERE id=?`).bind(newRankIdem, order.member_id).run()
-      }
+      } // Un titre acquis n'est pas rétrogradé lors d'une relance.
       return c.json({ success: true, message: 'Activé (idempotent)', newRank: newRankIdem })
     }
     await c.env.DB.prepare(
@@ -1083,25 +1318,19 @@ admin.post('/activations/validate-order/:id', requirePermission('packages.edit')
     return c.json({ error: result.message }, 400)
   }
 
-  // ── 6. Recalculer le rang et créditer prime/CC si promotion ───────────────
+  // ── 6. Recalculer le titre uniquement ; aucune prime sur promotion ────────
   const oldRankFinal = (await c.env.DB.prepare(`SELECT current_rank FROM members WHERE id=?`).bind(order.member_id).first() as any)?.current_rank || 'none'
   const newRank = await calculateMemberRank(c.env.DB, order.member_id)
   if (newRank !== 'none' && getRankIndex(newRank) > getRankIndex(oldRankFinal)) {
-    const period = getMauritiusDateStr().substring(0, 7)
     await c.env.DB.prepare(
       `UPDATE members SET current_rank=?, rank_achieved_at=datetime('now'), updated_at=datetime('now') WHERE id=?`
     ).bind(newRank, order.member_id).run()
-    await upgradePrimeLeadership(c.env.DB, order.member_id, newRank, period)
-  } else if (newRank !== oldRankFinal) {
-    await c.env.DB.prepare(
-      `UPDATE members SET current_rank=?, updated_at=datetime('now') WHERE id=?`
-    ).bind(newRank, order.member_id).run()
-  }
+  } // Aucune rétrogradation automatique d'un titre acquis.
 
   // ── 7. Email confirmation package activé ──────────────────
   try {
     const orderFull = await c.env.DB.prepare(
-      `SELECT m.first_name, m.email, p.name as package_name, po.amount_usd,
+      `SELECT m.first_name, m.email, p.name as package_name, po.amount_usd, po.amount_eur, po.currency,
               po.validated_at, po.package_expires_at
        FROM package_orders po
        JOIN members m ON m.id = po.member_id
@@ -1117,14 +1346,41 @@ admin.post('/activations/validate-order/:id', requirePermission('packages.edit')
         variables: {
           prenom:           orderFull.first_name || '',
           package_nom:      orderFull.package_name || '',
-          montant:          String(orderFull.amount_usd || ''),
-          devise:           'USD',
+          montant:          String(orderFull.currency === 'EUR' ? orderFull.amount_eur : orderFull.amount_usd || ''),
+          devise:           orderFull.currency === 'EUR' ? 'EUR' : 'USD',
           date_activation:  new Date().toLocaleDateString('fr-FR'),
           date_expiration:  orderFull.package_expires_at
             ? new Date(orderFull.package_expires_at).toLocaleDateString('fr-FR')
             : 'Illimitée',
-          dashboard_url:    'https://willbeleader.pages.dev',
+          dashboard_url:    'https://willbeleader.com',
         }
+      }).catch(() => {})
+    }
+  } catch (_) {}
+
+  // ── 8. Notifier LeadX — upgrade package (fire-and-forget) ───────────────────
+  // NOTE: Le crédit Dreamiles (DRM) est géré par activateAndReward() ci-dessus (étape 5).
+  // Ce bloc a été supprimé pour éviter un double-crédit (clé "pkg_ORDER-xxx" vs "pkg_activation_ORDER-xxx").
+  try {
+    const memberForLeadX = await c.env.DB.prepare(
+      `SELECT m.id, m.email, m.first_name, m.last_name, m.current_rank, m.member_status,
+              p.slug as package_slug, p.name as package_name
+       FROM package_orders po
+       JOIN members m ON m.id = po.member_id
+       JOIN packages p ON p.id = po.package_id
+       WHERE po.id = ?`
+    ).bind(orderId).first() as any
+    if (memberForLeadX) {
+      syncToLeadX(c.env, 'member.upgraded', {
+        leader_member_id: memberForLeadX.id,
+        email:            memberForLeadX.email,
+        first_name:       memberForLeadX.first_name,
+        last_name:        memberForLeadX.last_name,
+        current_rank:     newRank,
+        member_status:    memberForLeadX.member_status,
+        package_slug:     memberForLeadX.package_slug,
+        package_name:     memberForLeadX.package_name,
+        order_id:         orderId
       }).catch(() => {})
     }
   } catch (_) {}
@@ -1135,9 +1391,23 @@ admin.post('/activations/validate-order/:id', requirePermission('packages.edit')
 admin.post('/activations/reject-order/:id', requirePermission('packages.edit'), async (c) => {
   const adminId: string = (c.get('adminId' as any) as string) || 'admin-000000000000000000000000'
   const { reason } = await c.req.json()
-  await c.env.DB.prepare(
-    `UPDATE package_orders SET status='rejected', validated_by=?, rejection_reason=?, updated_at=datetime('now') WHERE id=?`
-  ).bind(adminId, reason||'Preuve de paiement invalide', c.req.param('id')).run()
+  const target = await c.env.DB.prepare(`SELECT package_id,product_type,status,activation_done FROM package_orders WHERE id=?`)
+    .bind(c.req.param('id')).first() as any
+  if (!target) return c.json({ error: 'Commande introuvable' }, 404)
+  if ((String(target.package_id || '').startsWith('pkg-wbc-') || target.product_type === 'upgrade') &&
+      (target.status !== 'proof_submitted' || target.activation_done))
+    return c.json({ error: 'Commande déjà traitée, rejet impossible' }, 409)
+  if (String(target.package_id || '').startsWith('pkg-wbc-') || target.product_type === 'upgrade') {
+    const rejected = await c.env.DB.prepare(
+      `UPDATE package_orders SET status='rejected',validated_by=?,rejection_reason=?,updated_at=datetime('now')
+       WHERE id=? AND status='proof_submitted' AND activation_done=0 RETURNING id`
+    ).bind(adminId,reason||'Preuve de paiement invalide',c.req.param('id')).first()
+    if (!rejected) return c.json({ error: 'Commande déjà prise en charge : actualisez la liste' }, 409)
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE package_orders SET status='rejected',validated_by=?,rejection_reason=?,updated_at=datetime('now') WHERE id=?`
+    ).bind(adminId,reason||'Preuve de paiement invalide',c.req.param('id')).run()
+  }
 
   const order = await c.env.DB.prepare(`SELECT member_id FROM package_orders WHERE id=?`).bind(c.req.param('id')).first() as any
   if (order) {
@@ -1196,10 +1466,10 @@ admin.post('/activations/validate-license/:id', requirePermission('packages.edit
   const license = await c.env.DB.prepare(`SELECT * FROM finstrategia_licenses WHERE id=?`).bind(licenseId).first() as any
   if (!license) return c.json({ error: 'Licence introuvable' }, 404)
 
-  // CDC v2 A8 : renouvellement = +365 jours depuis la date d'expiration existante (sans perte)
-  const existingExpiry = license.expires_at ? new Date(license.expires_at) : new Date()
-  const newExpiry = new Date(existingExpiry)
-  newExpiry.setFullYear(newExpiry.getFullYear() + 1)
+  if (await isUnverifiedImportedLicense(c.env.DB, licenseId)) {
+    return c.json({ error: 'Cette ligne historique ne constitue pas une demande de paiement. Créez une nouvelle commande de licence.' }, 409)
+  }
+  const newExpiry = await nextLicenseExpiry(c.env.DB, license.member_id, 365)
 
   await c.env.DB.prepare(
     `UPDATE finstrategia_licenses
@@ -1314,7 +1584,7 @@ admin.post('/withdrawals/:id/confirm', requirePermission('withdrawals.approve'),
         wallet: w.wallet_address || w.paypal_email || '',
         txid: payment_reference || 'N/A',
         date_traitement: new Date().toLocaleDateString('fr-FR'),
-        dashboard_url: 'https://willbeleader.pages.dev',
+        dashboard_url: 'https://willbeleader.com',
       }
     }).catch(() => {})
   }
@@ -1354,7 +1624,7 @@ admin.post('/withdrawals/:id/reject', requirePermission('withdrawals.approve'), 
         montant: String(w.amount),
         devise: w.currency || 'USD',
         raison_rejet: reason || 'Non précisée',
-        dashboard_url: 'https://willbeleader.pages.dev',
+        dashboard_url: 'https://willbeleader.com',
       }
     }).catch(() => {})
   }
@@ -1383,7 +1653,7 @@ admin.post('/kyc/:id/approve', requirePermission('members.edit'), async (c) => {
   const memberId = c.req.param('id')
   // Récupérer le kyc_level actuel pour ne jamais rétrograder
   const current = await c.env.DB.prepare(
-    `SELECT kyc_level FROM members WHERE id=?`
+    `SELECT kyc_level, email, first_name, last_name, member_status, current_rank FROM members WHERE id=?`
   ).bind(memberId).first() as any
   const currentLevel = current?.kyc_level ?? 0
   const newLevel = Math.max(currentLevel, 1) // niveau 1 minimum à l'approbation
@@ -1392,6 +1662,19 @@ admin.post('/kyc/:id/approve', requirePermission('members.edit'), async (c) => {
   ).bind(newLevel, memberId).run()
   await createNotification(c.env.DB, memberId, 'success', 'KYC approuvé !',
     'Votre identité a été vérifiée. Vous pouvez maintenant effectuer des retraits.')
+  // Notifier LeadX (fire-and-forget)
+  if (current) {
+    syncToLeadX(c.env, 'member.kyc_update', {
+      leader_member_id: memberId,
+      email:            current.email,
+      first_name:       current.first_name,
+      last_name:        current.last_name,
+      kyc_status:       'verified',
+      kyc_level:        newLevel,
+      member_status:    current.member_status,
+      current_rank:     current.current_rank
+    }).catch(() => {})
+  }
   return c.json({ success: true })
 })
 
@@ -1399,11 +1682,28 @@ admin.post('/kyc/:id/reject', requirePermission('members.edit'), async (c) => {
   const memberId = c.req.param('id')
   const { reason } = await c.req.json()
   // Remettre kyc_level à 0 uniquement si le membre n'avait pas déjà un niveau validé
+  const memberForKyc = await c.env.DB.prepare(
+    `SELECT email, first_name, last_name, member_status, current_rank FROM members WHERE id=?`
+  ).bind(memberId).first() as any
   await c.env.DB.prepare(
     `UPDATE members SET kyc_status='rejected', kyc_level=0, kyc_reviewed_at=datetime('now'), updated_at=datetime('now') WHERE id=?`
   ).bind(memberId).run()
   await createNotification(c.env.DB, memberId, 'warning', 'KYC rejeté',
     `Votre document n'a pas été accepté. Raison: ${reason||'Document invalide'}. Veuillez soumettre un nouveau document.`)
+  // Notifier LeadX (fire-and-forget)
+  if (memberForKyc) {
+    syncToLeadX(c.env, 'member.kyc_update', {
+      leader_member_id: memberId,
+      email:            memberForKyc.email,
+      first_name:       memberForKyc.first_name,
+      last_name:        memberForKyc.last_name,
+      kyc_status:       'rejected',
+      kyc_level:        0,
+      reject_reason:    reason || 'Document invalide',
+      member_status:    memberForKyc.member_status,
+      current_rank:     memberForKyc.current_rank
+    }).catch(() => {})
+  }
   return c.json({ success: true })
 })
 
@@ -1533,6 +1833,7 @@ admin.post('/bv-queue/process', requirePermission('commissions.edit'), async (c)
 })
 
 admin.post('/bv/force-recalc', requirePermission('commissions.edit'), async (c) => {
+  return c.json({ error: 'Recalcul global bloqué : historique BV non rapproché' }, 409)
   // CDC BV — Recalcul forcé complet :
   // 1. Remettre bv_propagated = 0 sur toutes les commandes validées et activées
   await c.env.DB.prepare(
@@ -1579,6 +1880,67 @@ admin.get('/ranks/member/:id', requirePermission('members.view'), async (c) => {
   return c.json({ success: true, memberId, rank, member })
 })
 
+// Reprise ciblée : moteur normal uniquement, jamais de montant ou de rang forcé.
+// Le job doit déjà exister ; les dossiers épuisés restent pour examen humain.
+admin.post('/members/:id/process-rank-queue', requirePermission('commissions.edit'), async (c) => {
+  const id = c.req.param('id')
+  const member = await c.env.DB.prepare(`SELECT id,unique_id,current_rank FROM members WHERE id=?`)
+    .bind(id).first() as any
+  if (!member) return c.json({ error: 'Membre introuvable' }, 404)
+  const job = await c.env.DB.prepare(`SELECT 1 FROM rank_queue WHERE member_id=?
+    AND ((status='pending' AND attempts<5) OR
+      (status='processing' AND attempts<5 AND
+        COALESCE(processed_at,created_at)<datetime('now','-10 minutes'))) LIMIT 1`)
+    .bind(id).first()
+  if (!job) return c.json({ error: 'Aucun job de rang admissible ; dossier épuisé ou déjà traité' }, 409)
+  const result = await processRankQueue(c.env.DB, id)
+  const updated = await c.env.DB.prepare(`SELECT current_rank FROM members WHERE id=?`).bind(id).first() as any
+  const remaining = await c.env.DB.prepare(`SELECT status,attempts,last_error FROM rank_queue
+    WHERE member_id=? AND status!='completed' ORDER BY created_at DESC LIMIT 1`).bind(id).first() as any
+  return c.json({ success: result.processed === 1, member_id: id,
+    rank: updated?.current_rank, processed: result.processed, remaining })
+})
+
+// Supervision en lecture seule : ne lance ni rang, ni prime, ni versement.
+// last_orchestrator_run est une date de déclenchement, PAS une réussite.
+admin.get('/rank-queue-health', requirePermission('members.view'), async (c) => {
+  const db = c.env.DB
+  const [queue, runs, cases] = await Promise.all([
+    db.prepare(`SELECT
+      COUNT(*) AS open_jobs,
+      SUM(CASE WHEN status='pending' AND attempts<5 THEN 1 ELSE 0 END) AS pending_eligible,
+      SUM(CASE WHEN status='pending' AND attempts<5 AND created_at<datetime('now','-15 minutes') THEN 1 ELSE 0 END) AS overdue_pending,
+      SUM(CASE WHEN status='processing' AND attempts<5 AND COALESCE(processed_at,created_at)<datetime('now','-10 minutes') THEN 1 ELSE 0 END) AS stale_processing,
+      SUM(CASE WHEN attempts>=5 THEN 1 ELSE 0 END) AS exhausted,
+      SUM(CASE WHEN NULLIF(last_error,'') IS NOT NULL THEN 1 ELSE 0 END) AS with_error,
+      MIN(CASE WHEN status='pending' AND attempts<5 THEN created_at END) AS oldest_pending_at
+      FROM rank_queue WHERE status!='completed'`).first() as Promise<any>,
+    db.prepare(`SELECT key,value,updated_at FROM system_config WHERE key IN
+      ('rank_queue_cron_last_started','rank_queue_cron_last_success',
+       'rank_queue_cron_last_failure','rank_queue_cron_last_result')`).all(),
+    db.prepare(`SELECT m.unique_id,q.status,q.attempts,q.created_at,q.processed_at,q.last_error
+      FROM rank_queue q JOIN members m ON m.id=q.member_id
+      WHERE q.status!='completed' AND (q.attempts>=5 OR
+        (q.status='processing' AND COALESCE(q.processed_at,q.created_at)<datetime('now','-10 minutes')) OR
+        (q.status='pending' AND q.created_at<datetime('now','-15 minutes')))
+      ORDER BY q.created_at LIMIT 20`).all(),
+  ])
+  const cron = Object.fromEntries((runs.results as any[]).map(row => [row.key, row.value]))
+  const lastSuccess = cron.rank_queue_cron_last_success
+  const lastSuccessAgeMin = lastSuccess
+    ? Math.max(0, Math.floor((Date.now() - Date.parse(String(lastSuccess))) / 60000)) : null
+  return c.json({
+    observed_at: new Date().toISOString(),
+    queue,
+    cron,
+    last_success_age_minutes: lastSuccessAgeMin,
+    alert: !!(queue?.overdue_pending || queue?.stale_processing || queue?.exhausted ||
+      lastSuccessAgeMin === null || lastSuccessAgeMin > 15),
+    review_cases: cases.results,
+    note: 'Lecture seule ; une réussite de passage ne prouve pas que la file est vide',
+  })
+})
+
 // ── FIX RANG + PRIME + CC (admin manuel) ───────────────────────
 // POST /admin/members/:id/fix-rank-prime
 // Recalcule le rang réel du membre et, si promotion détectée par rapport au rang
@@ -1619,35 +1981,45 @@ admin.post('/members/:id/fix-rank-prime', requirePermission('commissions.edit'),
   const isSameRank  = targetRank === oldRank
 
   if (!isPromotion && !isSameRank) {
-    // Rétrogradation — mise à jour simple sans prime
-    await c.env.DB.prepare(
-      `UPDATE members SET current_rank = ?, updated_at = datetime('now') WHERE id = ?`
-    ).bind(targetRank, memberId).run()
-    return c.json({
-      success: true,
-      message: `Rang mis à jour (rétrogradation) : ${oldRank} → ${targetRank}. Aucune prime créditée.`,
-      oldRank, newRank: targetRank, primeCreated: false
-    })
+    return c.json({ error: 'Un titre à vie acquis ne peut pas être rétrogradé par ce recalcul.' }, 409)
   }
 
-  // Promotion ou recalcul même rang → créditer prime + CC (upgradePrimeLeadership est idempotente)
+  // Promotion ou recalcul du titre : aucun crédit Leadership sur promotion.
   if (isPromotion) {
     await c.env.DB.prepare(
       `UPDATE members SET current_rank = ?, rank_achieved_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`
     ).bind(targetRank, memberId).run()
   }
 
-  await upgradePrimeLeadership(c.env.DB, memberId, targetRank, period)
+  // La commission mensuelle sera traitée à la clôture autorisée, si BV éligibles.
+
+  // Notifier LeadX en cas de promotion de rang (fire-and-forget)
+  if (isPromotion) {
+    const memberFull = await c.env.DB.prepare(
+      `SELECT email, first_name, last_name, member_status FROM members WHERE id=?`
+    ).bind(memberId).first() as any
+    if (memberFull) {
+      syncToLeadX(c.env, 'member.rank_update', {
+        leader_member_id: memberId,
+        email:            memberFull.email,
+        first_name:       memberFull.first_name,
+        last_name:        memberFull.last_name,
+        old_rank:         oldRank,
+        new_rank:         targetRank,
+        member_status:    memberFull.member_status
+      }).catch(() => {})
+    }
+  }
 
   return c.json({
     success: true,
     message: isPromotion
-      ? `Promotion ${oldRank} → ${targetRank} appliquée. Prime de leadership et CC crédités pour ${period}.`
-      : `Rang inchangé (${targetRank}). Prime et CC recalculés / complétés pour ${period}.`,
+      ? `Titre ${oldRank} → ${targetRank} appliqué. Aucune prime automatique.`
+      : `Titre inchangé (${targetRank}). Aucune prime recalculée.`,
     oldRank,
     newRank: targetRank,
     period,
-    primeCreated: true
+    primeCreated: false
   })
 })
 
@@ -1697,16 +2069,20 @@ admin.post('/members/:id/recalcul-bonus', requirePermission('commissions.edit'),
 
 // ── CONFIG MLM ─────────────────────────────────────────────
 admin.get('/config', requirePermission('settings.view'), async (c) => {
-  const [comp, ranks, influence, faststart, bonus] = await Promise.all([
+  const [comp, ranks, eligible, influence, faststart, bonus] = await Promise.all([
     c.env.DB.prepare(`SELECT * FROM compensation_config ORDER BY id`).all(),
     c.env.DB.prepare(`SELECT * FROM rank_config ORDER BY rank_order ASC`).all(),
+    c.env.DB.prepare(`SELECT rank_name,package_id FROM rank_eligible_packages ORDER BY rank_name,package_id`).all(),
     c.env.DB.prepare(`SELECT * FROM influence_config ORDER BY level ASC`).all(),
     c.env.DB.prepare(`SELECT * FROM fast_start_config ORDER BY bv_threshold ASC`).all(),
     c.env.DB.prepare(`SELECT * FROM bonus_config ORDER BY id`).all(),
   ])
   return c.json({
     compensation: comp.results,
-    ranks:        ranks.results,
+    ranks:        (ranks.results as any[]).map(rank => ({
+      ...rank, eligible_package_ids: (eligible.results as any[])
+        .filter(row => row.rank_name === rank.rank_name).map(row => row.package_id)
+    })),
     influence:    influence.results,
     faststart:    faststart.results,
     bonus:        bonus.results,
@@ -1715,6 +2091,12 @@ admin.get('/config', requirePermission('settings.view'), async (c) => {
 
 admin.put('/config/compensation', requirePermission('settings.edit'), async (c) => {
   const updates = await c.req.json() as Record<string, string>
+  if (Object.prototype.hasOwnProperty.call(updates, 'recommendation_cap_usd')) {
+    const value = String(updates.recommendation_cap_usd).trim()
+    if (!/^\d+(?:\.\d{1,2})?$/.test(value) || !Number.isFinite(Number(value)))
+      return c.json({ error: 'Plafond VR invalide : montant positif en dollars, 2 décimales maximum (0 = illimité)' }, 400)
+    updates.recommendation_cap_usd = Number(value).toFixed(2)
+  }
   for (const [key, value] of Object.entries(updates)) {
     await c.env.DB.prepare(
       `INSERT INTO compensation_config (id, key, value) VALUES (?, ?, ?)
@@ -1739,38 +2121,86 @@ admin.put('/config/compensation', requirePermission('settings.edit'), async (c) 
   return c.json({ success: true })
 })
 
+// Règles transversales du programme Leadership, modifiables sans toucher aux
+// commissions historiques. Activation désactivée par défaut jusqu'au contrôle.
+admin.get('/config/leadership', requirePermission('settings.view'), async (c) => {
+  const rows = await c.env.DB.prepare(`SELECT key,value FROM compensation_config
+    WHERE key IN ('leadership_monthly_enabled','leadership_administrator_once')`).all()
+  const values = Object.fromEntries((rows.results as any[]).map(row => [row.key,row.value]))
+  return c.json({ enabled: values.leadership_monthly_enabled === 'true',
+    administrator_once: values.leadership_administrator_once !== 'false',
+    one_award_per_member_month: true, title_uses_lifetime_bv: true,
+    title_ceiling: true, first_eligible_period: '2026-10',
+    payout_requires_closed_approved_period: true })
+})
+
+admin.put('/config/leadership', requirePermission('settings.edit'), async (c) => {
+  const body = await c.req.json() as any
+  if (typeof body.enabled !== 'boolean' || typeof body.administrator_once !== 'boolean')
+    return c.json({ error: 'Valeurs booléennes enabled et administrator_once obligatoires' }, 400)
+  const statements = ([
+    ['leadership_monthly_enabled',body.enabled],
+    ['leadership_administrator_once',body.administrator_once]
+  ] as const).map(([key,value]) => c.env.DB.prepare(`INSERT INTO compensation_config(id,key,value)
+    VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=datetime('now')`)
+    .bind(generateId(),key,value ? 'true' : 'false'))
+  await c.env.DB.batch(statements)
+  return c.json({ success: true, applies_to: 'future_unawarded_months_only' })
+})
+
+admin.get('/config/rank-packages', requirePermission('settings.view'), async (c) => {
+  const rows = await c.env.DB.prepare(`SELECT id,name,price_usd,price_eur,is_active
+    FROM packages WHERE deleted_at IS NULL ORDER BY name, id`).all()
+  return c.json({ packages: rows.results })
+})
+
 admin.put('/config/rank/:name', requirePermission('settings.edit'), async (c) => {
   const {
     monthly_prime, monthly_cap, min_bv_leg, min_directs,
     bv_rank_use_total, badge_url,
     // Champs Prime de Leadership mensuelle
-    min_monthly_bv_leg, min_monthly_directs, min_monthly_package_value, monthly_floor_ranks,
-    // Type de package requis (affiché dans Config MLM, persisté en DB)
-    required_package_type
+    min_monthly_bv_leg, min_monthly_directs, monthly_floor_ranks,
+    eligible_package_ids
   } = await c.req.json()
-  await c.env.DB.prepare(
-    `UPDATE rank_config SET
-      monthly_prime=?, monthly_cap=?, min_bv_leg=?, min_directs=?,
-      bv_rank_use_total=?,
-      badge_url=COALESCE(?,badge_url),
-      min_monthly_bv_leg=COALESCE(?,min_monthly_bv_leg),
-      min_monthly_directs=COALESCE(?,min_monthly_directs),
-      min_monthly_package_value=COALESCE(?,min_monthly_package_value),
-      monthly_floor_ranks=COALESCE(?,monthly_floor_ranks),
-      required_package_type=COALESCE(?,required_package_type),
-      updated_at=datetime('now')
-     WHERE rank_name=?`
-  ).bind(
-    monthly_prime, monthly_cap, min_bv_leg, min_directs,
-    bv_rank_use_total ?? 1,
-    badge_url ?? null,
-    min_monthly_bv_leg != null ? min_monthly_bv_leg : null,
-    min_monthly_directs != null ? min_monthly_directs : null,
-    min_monthly_package_value != null ? min_monthly_package_value : null,
-    monthly_floor_ranks != null ? monthly_floor_ranks : null,
-    required_package_type ?? null,
-    c.req.param('name')
-  ).run()
+  const rankName = c.req.param('name')
+  if (!RANK_ORDER.includes(rankName as any) || rankName === 'none')
+    return c.json({ error: 'Rang inconnu' }, 400)
+  // L'upload du badge utilise cette même route sans les champs financiers.
+  if (badge_url !== undefined && monthly_prime === undefined && min_bv_leg === undefined) {
+    await c.env.DB.prepare(`UPDATE rank_config SET badge_url=?,updated_at=datetime('now') WHERE rank_name=?`)
+      .bind(badge_url,rankName).run()
+    return c.json({ success: true })
+  }
+  const numeric = [monthly_prime,monthly_cap,min_bv_leg,min_directs,min_monthly_bv_leg,monthly_floor_ranks]
+  if (numeric.some(n => n == null || !Number.isFinite(Number(n)) || Number(n) < 0) ||
+      !Number.isInteger(Number(min_directs)) || !Number.isInteger(Number(monthly_floor_ranks)) ||
+      Number(monthly_floor_ranks) > 2 || Number(min_monthly_bv_leg) <= 0)
+    return c.json({ error: 'Seuils, montant ou plancher invalides (plancher 0 à 2 ; BV mensuels positifs)' }, 400)
+  if (!Array.isArray(eligible_package_ids) || eligible_package_ids.length > 100 ||
+      eligible_package_ids.some((id: unknown) => typeof id !== 'string' || !id.trim() || id.length > 128) ||
+      new Set(eligible_package_ids).size !== eligible_package_ids.length)
+    return c.json({ error: 'Liste des packages éligibles invalide' }, 400)
+  if (eligible_package_ids.length) {
+    const placeholders = eligible_package_ids.map(() => '?').join(',')
+    const found = await c.env.DB.prepare(`SELECT id FROM packages WHERE id IN (${placeholders}) AND deleted_at IS NULL`)
+      .bind(...eligible_package_ids).all()
+    if (found.results.length !== eligible_package_ids.length)
+      return c.json({ error: 'Package inexistant ou supprimé dans la sélection' }, 400)
+  }
+  const statements = [
+    c.env.DB.prepare(
+      `UPDATE rank_config SET
+        monthly_prime=?, monthly_cap=?, min_bv_leg=?, min_directs=?,
+        bv_rank_use_total=1, badge_url=COALESCE(?,badge_url),
+        min_monthly_bv_leg=?, min_monthly_directs=?, monthly_floor_ranks=?,
+        updated_at=datetime('now') WHERE rank_name=?`
+    ).bind(monthly_prime,monthly_cap,min_bv_leg,min_directs,badge_url ?? null,
+      min_monthly_bv_leg,min_monthly_directs,monthly_floor_ranks,rankName),
+    c.env.DB.prepare(`DELETE FROM rank_eligible_packages WHERE rank_name=?`).bind(rankName),
+    ...eligible_package_ids.map((id: string) => c.env.DB.prepare(
+      `INSERT INTO rank_eligible_packages(rank_name,package_id) VALUES (?,?)`).bind(rankName,id))
+  ]
+  await c.env.DB.batch(statements)
   return c.json({ success: true })
 })
 
@@ -2197,6 +2627,28 @@ admin.get('/commissions', requirePermission('commissions.view'), async (c) => {
   return c.json({ commissions: rows.results, total: total?.cnt||0, summary: summary.results })
 })
 
+// Aperçu sans aucune écriture : permet de rapprocher le mois courant depuis
+// son 1er, les anciens paiements et le rang payable AVANT autorisation.
+admin.get('/commissions/leadership-preview', requirePermission('commissions.view'), async (c) => {
+  const period = c.req.query('period') || getMauritiusDateStr().substring(0,7)
+  const memberId = c.req.query('member_id')
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || period < '2026-10' || !memberId)
+    return c.json({ error: 'Période prospective et member_id obligatoires' }, 400)
+  const member = await c.env.DB.prepare(`SELECT * FROM members WHERE id=?`).bind(memberId).first() as any
+  if (!member) return c.json({ error: 'Membre introuvable' }, 404)
+  const [legs, prior] = await Promise.all([
+    getPeriodLegBV(c.env.DB, memberId, period),
+    c.env.DB.prepare(`SELECT id,rank_at_time,status,amount FROM commissions
+      WHERE member_id=? AND period=? AND type='prime_leadership'`).bind(memberId,period).all()
+  ])
+  const rank = await checkMonthlyQualification(c.env.DB,memberId,member,period)
+  const config = rank ? await c.env.DB.prepare(`SELECT monthly_prime,monthly_cap FROM rank_config WHERE rank_name=?`).bind(rank).first() as any : null
+  return c.json({ period, member_id: memberId, title: member.current_rank,
+    left_bv: legs.left, right_bv: legs.right, smaller_leg: Math.min(legs.left,legs.right),
+    payable_rank: rank, gross_prime: rank && !(prior.results as any[]).length ? Math.min(config?.monthly_prime || 0,config?.monthly_cap || 0) : 0,
+    existing_awards: prior.results, read_only: true })
+})
+
 admin.post('/commissions/process-monthly', requirePermission('commissions.edit'), async (c) => {
   // Body optionnel — on ignore les erreurs de parsing JSON
   let period: string | undefined
@@ -2218,6 +2670,7 @@ admin.post('/commissions/process-daily', requirePermission('commissions.edit'), 
 // Enchaîne : rangs → commissions mensuelles → paiements du jour
 // À appeler chaque 1er du mois depuis le cron ou manuellement
 admin.post('/commissions/run-monthly-cycle', requirePermission('commissions.edit'), async (c) => {
+  return c.json({ error: 'Cycle mensuel bloqué : clôture et compteurs historiques non rapprochés' }, 409)
   let period: string | undefined
   try { const b = await c.req.json(); period = b?.period } catch {}
   const p = period || new Date().toISOString().substring(0, 7)
@@ -2247,7 +2700,7 @@ admin.post('/commissions/run-monthly-cycle', requirePermission('commissions.edit
 // Crédite automatiquement les BV (bv_per_payment) pour chaque renouvellement payé.
 admin.post('/subscriptions/run-renewals', requirePermission('commissions.edit'), async (c) => {
   try {
-    const result = await processMonthlySubscriptions(c.env.DB)
+    const result = await processMonthlySubscriptions(c.env.DB, c.env)
     return c.json({
       success: true,
       period: new Date().toISOString().substring(0, 7),
@@ -2271,6 +2724,11 @@ admin.get('/subscriptions/renewals', requirePermission('commissions.view'), asyn
   let where = `WHERE sr.period = ?`
   const params: any[] = [period]
   if (status) { where += ` AND sr.status = ?`; params.push(status) }
+  // Cas Stripe indéterminés : le cron ne doit pas les retraiter automatiquement.
+  // L'admin peut les lister pour rapprochement sans déclencher de paiement.
+  if (c.req.query('needs_review') === '1') {
+    where += ` AND (sr.cb_result = 'unknown' OR sr.processing_token IS NOT NULL)`
+  }
 
   const total = await c.env.DB.prepare(
     `SELECT COUNT(*) as cnt FROM subscription_renewals sr ${where}`
@@ -2305,9 +2763,12 @@ admin.post('/subscriptions/renewals/:id/confirm-trio', requirePermission('commis
 
   const renewal = await c.env.DB.prepare(
     `SELECT sr.*, p.bv_per_payment, p.bv_value, p.name as pkg_name,
+            p.dreamiles_per_payment,
+            m.email,
             po.id as order_id
      FROM subscription_renewals sr
      JOIN packages      p  ON p.id  = sr.package_id
+     JOIN members       m  ON m.id  = sr.member_id
      JOIN package_orders po ON po.id = sr.package_order_id
      WHERE sr.id = ?`
   ).bind(renewalId).first() as any
@@ -2317,53 +2778,63 @@ admin.post('/subscriptions/renewals/:id/confirm-trio', requirePermission('commis
     return c.json({ error: `Statut incompatible : ${renewal.status} (attendu: trio_pending)` }, 409)
   }
 
-  // 1. Marquer comme confirmé
-  await c.env.DB.prepare(
+  // Confirmer seulement si aucun prélèvement automatique n'est en cours.
+  const confirmed = await c.env.DB.prepare(
     `UPDATE subscription_renewals
      SET status='trio_confirmed', trio_confirmed_at=datetime('now'),
          trio_confirmed_by=?, trio_amount_received=?,
          notes=?, updated_at=datetime('now')
-     WHERE id=?`
+     WHERE id=? AND status='trio_pending' AND processing_token IS NULL`
   ).bind(adminId, amount_received || renewal.amount_due, notes || null, renewalId).run()
-
-  // 2. Créditer les BV du renouvellement (bv_per_payment ou bv_value)
-  const bvAmount = (renewal.bv_per_payment > 0 ? renewal.bv_per_payment : renewal.bv_value) || 0
-  if (bvAmount > 0) {
-    const period = renewal.period
-    await c.env.DB.prepare(
-      `UPDATE members SET
-        personal_bv_monthly = personal_bv_monthly + ?,
-        personal_bv_total   = COALESCE(personal_bv_total, 0) + ?,
-        updated_at          = datetime('now')
-       WHERE id = ?`
-    ).bind(bvAmount, bvAmount, renewal.member_id).run()
-
-    await c.env.DB.prepare(
-      `INSERT OR IGNORE INTO bv_logs
-         (id, member_id, source_member_id, bv_amount, bv_type, package_order_id, propagated, period)
-       VALUES (?, ?, ?, ?, 'subscription_renewal', ?, 0, ?)`
-    ).bind(
-      `bvlog-trio-${renewalId}`,
-      renewal.member_id, renewal.member_id, bvAmount,
-      renewal.order_id, period
-    ).run()
+  if (confirmed.meta.changes !== 1) {
+    return c.json({ error: 'Renouvellement déjà traité ou débit carte en cours — vérifier avant confirmation.' }, 409)
   }
 
-  // 3. Notifier le membre
+  // 1b. Mode ROLLING : avancer la prochaine date de facturation après confirmation Trio
+  if ((renewal.billing_mode || 'fixed') === 'rolling') {
+    const billingDate = renewal.billing_date || new Date().toISOString().substring(0, 10)
+    const nextBillingD = new Date(billingDate + 'T00:00:00Z')
+    nextBillingD.setUTCDate(nextBillingD.getUTCDate() + 30)
+    const nextBillingStr = nextBillingD.toISOString().substring(0, 10)
+    await c.env.DB.prepare(
+      `UPDATE package_orders
+       SET subscription_next_billing_date = ?,
+           subscription_last_billed_date  = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).bind(nextBillingStr, billingDate, renewal.order_id).run()
+  }
+
+  // Attribution commune, transactionnelle et idempotente. En cas de panne après la
+  // confirmation Trio, l'orchestrateur reprendra l'attribution sans second crédit.
+  const bvAmount = Number(renewal.bv_per_payment) > 0 ? Number(renewal.bv_per_payment) : Number(renewal.bv_value || 0)
+  const drmAmount = Number(renewal.dreamiles_per_payment || 0)
+  try {
+    await creditSubscriptionRewards(c.env.DB, renewalId, {
+      ...renewal, id: renewal.order_id, member_id: renewal.member_id,
+    }, c.env)
+  } catch (rewardErr: any) {
+    console.error(`[admin confirm-trio] Attribution à rapprocher: ${renewalId}`, rewardErr?.message)
+    return c.json({ success: true, renewal_id: renewalId, rewards_pending: true,
+      message: 'Paiement Trio confirmé ; attribution BV/Dreamiles à rapprocher.' }, 202)
+  }
+
+  // 4. Notifier le membre
   await c.env.DB.prepare(
     `INSERT INTO notifications (id, member_id, type, title, message, created_at)
      VALUES (?, ?, 'success', 'Abonnement renouvelé', ?, datetime('now'))`
   ).bind(
     `notif-trio-${renewalId}`,
     renewal.member_id,
-    `Votre abonnement ${renewal.pkg_name} a été confirmé pour ${renewal.period}. ${bvAmount > 0 ? `${bvAmount} BV crédités.` : ''}`
+    `Votre abonnement ${renewal.pkg_name} a été confirmé pour ${renewal.period}. ${bvAmount > 0 ? `${bvAmount} BV crédités.` : ''}${drmAmount > 0 ? ` ${drmAmount} Dreamiles crédités.` : ''}`
   ).run()
 
   return c.json({
     success: true,
     renewal_id: renewalId,
     bv_credited: bvAmount,
-    message: 'Renouvellement Trio confirmé' + (bvAmount > 0 ? ` + ${bvAmount} BV crédités` : ''),
+    drm_credited: drmAmount,
+    message: 'Renouvellement Trio confirmé' + (bvAmount > 0 ? ` + ${bvAmount} BV crédités` : '') + (drmAmount > 0 ? ` + ${drmAmount} DRM crédités` : ''),
   })
 })
 
@@ -2371,6 +2842,7 @@ admin.post('/subscriptions/renewals/:id/confirm-trio', requirePermission('commis
 // Supprime le verrou monthly_validations du membre puis relance processMonthlyCommissions
 // Utile pour corriger les bonus d'influence manquants après montée en rang tardive
 admin.post('/commissions/recalculate-member', requirePermission('commissions.edit'), async (c) => {
+  return c.json({ error: 'Recalcul mensuel bloqué : risque de double paiement historique' }, 409)
   const { member_id, period } = await c.req.json() as any
   if (!member_id) return c.json({ error: 'member_id requis' }, 400)
   const p = period || new Date().toISOString().substring(0, 7)
@@ -2600,7 +3072,9 @@ admin.get('/licenses', requirePermission('licenses.view'), async (c) => {
   const { status, page='1', per_page='25' } = c.req.query()
   const limit = parseInt(per_page)
   const offset = (parseInt(page)-1)*limit
-  const where = status ? 'WHERE fl.status=?' : ''
+  const verified = `NOT EXISTS(SELECT 1 FROM legacy_license_import_reviews r
+    WHERE r.license_id=fl.id AND r.review_status='pending')`
+  const where = 'WHERE ' + verified + (status ? ' AND fl.status=?' : '')
   const baseParams = status ? [status] : []
   const q = `SELECT fl.*, m.first_name, m.last_name, m.email, m.unique_id, m.member_status
              FROM finstrategia_licenses fl JOIN members m ON m.id=fl.member_id ${where} ORDER BY fl.created_at DESC LIMIT ? OFFSET ?`
@@ -2627,27 +3101,28 @@ export async function runLicenseCheckExpired(db: D1Database): Promise<Response> 
   ).first() as any
   const alertDays = parseInt(alertRow?.value || '7', 10)
 
-  // Expirer les licences dépassées
+  // Expiration compares actual dates. A pack imported as a license cannot
+  // extend member rights, suppress expiration, or override a newer real renewal.
   const expired = await db.prepare(
-    `UPDATE finstrategia_licenses SET status='expired' WHERE status='active' AND expires_at < ?`
+    `UPDATE finstrategia_licenses SET status='expired' WHERE status='active'
+     AND datetime(expires_at)<=datetime(?)
+     AND NOT EXISTS(SELECT 1 FROM legacy_license_import_reviews r
+       WHERE r.license_id=finstrategia_licenses.id AND r.review_status='pending')`
   ).bind(now).run()
-
-  // MAJ membres avec licences expirées
   const expiredMembers = await db.prepare(
-    `SELECT DISTINCT member_id FROM finstrategia_licenses WHERE status='expired'
-     AND member_id IN (SELECT id FROM members WHERE license_active=1)`
-  ).all()
-
+    `SELECT id AS member_id FROM members WHERE license_active=1
+     AND license_expires_at IS NOT NULL AND datetime(license_expires_at)<=datetime(?)`
+  ).bind(now).all()
   for (const row of expiredMembers.results as any[]) {
-    // Vérifier si une autre licence active existe
-    const activeLic = await db.prepare(
-      `SELECT id FROM finstrategia_licenses WHERE member_id=? AND status='active' AND expires_at > ?`
-    ).bind(row.member_id, now).first()
-
-    if (!activeLic) {
-      await db.prepare(
-        `UPDATE members SET license_active=0, updated_at=datetime('now') WHERE id=?`
-      ).bind(row.member_id).run()
+    const changed = await db.prepare(
+      `UPDATE members SET license_active=0,updated_at=datetime('now')
+       WHERE id=? AND license_active=1 AND datetime(license_expires_at)<=datetime(?)
+       AND NOT EXISTS(SELECT 1 FROM finstrategia_licenses fl
+         WHERE fl.member_id=members.id AND fl.status='active' AND datetime(fl.expires_at)>datetime(?)
+         AND NOT EXISTS(SELECT 1 FROM legacy_license_import_reviews r
+           WHERE r.license_id=fl.id AND r.review_status='pending'))`
+    ).bind(row.member_id, now, now).run()
+    if (changed.meta?.changes) {
       await recalculateMemberStatus(db, row.member_id)
       await createNotification(db, row.member_id, 'warning', 'Licence expirée',
         'Votre licence Finstrategia a expiré. Renouvelez-la pour continuer à recevoir des commissions.')
@@ -2656,8 +3131,9 @@ export async function runLicenseCheckExpired(db: D1Database): Promise<Response> 
 
   // Alertes J-N avant expiration (N = license_alert_days depuis config)
   const soonExpiring = await db.prepare(
-    `SELECT DISTINCT fl.member_id FROM finstrategia_licenses fl
-     WHERE fl.status='active' AND fl.expires_at BETWEEN ? AND datetime(?, '+${alertDays} days')`
+    `SELECT id AS member_id FROM members
+     WHERE license_active=1 AND datetime(license_expires_at)>datetime(?)
+       AND datetime(license_expires_at)<=datetime(?, '+${alertDays} days')`
   ).bind(now, now).all()
 
   for (const row of soonExpiring.results as any[]) {
@@ -2827,7 +3303,7 @@ admin.get('/credit-croissance', requirePermission('wallets.view'), async (c) => 
 
 // ── ORCHESTRATEUR / AUTOMATIONS ────────────────────────────
 admin.post('/orchestrate', requirePermission('settings.edit'), async (c) => {
-  const result = await orchestrateur(c.env.DB)
+  const result = await orchestrateur(c.env.DB, c.env)
   // Déclencher aussi le déblocage des RS à chaque orchestration
   const now = new Date().toISOString()
   const dueRS = await c.env.DB.prepare(
@@ -2901,11 +3377,11 @@ admin.put('/config/bv-reset', requirePermission('settings.edit'), async (c) => {
 admin.get('/reports', requirePermission('reports.view'), async (c) => {
   const period = c.req.query('period') || new Date().toISOString().substring(0,7)
   const [newMembers, totalBV, totalComm, byRank, byStatus, topEarners] = await Promise.all([
-    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE strftime('%Y-%m',created_at)=?`).bind(period).first() as any,
+    c.env.DB.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND strftime('%Y-%m',created_at)=?`).bind(period).first() as any,
     c.env.DB.prepare(`SELECT SUM(bv_amount) as total FROM bv_logs WHERE period=?`).bind(period).first() as any,
     c.env.DB.prepare(`SELECT SUM(amount) as total FROM commissions WHERE period=? AND status IN ('approved','paid')`).bind(period).first() as any,
-    c.env.DB.prepare(`SELECT current_rank, COUNT(*) as cnt FROM members GROUP BY current_rank ORDER BY (SELECT rank_order FROM rank_config WHERE rank_name=current_rank) ASC`).all(),
-    c.env.DB.prepare(`SELECT member_status, COUNT(*) as cnt FROM members GROUP BY member_status`).all(),
+    c.env.DB.prepare(`SELECT current_rank, COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' GROUP BY current_rank ORDER BY (SELECT rank_order FROM rank_config WHERE rank_name=current_rank) ASC`).all(),
+    c.env.DB.prepare(`SELECT member_status, COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' GROUP BY member_status`).all(),
     c.env.DB.prepare(
       `SELECT m.first_name, m.last_name, m.unique_id, m.current_rank, SUM(c.amount) as earned
        FROM commissions c JOIN members m ON m.id=c.member_id
@@ -2946,103 +3422,379 @@ admin.post('/admins', requirePermission('admin_users.create'), async (c) => {
 // ── UPLOAD UNIVERSEL ──────────────────────────────────────────
 // ══════════════════════════════════════════════════════════════
 
-// POST /api/admin/upload — Upload admin
-// Stockage : binaire dans KV (FILES_KV), métadonnées dans D1 (évite SQLITE_TOOBIG)
+const MARKETING_UPLOAD_MAX_BYTES = 500_000_000 // 500 Mo décimaux
+const MARKETING_DIRECT_UPLOAD_MAX_BYTES = 100_000_000
+const MARKETING_UPLOAD_CHUNK_BYTES = 20_000_000 // 20 Mo, au-dessus du minimum multipart R2
+const MARKETING_UPLOAD_SESSION_TTL_SECONDS = 2 * 60 * 60
+const LEGACY_ADMIN_UPLOAD_MAX_BYTES = 10_000_000
+const MARKETING_UPLOAD_MIME_TYPES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+])
+
+function normalizeMarketingMime(mimeType: string, filename: string): string {
+  if (mimeType && mimeType !== 'application/octet-stream') return mimeType
+  const extension = filename.toLowerCase().split('.').pop() || ''
+  const byExtension: Record<string, string> = {
+    pdf: 'application/pdf',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/x-m4v',
+  }
+  return byExtension[extension] || mimeType || 'application/octet-stream'
+}
+
+function isAllowedMarketingUpload(mimeType: string): boolean {
+  return (mimeType.startsWith('image/') && mimeType !== 'image/svg+xml') ||
+    mimeType.startsWith('video/') ||
+    MARKETING_UPLOAD_MIME_TYPES.has(mimeType)
+}
+
+function safeUploadFilename(value: string): string {
+  return value.replace(/[\r\n"\\]/g, '_').trim().slice(0, 255) || 'document'
+}
+
+type MarketingUploadSession = {
+  version: 1
+  fileId: string
+  key: string
+  uploadId: string
+  filename: string
+  mimeType: string
+  sizeBytes: number
+  chunkBytes: number
+  partCount: number
+  adminId: string
+  expiresAt: number
+}
+
+function base64UrlEncode(value: Uint8Array): string {
+  let binary = ''
+  for (const byte of value) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+function base64UrlDecode(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4)
+  const binary = atob(padded)
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0))
+}
+
+async function uploadSessionSignature(payload: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  )
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload))
+  return base64UrlEncode(new Uint8Array(signature))
+}
+
+async function createMarketingUploadToken(session: MarketingUploadSession, secret: string): Promise<string> {
+  const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify(session)))
+  return `${payload}.${await uploadSessionSignature(payload, secret)}`
+}
+
+async function readMarketingUploadToken(token: string, secret: string, adminId: string): Promise<MarketingUploadSession | null> {
+  const [payload, providedSignature, extra] = token.split('.')
+  if (!payload || !providedSignature || extra) return null
+  const expectedSignature = await uploadSessionSignature(payload, secret)
+  const provided = new TextEncoder().encode(providedSignature)
+  const expected = new TextEncoder().encode(expectedSignature)
+  if (provided.length !== expected.length) return null
+  let mismatch = 0
+  for (let i = 0; i < provided.length; i++) mismatch |= provided[i] ^ expected[i]
+  if (mismatch !== 0) return null
+  try {
+    const session = JSON.parse(new TextDecoder().decode(base64UrlDecode(payload))) as MarketingUploadSession
+    if (session.version !== 1 || session.adminId !== adminId || session.expiresAt < Date.now()) return null
+    if (!session.key.startsWith(`marketing/${session.fileId}`)) return null
+    if (session.sizeBytes <= 0 || session.sizeBytes > MARKETING_UPLOAD_MAX_BYTES) return null
+    if (session.chunkBytes !== MARKETING_UPLOAD_CHUNK_BYTES) return null
+    if (session.partCount !== Math.ceil(session.sizeBytes / session.chunkBytes)) return null
+    return session
+  } catch {
+    return null
+  }
+}
+
+function marketingUploadResponse(session: MarketingUploadSession) {
+  return {
+    success: true,
+    file_id: session.fileId,
+    url: `/api/files/${session.fileId}`,
+    filename: session.filename,
+    mime_type: session.mimeType,
+    size: `${(session.sizeBytes / 1000 / 1000).toFixed(2)} Mo`,
+  }
+}
+
+// Initialiser un upload multipart R2. Le token signé lie l'admin, le fichier,
+// l'upload R2 et son expiration sans ajouter de table D1 temporaire.
+admin.post('/upload/multipart/init', requirePermission('settings.edit'), async (c) => {
+  const body = await c.req.json() as any
+  const filename = safeUploadFilename(String(body.filename || 'document'))
+  const sizeBytes = Number(body.size_bytes || 0)
+  const mimeType = normalizeMarketingMime(String(body.mime_type || 'application/octet-stream').toLowerCase(), filename)
+  const purpose = String(body.purpose || '')
+  const adminId = c.get('adminId' as any) as string
+
+  if (purpose !== 'marketing') return c.json({ error: 'Upload multipart réservé aux assets Marketing' }, 400)
+  if (!Number.isInteger(sizeBytes) || sizeBytes <= 0) return c.json({ error: 'Taille de fichier invalide' }, 400)
+  if (sizeBytes > MARKETING_UPLOAD_MAX_BYTES) return c.json({ error: 'Fichier trop volumineux (maximum 500 Mo)' }, 413)
+  if (!isAllowedMarketingUpload(mimeType)) return c.json({ error: 'Format de fichier non autorisé' }, 415)
+  if (!c.env.KYC_DOCS) return c.json({ error: 'Stockage R2 indisponible' }, 503)
+
+  const fileId = generateId()
+  const key = `marketing/${fileId}`
+  const multipart = await c.env.KYC_DOCS.createMultipartUpload(key, {
+    httpMetadata: { contentType: mimeType },
+    customMetadata: { filename, purpose: 'marketing' },
+  })
+  const session: MarketingUploadSession = {
+    version: 1,
+    fileId,
+    key,
+    uploadId: multipart.uploadId,
+    filename,
+    mimeType,
+    sizeBytes,
+    chunkBytes: MARKETING_UPLOAD_CHUNK_BYTES,
+    partCount: Math.ceil(sizeBytes / MARKETING_UPLOAD_CHUNK_BYTES),
+    adminId,
+    expiresAt: Date.now() + MARKETING_UPLOAD_SESSION_TTL_SECONDS * 1000,
+  }
+
+  return c.json({
+    session_token: await createMarketingUploadToken(session, c.env.JWT_SECRET),
+    chunk_size: session.chunkBytes,
+    part_count: session.partCount,
+    expires_at: new Date(session.expiresAt).toISOString(),
+  }, 201)
+})
+
+// Chaque requête transporte au plus 20 Mo, bien sous la limite HTTP Cloudflare.
+admin.put('/upload/multipart/part/:partNumber', requirePermission('settings.edit'), async (c) => {
+  const adminId = c.get('adminId' as any) as string
+  const token = c.req.header('x-upload-session') || ''
+  const session = await readMarketingUploadToken(token, c.env.JWT_SECRET, adminId)
+  if (!session) return c.json({ error: 'Session d’upload invalide ou expirée' }, 401)
+
+  const partNumber = Number(c.req.param('partNumber'))
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > session.partCount) {
+    return c.json({ error: 'Numéro de morceau invalide' }, 400)
+  }
+  const expectedSize = partNumber === session.partCount
+    ? session.sizeBytes - session.chunkBytes * (session.partCount - 1)
+    : session.chunkBytes
+  const declaredSize = Number(c.req.header('content-length') || c.req.header('x-chunk-size') || 0)
+  if (declaredSize && declaredSize !== expectedSize) return c.json({ error: 'Taille du morceau invalide' }, 400)
+  if (expectedSize <= 0 || expectedSize > MARKETING_UPLOAD_CHUNK_BYTES) return c.json({ error: 'Taille du morceau hors limite' }, 400)
+  if (!c.env.KYC_DOCS) return c.json({ error: 'Stockage R2 indisponible' }, 503)
+
+  const bytes = await c.req.arrayBuffer()
+  if (bytes.byteLength !== expectedSize) return c.json({ error: 'Morceau incomplet' }, 400)
+  const multipart = c.env.KYC_DOCS.resumeMultipartUpload(session.key, session.uploadId)
+  const uploadedPart = await multipart.uploadPart(partNumber, bytes)
+  return c.json({ part_number: uploadedPart.partNumber, etag: uploadedPart.etag })
+})
+
+admin.post('/upload/multipart/complete', requirePermission('settings.edit'), async (c) => {
+  const adminId = c.get('adminId' as any) as string
+  const body = await c.req.json() as any
+  const session = await readMarketingUploadToken(String(body.session_token || ''), c.env.JWT_SECRET, adminId)
+  if (!session) return c.json({ error: 'Session d’upload invalide ou expirée' }, 401)
+  if (!c.env.KYC_DOCS) return c.json({ error: 'Stockage R2 indisponible' }, 503)
+
+  const existing = await c.env.DB.prepare(`SELECT id FROM uploaded_files WHERE id=?`).bind(session.fileId).first()
+  if (existing) return c.json(marketingUploadResponse(session))
+
+  const parts = Array.isArray(body.parts) ? body.parts : []
+  if (parts.length !== session.partCount) return c.json({ error: 'Liste de morceaux incomplète' }, 400)
+  const normalizedParts = parts.map((part: any) => ({ partNumber: Number(part.part_number), etag: String(part.etag || '') }))
+  for (let index = 0; index < normalizedParts.length; index++) {
+    if (normalizedParts[index].partNumber !== index + 1 || !normalizedParts[index].etag) {
+      return c.json({ error: 'Liste de morceaux invalide' }, 400)
+    }
+  }
+
+  let stored = await c.env.KYC_DOCS.head(session.key)
+  if (!stored) {
+    const multipart = c.env.KYC_DOCS.resumeMultipartUpload(session.key, session.uploadId)
+    await multipart.complete(normalizedParts)
+    stored = await c.env.KYC_DOCS.head(session.key)
+  }
+  if (!stored || stored.size !== session.sizeBytes || stored.size > MARKETING_UPLOAD_MAX_BYTES) {
+    if (stored) await c.env.KYC_DOCS.delete(session.key)
+    return c.json({ error: 'Taille finale du fichier invalide' }, 400)
+  }
+
+  const now = new Date().toISOString().replace('T',' ').substring(0,19)
+  try {
+    await c.env.DB.prepare(
+      `INSERT OR IGNORE INTO uploaded_files (id, filename, mime_type, size_bytes, purpose, storage, r2_key, data_b64, url, created_at)
+       VALUES (?,?,?,?,?,'r2',?,'',?,?)`
+    ).bind(session.fileId, session.filename, session.mimeType, session.sizeBytes, 'marketing', session.key, `/api/files/${session.fileId}`, now).run()
+  } catch (error) {
+    await c.env.KYC_DOCS.delete(session.key)
+    throw error
+  }
+  return c.json(marketingUploadResponse(session))
+})
+
+admin.post('/upload/multipart/abort', requirePermission('settings.edit'), async (c) => {
+  const adminId = c.get('adminId' as any) as string
+  const body = await c.req.json() as any
+  const session = await readMarketingUploadToken(String(body.session_token || ''), c.env.JWT_SECRET, adminId)
+  if (!session) return c.json({ error: 'Session d’upload invalide ou expirée' }, 401)
+  if (!c.env.KYC_DOCS) return c.json({ error: 'Stockage R2 indisponible' }, 503)
+  try {
+    await c.env.KYC_DOCS.resumeMultipartUpload(session.key, session.uploadId).abort()
+  } catch {
+    // Une session déjà terminée/annulée ne doit pas bloquer le nettoyage client.
+  }
+  return c.json({ success: true })
+})
+
+// POST /api/admin/upload — Upload admin direct pour les fichiers jusqu'à 100 Mo.
+// Au-delà, le navigateur utilise les routes multipart ci-dessus jusqu'à 500 Mo.
+// Le chemin JSON historique reste lisible/compatible pour les petits uploads existants.
 admin.post('/upload', requirePermission('settings.edit'), async (c) => {
   try {
-    const contentType = c.req.header('content-type') || ''
-    let filename = 'document'
-    let mimeType = 'application/octet-stream'
-    let sizeBytes = 0
-    let fileBytes: Uint8Array | null = null
-    let purpose = 'marketing'
-
-    if (contentType.includes('multipart/form-data')) {
-      const formData = await c.req.formData()
-      const file = formData.get('file') as File | null
-      purpose = (formData.get('purpose') as string) || 'marketing'
-      if (!file) return c.json({ error: 'Aucun fichier fourni' }, 400)
-      filename = file.name || 'document'
-      mimeType = file.type || 'application/octet-stream'
-      const buffer = await file.arrayBuffer()
-      sizeBytes = buffer.byteLength
-      fileBytes = new Uint8Array(buffer)
-    } else {
-      const body = await c.req.json() as any
-      filename  = body.filename  || 'document'
-      mimeType  = body.mime_type || 'application/octet-stream'
-      sizeBytes = body.size_bytes || 0
-      purpose   = body.purpose   || 'marketing'
-      const dataB64 = body.data_b64 || ''
-      if (!dataB64) return c.json({ error: 'data_b64 requis' }, 400)
-      // Décoder base64 → bytes
-      const binary = atob(dataB64)
-      fileBytes = new Uint8Array(binary.length)
-      for (let i = 0; i < binary.length; i++) fileBytes[i] = binary.charCodeAt(i)
-      if (!sizeBytes) sizeBytes = fileBytes.length
-    }
-
+    const contentType = c.req.header('content-type') || 'application/octet-stream'
+    const uploadMode = c.req.header('x-upload-mode') || ''
     const fileId = generateId()
     const now = new Date().toISOString().replace('T',' ').substring(0,19)
-    const publicUrl = `/api/files/${fileId}`  // Route publique — accessible sans auth
+    const publicUrl = `/api/files/${fileId}`
 
-    // 1. Stocker le binaire dans KV si disponible, sinon base64 en D1
-    let storedData_b64 = ''
-    let storageMode = 'kv'
+    if (uploadMode === 'raw') {
+      const purpose = (c.req.header('x-upload-purpose') || '').trim()
+      const declaredSize = Number(c.req.header('x-upload-size') || c.req.header('content-length') || 0)
+      let filename = 'document'
+      try {
+        filename = decodeURIComponent(c.req.header('x-upload-filename') || 'document')
+      } catch {
+        return c.json({ error: 'Nom de fichier invalide' }, 400)
+      }
+      filename = safeUploadFilename(filename)
+      const mimeType = normalizeMarketingMime(contentType.split(';')[0].trim().toLowerCase(), filename)
+
+      if (purpose !== 'marketing') return c.json({ error: 'Upload brut réservé aux assets Marketing' }, 400)
+      if (!Number.isInteger(declaredSize) || declaredSize <= 0) return c.json({ error: 'Taille de fichier invalide' }, 400)
+      if (declaredSize > MARKETING_DIRECT_UPLOAD_MAX_BYTES) {
+        return c.json({ error: 'Utilisez le transfert fractionné pour les fichiers de plus de 100 Mo' }, 413)
+      }
+      if (!isAllowedMarketingUpload(mimeType)) return c.json({ error: 'Format de fichier non autorisé' }, 415)
+      if (!c.req.raw.body) return c.json({ error: 'Fichier vide' }, 400)
+      if (!c.env.KYC_DOCS) return c.json({ error: 'Stockage R2 indisponible' }, 503)
+
+      const r2Key = `marketing/${fileId}`
+      await c.env.KYC_DOCS.put(r2Key, c.req.raw.body, {
+        httpMetadata: { contentType: mimeType },
+        customMetadata: { filename, purpose: 'marketing' },
+      })
+      const stored = await c.env.KYC_DOCS.head(r2Key)
+      const actualSize = stored?.size || 0
+      if (!stored || actualSize !== declaredSize || actualSize > MARKETING_DIRECT_UPLOAD_MAX_BYTES) {
+        await c.env.KYC_DOCS.delete(r2Key)
+        const status = actualSize > MARKETING_DIRECT_UPLOAD_MAX_BYTES ? 413 : 400
+        return c.json({ error: actualSize > MARKETING_DIRECT_UPLOAD_MAX_BYTES ? 'Utilisez le transfert fractionné pour les fichiers de plus de 100 Mo' : 'Taille reçue différente de la taille annoncée' }, status)
+      }
+
+      try {
+        await c.env.DB.prepare(
+          `INSERT INTO uploaded_files (id, filename, mime_type, size_bytes, purpose, storage, r2_key, data_b64, url, created_at)
+           VALUES (?,?,?,?,?,'r2',?,'',?,?)`
+        ).bind(fileId, filename, mimeType, actualSize, purpose, r2Key, publicUrl, now).run()
+      } catch (error) {
+        await c.env.KYC_DOCS.delete(r2Key)
+        throw error
+      }
+
+      const sizeFmt = `${(actualSize / 1000 / 1000).toFixed(2)} Mo`
+      return c.json({ success: true, file_id: fileId, url: publicUrl, filename, mime_type: mimeType, size: sizeFmt })
+    }
+
+    const body = await c.req.json() as any
+    const filename = safeUploadFilename(body.filename || 'document')
+    const mimeType = String(body.mime_type || 'application/octet-stream').toLowerCase()
+    const purpose = body.purpose || 'marketing'
+    const dataB64 = body.data_b64 || ''
+    if (!dataB64) return c.json({ error: 'data_b64 requis' }, 400)
+    const binary = atob(dataB64)
+    const fileBytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) fileBytes[i] = binary.charCodeAt(i)
+    const declaredSize = Number(body.size_bytes || fileBytes.length)
+    if (declaredSize !== fileBytes.length) return c.json({ error: 'Taille reçue différente de la taille annoncée' }, 400)
+    if (fileBytes.length > LEGACY_ADMIN_UPLOAD_MAX_BYTES) {
+      return c.json({ error: 'Utilisez le transfert Marketing direct pour les fichiers de plus de 10 Mo' }, 413)
+    }
+
+    let storedDataB64 = dataB64
+    let storageMode = 'db'
     if (c.env.FILES_KV) {
-      await c.env.FILES_KV.put(`file:${fileId}`, fileBytes!.buffer as ArrayBuffer, {
+      await c.env.FILES_KV.put(`file:${fileId}`, fileBytes.buffer as ArrayBuffer, {
         expirationTtl: 365 * 24 * 3600,
         metadata: { mimeType, filename }
       })
-    } else {
-      // Fallback D1 base64 (gsk-hosted sans KV)
-      storedData_b64 = btoa(String.fromCharCode(...new Uint8Array(fileBytes!.buffer as ArrayBuffer)))
-      storageMode = 'db'
+      storedDataB64 = ''
+      storageMode = 'kv'
     }
 
-    // 2. Métadonnées en D1
     await c.env.DB.prepare(
       `INSERT INTO uploaded_files (id, filename, mime_type, size_bytes, purpose, storage, data_b64, url, created_at)
        VALUES (?,?,?,?,?,?,?,?,?)`
-    ).bind(fileId, filename, mimeType, sizeBytes, purpose, storageMode, storedData_b64, publicUrl, now).run()
+    ).bind(fileId, filename, mimeType, fileBytes.length, purpose, storageMode, storedDataB64, publicUrl, now).run()
 
-    const sizeFmt = sizeBytes > 1024*1024
-      ? `${(sizeBytes/1024/1024).toFixed(2)} MB`
-      : sizeBytes > 1024 ? `${(sizeBytes/1024).toFixed(1)} KB` : `${sizeBytes} B`
-
+    const sizeFmt = fileBytes.length > 1024*1024
+      ? `${(fileBytes.length/1024/1024).toFixed(2)} MB`
+      : fileBytes.length > 1024 ? `${(fileBytes.length/1024).toFixed(1)} KB` : `${fileBytes.length} B`
     return c.json({ success: true, file_id: fileId, url: publicUrl, filename, mime_type: mimeType, size: sizeFmt })
   } catch (e: any) {
     return c.json({ error: e.message || 'Erreur upload' }, 500)
   }
 })
 
-// GET /api/admin/files/:id — Servir un fichier uploadé (lit depuis KV)
+// GET /api/admin/files/:id — Sert R2, puis KV/D1 pour rétro-compatibilité.
 admin.get('/files/:id', requirePermission('settings.view'), async (c) => {
   const id = c.req.param('id')
   const row = await c.env.DB.prepare(`SELECT * FROM uploaded_files WHERE id=?`).bind(id).first() as any
   if (!row) return c.json({ error: 'Fichier introuvable' }, 404)
+  const filename = safeUploadFilename(row.filename || 'document')
 
-  // Lire le binaire depuis KV (optionnel — absent en gsk-hosted)
-  const buf = c.env.FILES_KV ? await c.env.FILES_KV.get(`file:${id}`, 'arrayBuffer') : null
-  if (!buf) {
-    // Fallback : ancien stockage base64 en DB (rétro-compatibilité)
-    if (row.data_b64) {
-      const binary = atob(row.data_b64)
-      const bytes = new Uint8Array(binary.length)
-      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-      return new Response(bytes.buffer, {
-        headers: { 'Content-Type': row.mime_type, 'Content-Disposition': `inline; filename="${row.filename}"`, 'Cache-Control': 'public, max-age=86400' }
+  if (row.storage === 'r2' && row.r2_key && c.env.KYC_DOCS) {
+    const object = await c.env.KYC_DOCS.get(row.r2_key)
+    if (object) {
+      return new Response(object.body, {
+        headers: { 'Content-Type': row.mime_type || 'application/octet-stream', 'Content-Disposition': `inline; filename="${filename}"`, 'Cache-Control': 'public, max-age=86400', 'ETag': object.httpEtag }
       })
     }
-    return c.json({ error: 'Contenu du fichier introuvable' }, 404)
   }
-  return new Response(buf, {
-    headers: {
-      'Content-Type': row.mime_type || 'application/octet-stream',
-      'Content-Disposition': `inline; filename="${row.filename}"`,
-      'Cache-Control': 'public, max-age=86400'
-    }
-  })
+
+  const buf = row.storage === 'kv' && c.env.FILES_KV
+    ? await c.env.FILES_KV.get(`file:${id}`, 'arrayBuffer')
+    : null
+  if (buf) {
+    return new Response(buf, {
+      headers: { 'Content-Type': row.mime_type || 'application/octet-stream', 'Content-Disposition': `inline; filename="${filename}"`, 'Cache-Control': 'public, max-age=86400' }
+    })
+  }
+  if (row.data_b64) {
+    const binary = atob(row.data_b64)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+    return new Response(bytes.buffer, {
+      headers: { 'Content-Type': row.mime_type, 'Content-Disposition': `inline; filename="${filename}"`, 'Cache-Control': 'public, max-age=86400' }
+    })
+  }
+  return c.json({ error: 'Contenu du fichier introuvable' }, 404)
 })
 
 // ══════════════════════════════════════════════════════════════
@@ -3238,6 +3990,8 @@ admin.post('/packages', requirePermission('packages.edit'), async (c) => {
 })
 
 admin.put('/packages/:id', requirePermission('packages.edit'), async (c) => {
+  if (String(c.req.param('id')).startsWith('pkg-wbc-'))
+    return c.json({ error: 'Prix et droits Will Be Coaching fixés par le catalogue' }, 400)
   const { name, price_usd, bv_value, description, features, is_active } = await c.req.json()
   await c.env.DB.prepare(
     `UPDATE packages SET name=COALESCE(?,name), price_usd=COALESCE(?,price_usd),
@@ -3384,6 +4138,8 @@ admin.get('/packages/enriched', requirePermission('packages.view'), async (c) =>
 
 // PUT /admin/packages/:id — mise à jour complète champs CDC v2
 admin.put('/packages/:id/enriched', requirePermission('packages.edit'), async (c) => {
+  if (String(c.req.param('id')).startsWith('pkg-wbc-'))
+    return c.json({ error: 'Prix et droits Will Be Coaching fixés par le catalogue' }, 400)
   const {
     name, slug, price_usd, bv_value, description, features, is_active, type,
     category_id, pricing_type, price_monthly, direct_commission_rate,
@@ -3767,7 +4523,9 @@ admin.post('/members/:id/recalculate-status', requirePermission('members.edit'),
 // POST /admin/members/:id/set-status — forçage manuel du statut membre
 admin.post('/members/:id/set-status', requirePermission('members.edit'), async (c) => {
   const memberId = c.req.param('id')
-  const member = await c.env.DB.prepare(`SELECT id FROM members WHERE id = ?`).bind(memberId).first() as any
+  const member = await c.env.DB.prepare(
+    `SELECT id, email, first_name, last_name, current_rank, member_status FROM members WHERE id = ?`
+  ).bind(memberId).first() as any
   if (!member) return c.json({ error: 'Membre introuvable' }, 404)
 
   const body = await c.req.json() as any
@@ -3780,6 +4538,23 @@ admin.post('/members/:id/set-status', requirePermission('members.edit'), async (
   await c.env.DB.prepare(
     `UPDATE members SET member_status = ?, updated_at = datetime('now') WHERE id = ?`
   ).bind(status, memberId).run()
+
+  // Notifier LeadX : suspension → 'member.suspended', réactivation → 'member.reactivated'
+  // (on considère 'AMI'/'Partenaire' = actif, 'Client'/'Membre' = accès réduit)
+  const isSuspension = (member.member_status === 'AMI' || member.member_status === 'Partenaire')
+    && (status === 'Client' || status === 'Membre')
+  const isReactivation = (member.member_status === 'Client' || member.member_status === 'Membre')
+    && (status === 'AMI' || status === 'Partenaire')
+  const eventType = isSuspension ? 'member.suspended' : isReactivation ? 'member.reactivated' : 'member.suspended'
+  syncToLeadX(c.env, eventType, {
+    leader_member_id: memberId,
+    email:            member.email,
+    first_name:       member.first_name,
+    last_name:        member.last_name,
+    old_status:       member.member_status,
+    new_status:       status,
+    current_rank:     member.current_rank
+  }).catch(() => {})
 
   return c.json({ success: true, new_status: status })
 })
@@ -3942,6 +4717,7 @@ const WITHDRAWAL_CONFIG_KEYS = [
   'withdrawal_kyc_min_level',
   'withdrawal_min_remaining_balance',
   'min_withdrawal',
+  'existing_member_balance_unlock_at',
 ]
 
 // GET /admin/config/withdrawal — lire tous les paramètres retrait
@@ -3971,6 +4747,7 @@ admin.get('/config/withdrawal', requirePermission('settings.view'), async (c) =>
     withdrawal_kyc_min_level:        '1',
     withdrawal_min_remaining_balance:'0',
     min_withdrawal:                  '50',
+    existing_member_balance_unlock_at:'',
   }
   for (const key of WITHDRAWAL_CONFIG_KEYS) {
     if (!config[key]) config[key] = { value: defaults[key] ?? '', description: '' }
@@ -3986,6 +4763,15 @@ admin.put('/config/withdrawal', requirePermission('settings.edit'), async (c) =>
   // Filtrer uniquement les clés autorisées
   const filtered = Object.entries(updates).filter(([k]) => WITHDRAWAL_CONFIG_KEYS.includes(k))
   if (filtered.length === 0) return c.json({ error: 'Aucune clé valide fournie' }, 400)
+
+  const unlockUpdate = filtered.find(([key]) => key === 'existing_member_balance_unlock_at')
+  if (unlockUpdate) {
+    const date = String(unlockUpdate[1]).trim()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(`${date}T23:59:59Z`))) {
+      return c.json({ error: 'Date de déblocage invalide' }, 400)
+    }
+    unlockUpdate[1] = `${date} 23:59:59`
+  }
 
   for (const [key, value] of filtered) {
     await c.env.DB.prepare(
@@ -4423,6 +5209,61 @@ admin.post('/reset-test-data', requirePermission('settings.edit'), async (c) => 
 
 // ── ADMIN DREAMILES ─────────────────────────────────────────
 
+admin.get('/dreamiles/acquisition', requirePermission('dreamiles.view'), async (c) => {
+  const [policy,rates,stock] = await Promise.all([
+    c.env.DB.prepare('SELECT * FROM dreamiles_acquisition_policy WHERE id=1').first(),
+    c.env.DB.prepare(`SELECT r.*,p.name AS package_name FROM dreamiles_acquisition_rates r
+      JOIN packages p ON p.id=r.package_id ORDER BY p.display_order,julianday(r.effective_at) DESC`).all(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS members,COALESCE(SUM(balance_minor),0) AS balance_minor,
+      COALESCE(SUM(earned_minor),0) AS earned_minor,COALESCE(SUM(spent_minor),0) AS spent_minor,
+      COALESCE(SUM(expired_minor),0) AS expired_minor FROM dreamiles_acquisition_available_wallets`).first()
+  ])
+  return c.json({ policy,rates:rates.results,stock,scale:100,legacy_unchanged:true })
+})
+admin.post('/dreamiles/acquisition/rates', requirePermission('dreamiles.edit'), async (c) => {
+  return c.json(await scheduleAcquisitionRate(c.env.DB,await c.req.json(),c.get('adminId' as any)))
+})
+admin.get('/dreamiles/store', requirePermission('dreamiles.view'), async (c) => {
+  return c.json(await adminDreamilesStore(c.env.DB))
+})
+admin.put('/dreamiles/store', requirePermission('dreamiles.edit'), async (c) => {
+  return c.json(await saveDreamilesStore(c.env.DB,await c.req.json(),c.get('adminId' as any)))
+})
+admin.post('/dreamiles/store/purchases/:id/retry', requirePermission('dreamiles.edit'), async (c) => {
+  return c.json(await retryDreamilesStorePurchase(c.env.DB,c.req.param('id'),c.env))
+})
+admin.post('/dreamiles/synex/:orderId/refund', requirePermission('dreamiles.edit'), async (c) => {
+  return c.json(await reverseSynexDreamiles(c.env.DB,c.req.param('orderId'),await c.req.json(),c.get('adminId' as any)))
+})
+admin.get('/dreamiles/acquisition/member/:id', requirePermission('dreamiles.view'), async (c) => {
+  return c.json(await newMemberDreamilesWallet(c.env.DB,c.req.param('id')) || { program:'legacy',unchanged:true })
+})
+
+// Pure read-only preview; the app excludes it from opportunistic financial work.
+// Reset remains a trusted operator utility, never a web button or public API.
+admin.get('/dreamiles/cutover-preview', requirePermission('dreamiles.view'), async (c) => {
+  return c.json(await previewDreamilesCutover(c.env.DB))
+})
+
+// Read-only delivery status; historical credits are deliberately never backfilled.
+admin.get('/luxia-sync', requirePermission('dreamiles.view'), async (c) => {
+  const allowed = ['pending','processing','confirmed','retry','needs_review']
+  const status = c.req.query('status') || ''
+  if (status && !allowed.includes(status)) return c.json({ error: 'Statut invalide' }, 400)
+  const page = Math.max(1, Math.min(1000, Number(c.req.query('page')) || 1))
+  const db = c.env.DB
+  const [counts, rows] = await Promise.all([
+    db.prepare(`SELECT status, COUNT(*) AS count FROM luxia_sync_outbox GROUP BY status`).all(),
+    db.prepare(`SELECT o.transaction_id, o.member_id, m.unique_id AS member_code, o.idempotency_key,
+      o.action, o.dreamiles, o.status, o.attempts, o.last_http_status, o.last_error_code,
+      o.created_at, o.updated_at, o.confirmed_at, o.retired_at, o.retired_period_id
+      FROM luxia_sync_outbox o JOIN members m ON m.id=o.member_id
+      WHERE (?='' OR o.status=?) ORDER BY o.created_at DESC LIMIT 50 OFFSET ?`)
+      .bind(status, status, (page - 1) * 50).all()
+  ])
+  return c.json({ counts: counts.results, movements: rows.results, page })
+})
+
 // GET /admin/dreamiles — Vue globale de tous les wallets Dreamiles
 admin.get('/dreamiles', requirePermission('dreamiles.view'), async (c) => {
   const { page='1', per_page='25', search } = c.req.query()
@@ -4449,9 +5290,11 @@ admin.get('/dreamiles', requirePermission('dreamiles.view'), async (c) => {
 
 // POST /admin/dreamiles/credit — Créditer manuellement des Dreamiles à un membre
 admin.post('/dreamiles/credit', requirePermission('dreamiles.edit'), async (c) => {
+  await assertDreamilesLegacy(c.env.DB)
   const { member_id, dreamiles, description } = await c.req.json()
-  if (!member_id || !dreamiles || dreamiles <= 0)
-    return c.json({ error: 'member_id et dreamiles requis' }, 400)
+  if (!member_id || typeof dreamiles !== 'number' || !Number.isSafeInteger(dreamiles) || dreamiles <= 0)
+    return c.json({ error: 'member_id et Dreamiles entiers positifs requis' }, 400)
+  await assertLegacyDreamilesMember(c.env.DB,member_id)
 
   // Créer le wallet si inexistant
   await c.env.DB.prepare(
@@ -4462,14 +5305,11 @@ admin.post('/dreamiles/credit', requirePermission('dreamiles.edit'), async (c) =
   const expiresAt = new Date()
   expiresAt.setMonth(expiresAt.getMonth() + 24)
 
-  await c.env.DB.prepare(
-    `UPDATE dreamiles_wallet SET dreamiles = dreamiles + ?, total_earned = total_earned + ?, updated_at = datetime('now') WHERE member_id = ?`
-  ).bind(dreamiles, dreamiles, member_id).run()
-
-  await c.env.DB.prepare(
-    `INSERT INTO dreamiles_transactions (id, member_id, type, dreamiles, usd_amount, description, expires_at, status)
-     VALUES (lower(hex(randomblob(16))), ?, 'credit', ?, ?, ?, ?, 'completed')`
-  ).bind(member_id, dreamiles, dreamiles, description || 'Crédit administrateur', expiresAt.toISOString()).run()
+  await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE dreamiles_wallet SET dreamiles=dreamiles+?, total_earned=total_earned+?, updated_at=datetime('now') WHERE member_id=?`).bind(dreamiles, dreamiles, member_id),
+    c.env.DB.prepare(`INSERT INTO dreamiles_transactions (id,member_id,type,dreamiles,usd_amount,description,expires_at,status)
+      VALUES (lower(hex(randomblob(16))),?,'credit',?,?,?,?,'completed')`).bind(member_id,dreamiles,dreamiles,description || 'Crédit administrateur',expiresAt.toISOString())
+  ])
 
   return c.json({ success: true })
 })
@@ -4510,7 +5350,7 @@ admin.get('/members/:id/impersonate', requirePermission('members.impersonate'), 
   const memberId   = c.req.param('id')
 
   const member = await c.env.DB.prepare(
-    `SELECT id, email, unique_id, first_name, last_name FROM members WHERE id = ?`
+    `SELECT id, email, unique_id, first_name, last_name, auth_version FROM members WHERE id = ?`
   ).bind(memberId).first() as any
   if (!member) return c.json({ error: 'Membre introuvable' }, 404)
 
@@ -4524,6 +5364,7 @@ admin.get('/members/:id/impersonate', requirePermission('members.impersonate'), 
     sub: member.id,
     email: member.email,
     role: 'member',
+    auth_version: Number(member.auth_version || 0),
     // @ts-ignore — champ custom
     impersonated_by: adminId,
     impersonated_by_email: admin_?.email || 'admin',
@@ -4568,7 +5409,7 @@ admin.get('/members/:id/wallet-full', requirePermission('wallets.view'), async (
     pending_entries: pendingEntries.results || [],
     credit_croissance: ccRows.results || [],
     reserve_strategique: rsRows.results || [],
-    dreamiles_wallet: drmWallet,
+    dreamiles_wallet: (await newMemberDreamilesWallet(c.env.DB, memberId))?.wallet || drmWallet,
     transactions: txRows.results || [],
   })
 })
@@ -4586,7 +5427,7 @@ admin.post('/members/:id/wallet-operation', requirePermission('wallets.edit'), a
     return c.json({ error: 'wallet_type, operation et description obligatoires' }, 400)
 
   const admin_ = await c.env.DB.prepare(`SELECT email FROM admin_users WHERE id = ?`).bind(adminId).first() as any
-  const member = await c.env.DB.prepare(`SELECT id, first_name, last_name, unique_id FROM members WHERE id = ?`).bind(memberId).first() as any
+  const member = await c.env.DB.prepare(`SELECT id, first_name, last_name, unique_id, email FROM members WHERE id = ?`).bind(memberId).first() as any
   if (!member) return c.json({ error: 'Membre introuvable' }, 404)
 
   const mauritiusNow = new Date(Date.now() + 4 * 60 * 60 * 1000)
@@ -4722,32 +5563,54 @@ admin.post('/members/:id/wallet-operation', requirePermission('wallets.edit'), a
 
   // ── Wallet Luxia (Dreamiles) ───────────────────────────
   else if (wallet_type === 'luxia') {
+    await assertDreamilesLegacy(c.env.DB)
+    await assertLegacyDreamilesMember(c.env.DB,memberId)
     await c.env.DB.prepare(`INSERT OR IGNORE INTO dreamiles_wallet (id, member_id) VALUES (lower(hex(randomblob(16))), ?)`).bind(memberId).run()
 
     if (operation === 'credit') {
-      if (!amount || amount <= 0) return c.json({ error: 'Montant invalide' }, 400)
+      if (!Number.isSafeInteger(amount) || amount <= 0) return c.json({ error: 'Dreamiles entiers positifs requis' }, 400)
       const expiresAt = new Date(); expiresAt.setMonth(expiresAt.getMonth() + 24)
-      await c.env.DB.prepare(`UPDATE dreamiles_wallet SET dreamiles = dreamiles + ?, total_earned = total_earned + ?, updated_at = datetime('now') WHERE member_id = ?`).bind(amount, amount, memberId).run()
-      await c.env.DB.prepare(`INSERT INTO dreamiles_transactions (id, member_id, type, dreamiles, usd_amount, description, expires_at, status) VALUES (lower(hex(randomblob(16))), ?, 'credit', ?, ?, ?, ?, 'completed')`).bind(memberId, amount, amount, `[Admin] ${description}`, expiresAt.toISOString()).run()
+      await c.env.DB.batch([
+        c.env.DB.prepare(`UPDATE dreamiles_wallet SET dreamiles=dreamiles+?, total_earned=total_earned+?, updated_at=datetime('now') WHERE member_id=?`).bind(amount,amount,memberId),
+        c.env.DB.prepare(`INSERT INTO dreamiles_transactions (id,member_id,type,dreamiles,usd_amount,description,expires_at,status) VALUES (lower(hex(randomblob(16))),?,'credit',?,?,?,?,'completed')`).bind(memberId,amount,amount,`[Admin] ${description}`,expiresAt.toISOString())
+      ])
+      // Sync vers Luxia (non-bloquant)
+      if (member.email) {
+        syncToLuxia(c.env, member.email, amount, 'credit', `[Admin] ${description}`).catch(() => {})
+      }
 
     } else if (operation === 'debit') {
-      if (!amount || amount <= 0) return c.json({ error: 'Montant invalide' }, 400)
-      await c.env.DB.prepare(`UPDATE dreamiles_wallet SET dreamiles = MAX(0, dreamiles - ?), updated_at = datetime('now') WHERE member_id = ?`).bind(amount, memberId).run()
-      await c.env.DB.prepare(`INSERT INTO dreamiles_transactions (id, member_id, type, dreamiles, usd_amount, description, status) VALUES (lower(hex(randomblob(16))), ?, 'withdrawal', ?, ?, ?, 'completed')`).bind(memberId, -amount, amount, `[Admin] ${description}`).run()
+      if (!Number.isSafeInteger(amount) || amount <= 0) return c.json({ error: 'Dreamiles entiers positifs requis' }, 400)
+      const available = await c.env.DB.prepare(`SELECT dreamiles FROM dreamiles_wallet WHERE member_id=?`).bind(memberId).first() as any
+      if ((available?.dreamiles || 0) < amount) return c.json({ error: 'Solde Dreamiles insuffisant' }, 400)
+      try {
+        await c.env.DB.batch([
+          c.env.DB.prepare(`UPDATE dreamiles_wallet SET dreamiles=dreamiles-?,updated_at=datetime('now') WHERE member_id=?`).bind(amount,memberId),
+          c.env.DB.prepare(`INSERT INTO dreamiles_transactions (id,member_id,type,dreamiles,usd_amount,description,status) VALUES (lower(hex(randomblob(16))),?,'withdrawal',?,?,?,'completed')`).bind(memberId,-amount,amount,`[Admin] ${description}`)
+        ])
+      } catch { return c.json({ error: 'Débit annulé : solde modifié ou écriture non confirmée' }, 409) }
+      // Sync vers Luxia (non-bloquant)
+      if (member.email) {
+        syncToLuxia(c.env, member.email, amount, 'debit', `[Admin] ${description}`).catch(() => {})
+      }
 
     } else if (operation === 'convert') {
       // Convertir Dreamiles → $ principal
-      if (!amount || amount <= 0) return c.json({ error: 'Montant invalide' }, 400)
-      const dw = await c.env.DB.prepare(`SELECT dreamiles FROM dreamiles_wallet WHERE member_id = ?`).bind(memberId).first() as any
-      const available = dw?.dreamiles ?? 0
-      const actualConvert = Math.min(amount, available)
-      if (actualConvert <= 0) return c.json({ error: 'Solde Dreamiles insuffisant' }, 400)
-      await c.env.DB.prepare(`UPDATE dreamiles_wallet SET dreamiles = MAX(0, dreamiles - ?), total_converted = total_converted + ?, updated_at = datetime('now') WHERE member_id = ?`).bind(actualConvert, actualConvert, memberId).run()
-      const w = await c.env.DB.prepare(`SELECT balance FROM wallets WHERE member_id = ?`).bind(memberId).first() as any
-      const balBefore = w?.balance ?? 0
-      await c.env.DB.prepare(`UPDATE wallets SET balance = balance + ?, total_earned = total_earned + ?, updated_at = datetime('now') WHERE member_id = ?`).bind(actualConvert, actualConvert, memberId).run()
-      await c.env.DB.prepare(`UPDATE members SET wallet_balance = wallet_balance + ?, updated_at = datetime('now') WHERE id = ?`).bind(actualConvert, memberId).run()
-      await c.env.DB.prepare(`INSERT INTO wallet_transactions (id, member_id, wallet_type, transaction_type, amount, balance_before, balance_after, description, created_at) VALUES (lower(hex(randomblob(16))), ?, 'principal', 'dreamiles_conversion', ?, ?, ?, ?, ?)`).bind(memberId, actualConvert, balBefore, balBefore + actualConvert, `[Admin] Conversion Dreamiles → $ : ${description}`, mauritiusNow).run()
+      if (!Number.isSafeInteger(amount) || amount <= 0) return c.json({ error: 'Dreamiles entiers positifs requis' }, 400)
+      const dw = await c.env.DB.prepare(`SELECT dreamiles FROM dreamiles_wallet WHERE member_id=?`).bind(memberId).first() as any
+      if ((dw?.dreamiles || 0) < amount) return c.json({ error: 'Solde Dreamiles insuffisant' }, 400)
+      const txId = generateId()
+      try {
+        await c.env.DB.batch([
+          c.env.DB.prepare(`UPDATE dreamiles_wallet SET dreamiles=dreamiles-?,total_converted=total_converted+?,updated_at=datetime('now') WHERE member_id=?`).bind(amount,amount,memberId),
+          c.env.DB.prepare(`INSERT INTO wallets (id,member_id,balance,total_earned,total_withdrawn) VALUES (lower(hex(randomblob(16))),?,0,0,0) ON CONFLICT(member_id) DO NOTHING`).bind(memberId),
+          c.env.DB.prepare(`UPDATE wallets SET balance=balance+?,total_earned=total_earned+?,updated_at=datetime('now') WHERE member_id=?`).bind(amount,amount,memberId),
+          c.env.DB.prepare(`UPDATE members SET wallet_balance=wallet_balance+?,updated_at=datetime('now') WHERE id=?`).bind(amount,memberId),
+          c.env.DB.prepare(`INSERT INTO dreamiles_transactions (id,member_id,type,dreamiles,usd_amount,description,status,idempotency_key) VALUES (?,?,'conversion',?,?,'[Admin] Conversion Dreamiles','completed',?)`).bind(txId,memberId,-amount,amount,`ln_conversion_${txId}`),
+          c.env.DB.prepare(`INSERT INTO wallet_transactions (id,member_id,wallet_type,transaction_type,amount,balance_before,balance_after,description,reference_id,created_at)
+            SELECT lower(hex(randomblob(16))),?,'principal','dreamiles_conversion',?,balance-?,balance,?, ?, ? FROM wallets WHERE member_id=?`).bind(memberId,amount,amount,`[Admin] Conversion Dreamiles → $ : ${description}`,txId,mauritiusNow,memberId)
+        ])
+      } catch { return c.json({ error: 'Conversion annulée : solde modifié ou écriture non confirmée' }, 409) }
     } else {
       return c.json({ error: 'Opération invalide pour Luxia' }, 400)
     }
@@ -4969,9 +5832,10 @@ admin.get('/members/:id/rank-diagnosis', requirePermission('members.view'), asyn
     `SELECT * FROM rank_config ORDER BY rank_order ASC`
   ).all()
 
-  // Directs dédupliqués avec leur meilleur package validé.
-  // Le seuil de qualification est lu depuis rank_config.min_monthly_package_value pour chaque rang.
-  // Aucune valeur de prix n'est hardcodée — tout vient du catalogue packages et de rank_config.
+  // Même sélection explicite de packages que le moteur de titre.
+  const eligibleByRank = await getQualifiedDirectIdsByRank(db, memberId)
+  const selectedPackages = await db.prepare(`SELECT ep.rank_name,ep.package_id,p.name
+    FROM rank_eligible_packages ep JOIN packages p ON p.id=ep.package_id`).all()
   const directsRaw = await db.prepare(
     `SELECT m.id, m.unique_id, m.first_name, m.last_name, m.member_status, m.license_active,
             MAX(COALESCE(p.price_usd, 0))  as max_price_usd,
@@ -5019,16 +5883,8 @@ admin.get('/members/:id/rank-diagnosis', requirePermission('members.view'), asyn
     const bvOk = ml >= rank.min_bv_leg
     const bvMissing = Math.max(0, rank.min_bv_leg - ml)
 
-    // Seuil lu depuis rank_config.min_monthly_package_value (100% configurable admin)
-    // Règle unique : max_price_usd du direct >= seuil configuré
-    // Si seuil = 0 → fallback : tout package avec bv_value > 0 suffit
-    // Aucun type de package (Pinnacle, Production…) n'intervient dans la logique.
-    const rankPriceThreshold: number = rank.min_monthly_package_value ?? 0
-    const qualifiedDirects = directs.filter(d =>
-      rankPriceThreshold > 0
-        ? d.max_price_usd >= rankPriceThreshold  // seuil configuré admin
-        : d.has_bv_package                        // fallback : tout package avec BV
-    )
+    const qualifiedIds = eligibleByRank.get(rank.rank_name) || new Set<string>()
+    const qualifiedDirects = directs.filter(d => qualifiedIds.has(d.id))
     const directsOk = qualifiedDirects.length >= rank.min_directs
     const directsMissing = Math.max(0, rank.min_directs - qualifiedDirects.length)
 
@@ -5046,7 +5902,9 @@ admin.get('/members/:id/rank-diagnosis', requirePermission('members.view'), asyn
         actual: qualifiedDirects.length,
         ok: directsOk,
         missing: directsMissing,
-        required_min_value: rankPriceThreshold,
+        required_min_value: null,
+        eligible_packages: (selectedPackages.results as any[])
+          .filter(row => row.rank_name === rank.rank_name),
         qualified_list: qualifiedDirects
       }
     }
@@ -5072,7 +5930,7 @@ admin.get('/members/:id/rank-diagnosis', requirePermission('members.view'), asyn
       personal_bv_monthly: member.personal_bv_monthly || 0,
       personal_bv_total: member.personal_bv_total || 0,
     },
-    directs_qualified: directs,
+    directs_qualified: nextRank?.directs.qualified_list || [],
     directs_count: directs.length,
     blockers,
     next_rank: nextRank || null,
@@ -5716,7 +6574,7 @@ admin.get('/members/:id/report', requirePermission('reports.view'), async (c) =>
 
     // Toutes les licences
     db.prepare(
-      `SELECT * FROM finstrategia_licenses WHERE member_id=? ORDER BY created_at DESC`
+      `SELECT * FROM reportable_finstrategia_licenses WHERE member_id=? ORDER BY created_at DESC`
     ).bind(id).all(),
 
     // Tous les packages achetés
@@ -6005,11 +6863,11 @@ admin.get('/reports/executive-summary', requirePermission('reports.view'), async
     walletsStats,
   ] = await Promise.all([
     // Membres — globaux
-    db.prepare(`SELECT COUNT(*) as cnt FROM members`).first() as any,
-    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE created_at BETWEEN ? AND ?`).bind(start, end).first() as any,
-    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE license_active=1`).first() as any,
-    db.prepare(`SELECT current_rank, COUNT(*) as cnt FROM members GROUP BY current_rank ORDER BY cnt DESC LIMIT 8`).all(),
-    db.prepare(`SELECT member_status, COUNT(*) as cnt FROM members GROUP BY member_status`).all(),
+    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'`).first() as any,
+    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND created_at BETWEEN ? AND ?`).bind(start, end).first() as any,
+    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND license_active=1`).first() as any,
+    db.prepare(`SELECT current_rank, COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' GROUP BY current_rank ORDER BY cnt DESC LIMIT 8`).all(),
+    db.prepare(`SELECT member_status, COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' GROUP BY member_status`).all(),
 
     // Ventes — ALL TIME (status=validated)
     db.prepare(`SELECT COALESCE(SUM(amount_usd),0) as total, COUNT(*) as cnt FROM package_orders WHERE status='validated'`).first() as any,
@@ -6048,11 +6906,11 @@ admin.get('/reports/executive-summary', requirePermission('reports.view'), async
     db.prepare(`SELECT COUNT(*) as cnt FROM support_tickets`).first() as any,
 
     // Licences
-    db.prepare(`SELECT COUNT(*) as cnt FROM finstrategia_licenses WHERE status='active' AND expires_at BETWEEN datetime('now') AND datetime('now','+30 days')`).first() as any,
-    db.prepare(`SELECT COUNT(*) as cnt FROM finstrategia_licenses WHERE status='active'`).first() as any,
+    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE license_active=1 AND datetime(license_expires_at) BETWEEN datetime('now') AND datetime('now','+30 days')`).first() as any,
+    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE license_active=1`).first() as any,
 
     // Holding tank
-    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE in_holding_tank=1`).first() as any,
+    db.prepare(`SELECT COUNT(*) as cnt FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND in_holding_tank=1`).first() as any,
 
     // Wallets
     db.prepare(`SELECT COALESCE(SUM(balance),0) as balance, COALESCE(SUM(total_earned),0) as earned, COUNT(*) as cnt FROM wallets`).first() as any,
@@ -6401,7 +7259,8 @@ admin.get('/reports/members-growth', requirePermission('reports.view'), async (c
               SUM(CASE WHEN license_active=1 THEN 1 ELSE 0 END) as with_license,
               SUM(CASE WHEN package_purchased=1 THEN 1 ELSE 0 END) as with_package,
               SUM(CASE WHEN activation_done=1 THEN 1 ELSE 0 END) as activated
-       FROM members`
+       FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'`
     ).first() as any,
 
     // Nouveaux membres sur la période
@@ -6409,49 +7268,62 @@ admin.get('/reports/members-growth', requirePermission('reports.view'), async (c
       `SELECT COUNT(*) as total,
               SUM(CASE WHEN license_active=1 THEN 1 ELSE 0 END) as with_license,
               SUM(CASE WHEN package_purchased=1 THEN 1 ELSE 0 END) as with_package
-       FROM members WHERE created_at BETWEEN ? AND ?`
+       FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+         AND created_at BETWEEN ? AND ?`
     ).bind(start, end).first() as any,
 
     db.prepare(
       `SELECT member_status, COUNT(*) as count
-       FROM members GROUP BY member_status`
+       FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+       GROUP BY member_status`
     ).all(),
 
     db.prepare(
       `SELECT country, COUNT(*) as count
-       FROM members WHERE country IS NOT NULL
+       FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND country IS NOT NULL
        GROUP BY country ORDER BY count DESC LIMIT 20`
     ).all(),
 
     db.prepare(
       `SELECT current_rank, COUNT(*) as count
-       FROM members GROUP BY current_rank ORDER BY count DESC`
+       FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+       GROUP BY current_rank ORDER BY count DESC`
     ).all(),
 
     db.prepare(
-      `SELECT COUNT(*) as cnt FROM members WHERE in_holding_tank=1`
+      `SELECT COUNT(*) as cnt FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%' AND in_holding_tank=1`
     ).first() as any,
 
     db.prepare(
       `SELECT strftime('%Y-%m', created_at) as month, COUNT(*) as new_members
-       FROM members GROUP BY month ORDER BY month DESC LIMIT 14`
+       FROM members WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+       GROUP BY month ORDER BY month DESC LIMIT 14`
     ).all(),
 
     db.prepare(
-      `SELECT kyc_status, COUNT(*) as count FROM members GROUP BY kyc_status`
+      `SELECT kyc_status, COUNT(*) as count FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+       GROUP BY kyc_status`
     ).all(),
 
     db.prepare(
       `SELECT COUNT(*) as total,
               SUM(CASE WHEN activation_done=1 THEN 1 ELSE 0 END) as activated
-       FROM members WHERE created_at BETWEEN ? AND ?`
+       FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+         AND created_at BETWEEN ? AND ?`
     ).bind(start, end).first() as any,
 
     db.prepare(
       `SELECT sp.first_name, sp.last_name, sp.unique_id, sp.current_rank,
               COUNT(*) as recruits
        FROM members m JOIN members sp ON sp.id=m.sponsor_id
-       WHERE m.created_at BETWEEN ? AND ?
+       WHERE COALESCE(m.unique_id,'') NOT LIKE 'DELETED-%'
+         AND COALESCE(sp.unique_id,'') NOT LIKE 'DELETED-%'
+         AND m.created_at BETWEEN ? AND ?
        GROUP BY m.sponsor_id ORDER BY recruits DESC LIMIT 10`
     ).bind(start, end).all(),
   ])
@@ -6507,7 +7379,9 @@ admin.get('/reports/members-monthly', requirePermission('reports.view'), async (
               SUM(CASE WHEN license_active=1 THEN 1 ELSE 0 END) as with_license,
               SUM(CASE WHEN package_purchased=1 THEN 1 ELSE 0 END) as with_package,
               SUM(CASE WHEN kyc_status='verified' THEN 1 ELSE 0 END) as kyc_verified
-       FROM members WHERE created_at BETWEEN ? AND ?`
+       FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+         AND created_at BETWEEN ? AND ?`
     ).bind(start, end).first() as any,
 
     db.prepare(
@@ -6517,7 +7391,8 @@ admin.get('/reports/members-monthly', requirePermission('reports.view'), async (
               sp.first_name||' '||sp.last_name as sponsor_name, sp.unique_id as sponsor_unique_id
        FROM members m
        LEFT JOIN members sp ON sp.id = m.sponsor_id
-       WHERE m.created_at BETWEEN ? AND ?
+       WHERE COALESCE(m.unique_id,'') NOT LIKE 'DELETED-%'
+         AND m.created_at BETWEEN ? AND ?
        ORDER BY m.created_at DESC
        LIMIT ? OFFSET ?`
     ).bind(start, end, pp, offset).all(),
@@ -6528,11 +7403,14 @@ admin.get('/reports/members-monthly', requirePermission('reports.view'), async (
               SUM(CASE WHEN license_active=1 THEN 1 ELSE 0 END) as with_license,
               SUM(CASE WHEN member_status='AMI' THEN 1 ELSE 0 END) as ami
        FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
        GROUP BY month ORDER BY month DESC LIMIT 24`
     ).all(),
 
     db.prepare(
-      `SELECT COUNT(*) as cnt FROM members WHERE created_at BETWEEN ? AND ?`
+      `SELECT COUNT(*) as cnt FROM members
+       WHERE COALESCE(unique_id,'') NOT LIKE 'DELETED-%'
+         AND created_at BETWEEN ? AND ?`
     ).bind(start, end).first() as any,
   ])
 
@@ -6712,6 +7590,11 @@ admin.get('/reports/bv', requirePermission('reports.view'), async (c) => {
     ).first() as any,
   ])
 
+  const root = await db.prepare(`SELECT id FROM members WHERE unique_id='ROOT'`).first() as any
+  const currentPeriod = getMauritiusDateStr().substring(0,7)
+  const networkMonth = root && currentPeriod >= '2026-10'
+    ? await getPeriodLegBV(db, root.id, currentPeriod) : null
+
   return c.json({
     generated_at: new Date().toISOString(),
     period, label,
@@ -6733,8 +7616,8 @@ admin.get('/reports/bv', requirePermission('reports.view'), async (c) => {
     monthly_trend:  (monthly as any).results          || [],
     network_balance: {
       // Jambes gauche/droite du réseau = valeur de l'utero 1 (Willy LAGARRIGUE)
-      left_monthly:    networkBalance?.left_monthly  || 0,
-      right_monthly:   networkBalance?.right_monthly || 0,
+      left_monthly:    networkMonth?.left ?? networkBalance?.left_monthly ?? 0,
+      right_monthly:   networkMonth?.right ?? networkBalance?.right_monthly ?? 0,
       left_total:      networkBalance?.left_total    || 0,
       right_total:     networkBalance?.right_total   || 0,
       root_member:     networkBalance ? `${networkBalance.first_name} ${networkBalance.last_name} (${networkBalance.unique_id})` : '',
@@ -6846,43 +7729,43 @@ admin.get('/reports/licenses', requirePermission('reports.view'), async (c) => {
         SUM(CASE WHEN status='pending' OR status='proof_submitted' THEN 1 ELSE 0 END) as pending,
         SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END) as rejected,
         COUNT(*) as total
-       FROM finstrategia_licenses`
+       FROM reportable_finstrategia_licenses`
     ).first() as any,
 
     db.prepare(
       `SELECT COUNT(*) as count, SUM(price_usd) as revenue
-       FROM finstrategia_licenses WHERE status='active' AND validated_at BETWEEN ? AND ?`
+       FROM reportable_finstrategia_licenses WHERE status='active' AND validated_at BETWEEN ? AND ?`
     ).bind(start, end).first() as any,
 
     db.prepare(
       `SELECT status, COUNT(*) as count, SUM(price_usd) as revenue
-       FROM finstrategia_licenses WHERE created_at BETWEEN ? AND ?
+       FROM reportable_finstrategia_licenses WHERE created_at BETWEEN ? AND ?
        GROUP BY status`
     ).bind(start, end).all(),
 
     db.prepare(
-      `SELECT COUNT(*) as cnt FROM finstrategia_licenses
+      `SELECT COUNT(*) as cnt FROM reportable_finstrategia_licenses
        WHERE status='active' AND expires_at BETWEEN datetime('now') AND datetime('now','+30 days')`
     ).first() as any,
 
     db.prepare(
-      `SELECT COUNT(*) as cnt FROM finstrategia_licenses
+      `SELECT COUNT(*) as cnt FROM reportable_finstrategia_licenses
        WHERE status='active' AND expires_at BETWEEN datetime('now') AND datetime('now','+7 days')`
     ).first() as any,
 
     db.prepare(
       `SELECT SUM(price_usd) as total, COUNT(*) as count
-       FROM finstrategia_licenses WHERE status='active'`
+       FROM reportable_finstrategia_licenses WHERE status='active'`
     ).first() as any,
 
     db.prepare(
       `SELECT AVG((julianday(validated_at) - julianday(created_at)) * 24) as avg_hours
-       FROM finstrategia_licenses WHERE status='active' AND validated_at BETWEEN ? AND ?`
+       FROM reportable_finstrategia_licenses WHERE status='active' AND validated_at BETWEEN ? AND ?`
     ).bind(start, end).first() as any,
 
     db.prepare(
       `SELECT fl.*, m.first_name, m.last_name, m.unique_id, m.current_rank
-       FROM finstrategia_licenses fl JOIN members m ON m.id=fl.member_id
+       FROM reportable_finstrategia_licenses fl JOIN members m ON m.id=fl.member_id
        WHERE fl.created_at BETWEEN ? AND ?
        ORDER BY fl.created_at DESC LIMIT 30`
     ).bind(start, end).all(),
@@ -7672,13 +8555,13 @@ admin.get('/reports/pnl', requirePermission('reports.view'), async (c) => {
     // Licences — ALL TIME
     db.prepare(
       `SELECT COALESCE(SUM(price_usd),0) as total, COUNT(*) as count
-       FROM finstrategia_licenses WHERE status='active'`
+       FROM reportable_finstrategia_licenses WHERE status='active'`
     ).first() as any,
 
     // Licences — période
     db.prepare(
       `SELECT COALESCE(SUM(price_usd),0) as total, COUNT(*) as count
-       FROM finstrategia_licenses WHERE status='active' AND validated_at BETWEEN ? AND ?`
+       FROM reportable_finstrategia_licenses WHERE status='active' AND validated_at BETWEEN ? AND ?`
     ).bind(start, end).first() as any,
 
     db.prepare(
@@ -7751,7 +8634,7 @@ admin.get('/reports/dreamiles', requirePermission('reports.view'), async (c) => 
   const db  = c.env.DB
   const { start, end, label } = periodBounds(period, date || '')
 
-  const [stock, periodActivity, topHolders, trend, byType] = await Promise.all([
+  const [stock, periodActivity, topHolders, trend, byType, syncCounts, deliveryConfig] = await Promise.all([
     db.prepare(
       `SELECT COALESCE(SUM(dreamiles),0) as available,
               COALESCE(SUM(total_earned),0) as total_earned,
@@ -7788,6 +8671,8 @@ admin.get('/reports/dreamiles', requirePermission('reports.view'), async (c) => 
        FROM dreamiles_transactions
        GROUP BY type ORDER BY total DESC`
     ).all(),
+    db.prepare(`SELECT status,COUNT(*) AS count FROM luxia_sync_outbox GROUP BY status`).all(),
+    db.prepare(`SELECT value FROM system_config WHERE key='luxia_sync_delivery_enabled'`).first() as any,
   ])
 
   const earned    = stock?.total_earned    || 0
@@ -7800,6 +8685,7 @@ admin.get('/reports/dreamiles', requirePermission('reports.view'), async (c) => 
     top_holders: (topHolders as any).results || [],
     monthly_trend: (trend as any).results || [],
     by_type: (byType as any).results || [],
+    luxia_sync: { delivery_enabled: deliveryConfig?.value === '1', counts: (syncCounts as any).results || [] },
   })
 })
 
@@ -7929,7 +8815,7 @@ admin.get('/reports/cash-flow', requirePermission('reports.view'), async (c) => 
     db.prepare(
       `SELECT
         (SELECT COALESCE(SUM(amount_usd),0) FROM package_orders WHERE status='validated') as packages,
-        (SELECT COALESCE(SUM(price_usd),0)  FROM finstrategia_licenses WHERE status='active') as licenses,
+        (SELECT COALESCE(SUM(price_usd),0)  FROM reportable_finstrategia_licenses WHERE status='active') as licenses,
         (SELECT COALESCE(SUM(fee),0)         FROM withdrawals WHERE status='completed') as wd_fees`
     ).first() as any,
 
@@ -7937,7 +8823,7 @@ admin.get('/reports/cash-flow', requirePermission('reports.view'), async (c) => 
     db.prepare(
       `SELECT
         (SELECT COALESCE(SUM(amount_usd),0) FROM package_orders WHERE status='validated' AND validated_at BETWEEN ? AND ?) as packages,
-        (SELECT COALESCE(SUM(price_usd),0)  FROM finstrategia_licenses WHERE status='active' AND validated_at BETWEEN ? AND ?) as licenses,
+        (SELECT COALESCE(SUM(price_usd),0)  FROM reportable_finstrategia_licenses WHERE status='active' AND validated_at BETWEEN ? AND ?) as licenses,
         (SELECT COALESCE(SUM(fee),0)         FROM withdrawals WHERE status='completed' AND confirmed_at BETWEEN ? AND ?) as wd_fees`
     ).bind(start, end, start, end, start, end).first() as any,
 
@@ -7996,7 +8882,670 @@ admin.get('/reports/cash-flow', requirePermission('reports.view'), async (c) => 
 })
 
 // ══════════════════════════════════════════════════════════════
+// RAPPORTS PAR MEMBRE — Journal BV & Commissions
+// ══════════════════════════════════════════════════════════════
+
+// GET /api/admin/reports/member-bv-journal
+// Journal BV d'un membre : toute sa downline binaire complète (G+D) avec BV réels apportés
+// ─────────────────────────────────────────────────────────────────────────────────────────
+// RÈGLES MÉTIER CRITIQUES :
+//   bv_type = 'personal_purchase'       → achat réel du membre → COMPTER pour bv_contributed
+//   bv_type = 'propagated'              → copie comptable remontant l'arbre → NE PAS COMPTER
+//   bv_type = 'fast_start_contribution' → contribution Fast Start réelle → COMPTER
+//   bv_type = 'binary_bv'              → calcul binaire interne → NE PAS COMPTER
+// ─────────────────────────────────────────────────────────────────────────────────────────
+// Query params : member_id, period (YYYY-MM, optionnel pour filtrer), side (all|left|right)
+admin.get('/reports/member-bv-journal', requirePermission('reports.view'), async (c) => {
+  const db = c.env.DB
+  const { member_id, period, side = 'all' } = c.req.query()
+  if (!member_id) return c.json({ error: 'member_id requis' }, 400)
+
+  // ── 1. Récupérer le membre pivot ────────────────────────────────────────────
+  const pivot = await db.prepare(
+    `SELECT id, unique_id, first_name, last_name, email,
+            left_bv_total, right_bv_total, left_bv_monthly, right_bv_monthly,
+            binary_parent_id, binary_position
+     FROM members WHERE id = ?`
+  ).bind(member_id).first() as any
+  if (!pivot) return c.json({ error: 'Membre introuvable' }, 404)
+
+  // ── 2. CTE récursive SANS limite de profondeur ──────────────────────────────
+  // binary_position en DB = 'L' / 'R' (PAS 'left'/'right')
+  // On descend tout l'arbre — pas de WHERE depth < N pour ne rater aucun membre
+  // GROUP BY m.id garantit l'unicité : si un membre réapparaît dans la CTE
+  // (cas de cycles détectés par SQLite), on ne le garde qu'une fois au depth minimal
+  const downlineRows = await db.prepare(`
+    WITH RECURSIVE downline(id, depth, side_from_pivot) AS (
+      -- Niveau 1 gauche
+      SELECT id, 1, 'left'  FROM members WHERE binary_parent_id = ? AND binary_position = 'L'
+      UNION ALL
+      -- Niveau 1 droite
+      SELECT id, 1, 'right' FROM members WHERE binary_parent_id = ? AND binary_position = 'R'
+      UNION ALL
+      -- Niveaux suivants (pas de limite de profondeur)
+      SELECT m.id, d.depth + 1, d.side_from_pivot
+      FROM members m
+      JOIN downline d ON m.binary_parent_id = d.id
+    )
+    SELECT
+      m.id,
+      m.unique_id,
+      m.first_name,
+      m.last_name,
+      m.email,
+      m.member_status,
+      m.current_rank,
+      m.binary_position,
+      m.binary_parent_id,
+      MIN(d.depth)          AS depth,
+      d.side_from_pivot,
+      m.created_at          AS member_since,
+      (SELECT p.name
+       FROM package_orders po
+       JOIN packages p ON p.id = po.package_id
+       WHERE po.member_id = m.id
+         AND po.status = 'validated'
+         AND p.slug != 'licence'
+       ORDER BY po.created_at DESC LIMIT 1) AS package_name,
+      (SELECT 1 FROM admin_audit_log aal
+       WHERE aal.member_id = m.id
+         AND aal.action LIKE '%move%'
+       LIMIT 1) AS was_transferred
+    FROM downline d
+    JOIN members m ON m.id = d.id
+    GROUP BY m.id
+    ORDER BY d.side_from_pivot, MIN(d.depth), m.first_name
+  `).bind(member_id, member_id).all()
+
+  const downline = (downlineRows.results || []) as any[]
+
+  // ── 3. Filtrer par jambe si demandé ────────────────────────────────────────
+  const filteredDownline = side === 'all'
+    ? downline
+    : downline.filter((r: any) => r.side_from_pivot === side)
+
+  // ── 4. BV réels par membre — UNIQUEMENT personal_purchase + fast_start_contribution
+  //       On NE compte PAS 'propagated' ni 'binary_bv' car ce sont des écritures
+  //       comptables internes qui copient le BV vers les ancêtres → sinon ×100 gonflé
+  // ────────────────────────────────────────────────────────────────────────────
+  const allSourceIds = [member_id, ...filteredDownline.map((r: any) => r.id)]
+  // Déduplique (au cas où)
+  const uniqueSourceIds = [...new Set(allSourceIds)]
+
+  // Agréger en une seule passe SQL par chunk pour éviter les requêtes N+1
+  // bv_contributed = SUM des achats réels uniquement
+  // bv_logs_count  = nombre de logs d'achats réels uniquement (pas les propagations)
+  const bvByMember: Record<string, {
+    bv_contributed: number
+    bv_logs_count: number
+    periods: Set<string>
+  }> = {}
+
+  const chunkSize = 100
+  for (let i = 0; i < uniqueSourceIds.length; i += chunkSize) {
+    const chunk = uniqueSourceIds.slice(i, i + chunkSize)
+    const placeholders = chunk.map(() => '?').join(',')
+    // Requête d'agrégat : group by source_member_id + period
+    let aggSql = `
+      SELECT
+        bl.source_member_id,
+        bl.period,
+        COALESCE(SUM(bl.bv_amount), 0) AS period_bv,
+        COUNT(*)                        AS period_count
+      FROM bv_logs bl
+      WHERE bl.source_member_id IN (${placeholders})
+        AND bl.bv_type IN ('personal_purchase', 'fast_start_contribution')
+    `
+    const aggParams: any[] = [...chunk]
+    if (period) {
+      aggSql += ` AND bl.period = ?`
+      aggParams.push(period)
+    }
+    aggSql += ` GROUP BY bl.source_member_id, bl.period`
+    const aggRows = await db.prepare(aggSql).bind(...aggParams).all()
+    for (const row of (aggRows.results || []) as any[]) {
+      const key = row.source_member_id
+      if (!bvByMember[key]) bvByMember[key] = { bv_contributed: 0, bv_logs_count: 0, periods: new Set() }
+      bvByMember[key].bv_contributed += Number(row.period_bv) || 0
+      bvByMember[key].bv_logs_count  += Number(row.period_count) || 0
+      if (row.period) bvByMember[key].periods.add(row.period)
+    }
+  }
+
+  // ── 5. Logs BV détaillés (tous types pour analyse) ─────────────────────────
+  //    On garde tous les types ici pour que le support voie l'historique complet,
+  //    mais on signale clairement le type (personal_purchase vs propagated).
+  //    Limité à 5000 lignes pour éviter les timeouts.
+  let bvLogsRows: any[] = []
+  for (let i = 0; i < uniqueSourceIds.length; i += chunkSize) {
+    const chunk = uniqueSourceIds.slice(i, i + chunkSize)
+    const placeholders = chunk.map(() => '?').join(',')
+    let logSql = `
+      SELECT
+        bl.id,
+        bl.member_id,
+        bl.source_member_id,
+        bl.bv_amount,
+        bl.bv_type,
+        bl.period,
+        bl.created_at,
+        sm.unique_id   AS source_unique_id,
+        sm.first_name  AS source_first_name,
+        sm.last_name   AS source_last_name
+      FROM bv_logs bl
+      LEFT JOIN members sm ON sm.id = bl.source_member_id
+      WHERE bl.source_member_id IN (${placeholders})
+        AND bl.bv_type IN ('personal_purchase', 'fast_start_contribution')
+    `
+    const logParams: any[] = [...chunk]
+    if (period) {
+      logSql += ` AND bl.period = ?`
+      logParams.push(period)
+    }
+    logSql += ` ORDER BY bl.created_at DESC LIMIT 5000`
+    const rows = await db.prepare(logSql).bind(...logParams).all()
+    bvLogsRows = bvLogsRows.concat(rows.results || [])
+  }
+
+  // ── 6. BV réel du pivot (personal_purchase + fast_start uniquement) ─────────
+  let pivotBvQuery: string
+  const pivotBvParams: any[] = [member_id]
+  if (period) {
+    pivotBvQuery = `SELECT COALESCE(SUM(bv_amount),0) AS total FROM bv_logs
+                    WHERE source_member_id = ?
+                      AND bv_type IN ('personal_purchase', 'fast_start_contribution')
+                      AND period = ?`
+    pivotBvParams.push(period)
+  } else {
+    pivotBvQuery = `SELECT COALESCE(SUM(bv_amount),0) AS total FROM bv_logs
+                    WHERE source_member_id = ?
+                      AND bv_type IN ('personal_purchase', 'fast_start_contribution')`
+  }
+  const pivotBvRow = await db.prepare(pivotBvQuery).bind(...pivotBvParams).first() as any
+
+  // ── 7. Résumés jambes ──────────────────────────────────────────────────────
+  const leftMembers  = downline.filter(r => r.side_from_pivot === 'left')
+  const rightMembers = downline.filter(r => r.side_from_pivot === 'right')
+
+  // BV total jambe gauche / droite (achats réels de tous les membres de chaque jambe)
+  const leftBvTotal  = leftMembers.reduce((s, m) => s + (bvByMember[m.id]?.bv_contributed || 0), 0)
+  const rightBvTotal = rightMembers.reduce((s, m) => s + (bvByMember[m.id]?.bv_contributed || 0), 0)
+
+  return c.json({
+    generated_at: new Date().toISOString(),
+    period: period || 'all-time',
+    side,
+    pivot: {
+      id:               pivot.id,
+      unique_id:        pivot.unique_id,
+      name:             `${pivot.first_name} ${pivot.last_name}`,
+      email:            pivot.email,
+      left_bv_total:    pivot.left_bv_total,
+      right_bv_total:   pivot.right_bv_total,
+      left_bv_monthly:  pivot.left_bv_monthly,
+      right_bv_monthly: pivot.right_bv_monthly,
+      // BV personnel réel du pivot (achats réels uniquement, sans propagations)
+      personal_bv:      Number(pivotBvRow?.total) || 0,
+    },
+    summary: {
+      total_downline:     filteredDownline.length,
+      left_count:         leftMembers.length,
+      right_count:        rightMembers.length,
+      transferred_count:  filteredDownline.filter(r => r.was_transferred).length,
+      left_bv_real:       leftBvTotal,
+      right_bv_real:      rightBvTotal,
+    },
+    downline: filteredDownline.map((m: any) => ({
+      id:               m.id,
+      unique_id:        m.unique_id,
+      name:             `${m.first_name} ${m.last_name}`,
+      email:            m.email,
+      side:             m.side_from_pivot,
+      depth:            m.depth,
+      member_status:    m.member_status,
+      current_rank:     m.current_rank,
+      binary_position:  m.binary_position,
+      package_name:     m.package_name || '',
+      member_since:     m.member_since,
+      was_transferred:  !!m.was_transferred,
+      // bv_contributed = UNIQUEMENT achats réels (personal_purchase + fast_start)
+      // JAMAIS les propagations comptables
+      bv_contributed:   bvByMember[m.id]?.bv_contributed || 0,
+      bv_logs_count:    bvByMember[m.id]?.bv_logs_count  || 0,
+      bv_periods:       bvByMember[m.id]
+        ? Array.from(bvByMember[m.id].periods).sort().join(', ')
+        : '',
+    })),
+    bv_logs: bvLogsRows.map((l: any) => ({
+      id:                 l.id,
+      source_member_id:  l.source_member_id,
+      source_unique_id:  l.source_unique_id,
+      source_name:       `${l.source_first_name || ''} ${l.source_last_name || ''}`.trim(),
+      recipient_member_id: l.member_id,
+      bv_amount:         l.bv_amount,
+      bv_type:           l.bv_type,
+      period:            l.period,
+      created_at:        l.created_at,
+    })),
+  })
+})
+
+// GET /api/admin/reports/member-commissions
+// Toutes les commissions reçues par un membre, filtrables par période
+// Query params : member_id, period_from (YYYY-MM), period_to (YYYY-MM)
+admin.get('/reports/member-commissions', requirePermission('reports.view'), async (c) => {
+  const db = c.env.DB
+  const { member_id, period_from, period_to } = c.req.query()
+  if (!member_id) return c.json({ error: 'member_id requis' }, 400)
+
+  // Récupérer le membre
+  const member = await db.prepare(
+    `SELECT id, unique_id, first_name, last_name, email, current_rank, member_status
+     FROM members WHERE id = ?`
+  ).bind(member_id).first() as any
+  if (!member) return c.json({ error: 'Membre introuvable' }, 404)
+
+  // Construire la requête commissions avec filtres période
+  let commSql = `SELECT c.id, c.type, c.amount, c.description, c.period,
+                        c.source_member_id, c.rank_at_time, c.status,
+                        c.paid_at, c.created_at, c.reference_order_id,
+                        sm.unique_id as source_unique_id,
+                        sm.first_name as source_first_name,
+                        sm.last_name as source_last_name,
+                        sm.email as source_email
+                 FROM commissions c
+                 LEFT JOIN members sm ON sm.id = c.source_member_id
+                 WHERE c.member_id = ?`
+  const params: any[] = [member_id]
+
+  if (period_from) { commSql += ` AND c.period >= ?`; params.push(period_from) }
+  if (period_to)   { commSql += ` AND c.period <= ?`; params.push(period_to) }
+
+  commSql += ` ORDER BY c.created_at DESC`
+
+  const commRows = await db.prepare(commSql).bind(...params).all()
+  const commissions = (commRows.results || []) as any[]
+
+  // Agrégats par type
+  const byType: Record<string, { count: number; total: number }> = {}
+  let totalAll = 0
+  let totalPaid = 0
+  let totalPending = 0
+
+  for (const c of commissions) {
+    const t = c.type || 'unknown'
+    if (!byType[t]) byType[t] = { count: 0, total: 0 }
+    byType[t].count += 1
+    byType[t].total += Number(c.amount) || 0
+    totalAll += Number(c.amount) || 0
+    if (c.status === 'paid') totalPaid += Number(c.amount) || 0
+    else totalPending += Number(c.amount) || 0
+  }
+
+  // Agrégats par période
+  const byPeriod: Record<string, number> = {}
+  for (const c of commissions) {
+    const p = c.period || 'unknown'
+    byPeriod[p] = (byPeriod[p] || 0) + (Number(c.amount) || 0)
+  }
+  const periodTrend = Object.entries(byPeriod)
+    .map(([period, total]) => ({ period, total }))
+    .sort((a, b) => a.period.localeCompare(b.period))
+
+  return c.json({
+    generated_at: new Date().toISOString(),
+    period_from: period_from || null,
+    period_to: period_to || null,
+    member: {
+      id: member.id,
+      unique_id: member.unique_id,
+      name: `${member.first_name} ${member.last_name}`,
+      email: member.email,
+      current_rank: member.current_rank,
+      member_status: member.member_status,
+    },
+    summary: {
+      total_commissions: commissions.length,
+      total_amount: totalAll,
+      total_paid: totalPaid,
+      total_pending: totalPending,
+    },
+    by_type: Object.entries(byType).map(([type, s]) => ({ type, count: s.count, total: s.total })),
+    period_trend: periodTrend,
+    commissions: commissions.map((c: any) => ({
+      id: c.id,
+      type: c.type,
+      amount: c.amount,
+      description: c.description,
+      period: c.period,
+      status: c.status,
+      rank_at_time: c.rank_at_time,
+      paid_at: c.paid_at,
+      created_at: c.created_at,
+      reference_order_id: c.reference_order_id,
+      source_member_id: c.source_member_id,
+      source_unique_id: c.source_unique_id,
+      source_name: c.source_first_name
+        ? `${c.source_first_name} ${c.source_last_name || ''}`.trim()
+        : null,
+      source_email: c.source_email,
+    })),
+  })
+})
+
+// ══════════════════════════════════════════════════════════════
 // ACCÈS SERVICES PAR PACKAGE
+// ══════════════════════════════════════════════════════════════
+// CRUD SERVICES — catalogue des services Will Be Leader
+// ══════════════════════════════════════════════════════════════
+
+function normalizeEzraVimeoUrl(raw: unknown): string | null {
+  try {
+    const url = new URL(String(raw ?? '').trim())
+    if (url.protocol !== 'https:' || url.username || url.password) return null
+    const host = url.hostname.toLowerCase()
+    const parts = url.pathname.split('/').filter(Boolean)
+    let videoId = ''
+    let hash = url.searchParams.get('h') || ''
+    if (host === 'vimeo.com' || host === 'www.vimeo.com') {
+      videoId = parts[0] || ''
+      if (!hash && /^[a-zA-Z0-9]+$/.test(parts[1] || '')) hash = parts[1]
+    } else if (host === 'player.vimeo.com') {
+      if (parts[0] === 'video') videoId = parts[1] || ''
+    }
+    if (!/^\d+$/.test(videoId)) return null
+    return `https://player.vimeo.com/video/${videoId}${hash && /^[a-zA-Z0-9]+$/.test(hash) ? `?h=${hash}` : ''}`
+  } catch {
+    return null
+  }
+}
+
+function adminEzraTutorialSlots(value: unknown): Array<{ title: string, url: string }> {
+  let parsed: any[] = []
+  try { parsed = JSON.parse(String(value || '[]')) } catch { parsed = [] }
+  return Array.from({ length: 3 }, (_, index) => {
+    const item = parsed[index] || {}
+    const url = normalizeEzraVimeoUrl(item.url) || ''
+    return {
+      title: String(item.title || `Tutoriel ${index + 1}`).trim().slice(0, 120),
+      url,
+    }
+  })
+}
+
+// GET /admin/services — liste tous les services et les tutoriels EZRA
+admin.get('/services', requirePermission('packages.view'), async (c) => {
+  const [rows, tutorialsRow] = await Promise.all([
+    c.env.DB.prepare(`
+      SELECT id, name, slug, description, url, logo_url, logo_data_uri,
+             status, display_order, category, bg_color, text_color,
+             created_at, updated_at
+      FROM services
+      ORDER BY display_order ASC, name ASC
+    `).all(),
+    c.env.DB.prepare(
+      `SELECT value FROM system_config WHERE key='ezra_tutorial_videos'`
+    ).first<{ value: string }>(),
+  ])
+  return c.json({
+    success: true,
+    services: rows.results || [],
+    ezra_tutorials: adminEzraTutorialSlots(tutorialsRow?.value),
+  })
+})
+
+// PATCH /admin/services/ezra-tutorials — configure exactement trois emplacements Vimeo
+admin.patch('/services/ezra-tutorials', requirePermission('packages.edit'), async (c) => {
+  const adminId = c.get('adminId' as any) as string
+  const adminEmail = (c.get('adminEmail' as any) as string) || 'admin@system'
+  const body = await c.req.json() as any
+  if (!Array.isArray(body?.videos) || body.videos.length > 3) {
+    return c.json({ error: 'Trois tutoriels Vimeo maximum sont attendus.' }, 400)
+  }
+
+  const videos: Array<{ title: string, url: string }> = []
+  for (let index = 0; index < 3; index++) {
+    const item = body.videos[index] || {}
+    const rawUrl = String(item.url || '').trim()
+    const title = String(item.title || `Tutoriel ${index + 1}`).trim().slice(0, 120)
+    if (!rawUrl) {
+      videos.push({ title: title || `Tutoriel ${index + 1}`, url: '' })
+      continue
+    }
+    const url = normalizeEzraVimeoUrl(rawUrl)
+    if (!url) return c.json({ error: `Vidéo ${index + 1} : lien Vimeo invalide.` }, 400)
+    videos.push({ title: title || `Tutoriel ${index + 1}`, url })
+  }
+
+  const value = JSON.stringify(videos)
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO system_config (key,value,updated_at) VALUES ('ezra_tutorial_videos',?,datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`
+    ).bind(value),
+    c.env.DB.prepare(`
+      INSERT INTO admin_audit_log (id,admin_id,admin_email,action,description,metadata,created_at)
+      VALUES (lower(hex(randomblob(16))),?,?,'ezra_tutorials_update',?,?,datetime('now'))
+    `).bind(adminId, adminEmail, 'Mise à jour des trois tutoriels Vimeo EZRA', value),
+  ])
+  return c.json({ success: true, ezra_tutorials: videos })
+})
+
+// POST /admin/services — créer un nouveau service
+admin.post('/services', requirePermission('packages.edit'), async (c) => {
+  const adminId    = c.get('adminId' as any) as string
+  const adminEmail = (c.get('adminEmail' as any) as string) || 'admin@system'
+  const body       = await c.req.json() as any
+
+  const { name, slug, description = '', url = '', logo_url = '', logo_data_uri = '',
+          status = 'active', display_order = 0, category = 'general',
+          bg_color = '#1A1A26', text_color = '#FFFFFF' } = body
+
+  if (!name?.trim()) return c.json({ error: 'Le nom est requis' }, 400)
+  if (!slug?.trim()) return c.json({ error: 'Le slug est requis' }, 400)
+
+  const validStatuses = ['active', 'coming_soon', 'inactive']
+  if (!validStatuses.includes(status))
+    return c.json({ error: `Statut invalide. Valeurs acceptées : ${validStatuses.join(', ')}` }, 400)
+
+  // Vérifier unicité slug
+  const existing = await c.env.DB.prepare(
+    `SELECT id FROM services WHERE slug = ?`
+  ).bind(slug.trim()).first()
+  if (existing) return c.json({ error: `Le slug "${slug}" est déjà utilisé` }, 409)
+
+  // Insérer le service
+  const result = await c.env.DB.prepare(`
+    INSERT INTO services (name, slug, description, url, logo_url, logo_data_uri,
+                          status, display_order, category, bg_color, text_color,
+                          created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+  `).bind(
+    name.trim(), slug.trim(), description, url, logo_url, logo_data_uri,
+    status, Number(display_order), category, bg_color, text_color
+  ).run()
+
+  const newId = result.meta?.last_row_id
+  if (!newId) return c.json({ error: 'Erreur lors de la création' }, 500)
+
+  // Propager dans package_service_access pour tous les packages non supprimés
+  // (INSERT OR IGNORE = ne touche pas aux entrées existantes)
+  if (status !== 'inactive') {
+    await c.env.DB.prepare(`
+      INSERT OR IGNORE INTO package_service_access (package_id, service_id, is_enabled, updated_at, updated_by)
+      SELECT p.id, ?, 0, datetime('now'), 'system_new_service'
+      FROM packages p
+      WHERE p.deleted_at IS NULL
+    `).bind(newId).run()
+  }
+
+  // Log audit
+  await c.env.DB.prepare(`
+    INSERT INTO admin_audit_log (id, admin_id, admin_email, action, description, metadata, created_at)
+    VALUES (lower(hex(randomblob(16))), ?, ?, 'service_create', ?, ?, datetime('now'))
+  `).bind(
+    adminId, adminEmail,
+    `Création service : ${name}`,
+    JSON.stringify({ id: newId, name, slug, status })
+  ).run()
+
+  const created = await c.env.DB.prepare(
+    `SELECT * FROM services WHERE id = ?`
+  ).bind(newId).first()
+
+  return c.json({ success: true, service: created }, 201)
+})
+
+// PATCH /admin/services/:id/url — mettre à jour uniquement l'URL iframe d'un service
+admin.patch('/services/:id/url', requirePermission('packages.edit'), async (c) => {
+  const adminId    = c.get('adminId' as any) as string
+  const adminEmail = (c.get('adminEmail' as any) as string) || 'admin@system'
+  const id         = Number(c.req.param('id'))
+  const body       = await c.req.json() as any
+
+  const svc = await c.env.DB.prepare(
+    `SELECT id, name, url FROM services WHERE id = ?`
+  ).bind(id).first() as any
+  if (!svc) return c.json({ error: 'Service introuvable' }, 404)
+
+  // Valider l'URL si fournie (doit commencer par http:// ou https://)
+  const newUrl = body.url ?? ''
+  if (newUrl && !/^https?:\/\/.+/.test(newUrl)) {
+    return c.json({ error: 'URL invalide. Elle doit commencer par http:// ou https://' }, 400)
+  }
+
+  await c.env.DB.prepare(
+    `UPDATE services SET url = ?, updated_at = datetime('now') WHERE id = ?`
+  ).bind(newUrl || null, id).run()
+
+  // Log audit
+  await c.env.DB.prepare(`
+    INSERT INTO admin_audit_log (id, admin_id, admin_email, action, description, metadata, created_at)
+    VALUES (lower(hex(randomblob(16))), ?, ?, 'service_url_update', ?, ?, datetime('now'))
+  `).bind(
+    adminId, adminEmail,
+    `Mise à jour URL iframe : ${svc.name}`,
+    JSON.stringify({ id, old_url: svc.url, new_url: newUrl })
+  ).run()
+
+  return c.json({ success: true, id, url: newUrl || null })
+})
+
+// PATCH /admin/services/:id — modifier un service existant
+admin.patch('/services/:id', requirePermission('packages.edit'), async (c) => {
+  const adminId    = c.get('adminId' as any) as string
+  const adminEmail = (c.get('adminEmail' as any) as string) || 'admin@system'
+  const id         = Number(c.req.param('id'))
+  const body       = await c.req.json() as any
+
+  const svc = await c.env.DB.prepare(
+    `SELECT * FROM services WHERE id = ?`
+  ).bind(id).first() as any
+  if (!svc) return c.json({ error: 'Service introuvable' }, 404)
+
+  const validStatuses = ['active', 'coming_soon', 'inactive']
+  if (body.status && !validStatuses.includes(body.status))
+    return c.json({ error: `Statut invalide. Valeurs acceptées : ${validStatuses.join(', ')}` }, 400)
+
+  // Vérifier unicité slug si modifié
+  if (body.slug && body.slug !== svc.slug) {
+    const conflict = await c.env.DB.prepare(
+      `SELECT id FROM services WHERE slug = ? AND id != ?`
+    ).bind(body.slug, id).first()
+    if (conflict) return c.json({ error: `Le slug "${body.slug}" est déjà utilisé` }, 409)
+  }
+
+  await c.env.DB.prepare(`
+    UPDATE services SET
+      name          = COALESCE(?, name),
+      slug          = COALESCE(?, slug),
+      description   = COALESCE(?, description),
+      url           = COALESCE(?, url),
+      logo_url      = COALESCE(?, logo_url),
+      logo_data_uri = COALESCE(?, logo_data_uri),
+      status        = COALESCE(?, status),
+      display_order = COALESCE(?, display_order),
+      category      = COALESCE(?, category),
+      bg_color      = COALESCE(?, bg_color),
+      text_color    = COALESCE(?, text_color),
+      updated_at    = datetime('now')
+    WHERE id = ?
+  `).bind(
+    body.name        ?? null,
+    body.slug        ?? null,
+    body.description ?? null,
+    body.url         ?? null,
+    body.logo_url    ?? null,
+    body.logo_data_uri ?? null,
+    body.status      ?? null,
+    body.display_order != null ? Number(body.display_order) : null,
+    body.category    ?? null,
+    body.bg_color    ?? null,
+    body.text_color  ?? null,
+    id
+  ).run()
+
+  // Log audit
+  await c.env.DB.prepare(`
+    INSERT INTO admin_audit_log (id, admin_id, admin_email, action, description, metadata, created_at)
+    VALUES (lower(hex(randomblob(16))), ?, ?, 'service_update', ?, ?, datetime('now'))
+  `).bind(
+    adminId, adminEmail,
+    `Modification service : ${svc.name}`,
+    JSON.stringify({ id, changes: body })
+  ).run()
+
+  const updated = await c.env.DB.prepare(
+    `SELECT * FROM services WHERE id = ?`
+  ).bind(id).first()
+
+  return c.json({ success: true, service: updated })
+})
+
+// DELETE /admin/services/:id — désactiver un service (soft : status → inactive)
+// Ne supprime PAS la ligne (préserve les entrées PSA et l'historique)
+admin.delete('/services/:id', requirePermission('packages.edit'), async (c) => {
+  const adminId    = c.get('adminId' as any) as string
+  const adminEmail = (c.get('adminEmail' as any) as string) || 'admin@system'
+  const id         = Number(c.req.param('id'))
+
+  const svc = await c.env.DB.prepare(
+    `SELECT * FROM services WHERE id = ?`
+  ).bind(id).first() as any
+  if (!svc) return c.json({ error: 'Service introuvable' }, 404)
+
+  if (svc.status === 'inactive')
+    return c.json({ error: 'Ce service est déjà inactif' }, 409)
+
+  // Compter les accès actifs avant désactivation (info pour l'admin)
+  const activeAccess = await c.env.DB.prepare(
+    `SELECT COUNT(*) as cnt FROM package_service_access WHERE service_id = ? AND is_enabled = 1`
+  ).bind(id).first() as any
+
+  // Soft-delete : passer en inactive
+  await c.env.DB.prepare(`
+    UPDATE services SET status = 'inactive', updated_at = datetime('now') WHERE id = ?
+  `).bind(id).run()
+
+  // Log audit
+  await c.env.DB.prepare(`
+    INSERT INTO admin_audit_log (id, admin_id, admin_email, action, description, metadata, created_at)
+    VALUES (lower(hex(randomblob(16))), ?, ?, 'service_deactivate', ?, ?, datetime('now'))
+  `).bind(
+    adminId, adminEmail,
+    `Désactivation service : ${svc.name} (${activeAccess?.cnt || 0} accès actifs affectés)`,
+    JSON.stringify({ id, name: svc.name, active_access_count: activeAccess?.cnt || 0 })
+  ).run()
+
+  return c.json({
+    success: true,
+    id,
+    name: svc.name,
+    active_access_count: activeAccess?.cnt || 0,
+    message: `Service "${svc.name}" désactivé. ${activeAccess?.cnt || 0} accès actifs ne seront plus visibles pour les membres.`
+  })
+})
+
 // ══════════════════════════════════════════════════════════════
 
 // GET /admin/package-service-access
@@ -8004,13 +9553,23 @@ admin.get('/reports/cash-flow', requirePermission('reports.view'), async (c) => 
 admin.get('/package-service-access', requirePermission('packages.view'), async (c) => {
   const db = c.env.DB
 
-  // Tous les packages actifs (non supprimés) avec leur catégorie
+  // Packages actifs et packages historiques encore détenus par au moins un membre.
+  // Les packages historiques restent administrables ici sans être remis en vente.
   const pkgRows = await db.prepare(`
-    SELECT p.id, p.name, p.slug, p.price_usd, p.display_order,
+    SELECT p.id, p.name, p.slug, p.price_usd, p.display_order, p.is_active,
            p.category_id, pc.name AS category_name, pc.display_order AS cat_order
     FROM packages p
     LEFT JOIN package_categories pc ON pc.id = p.category_id
-    WHERE p.deleted_at IS NULL AND p.is_active = 1
+    WHERE p.deleted_at IS NULL
+      AND (
+        p.is_active = 1
+        OR EXISTS (
+          SELECT 1 FROM package_orders po
+          WHERE po.package_id = p.id
+            AND po.status = 'validated'
+            AND po.activation_done = 1
+        )
+      )
     ORDER BY pc.display_order ASC, p.display_order ASC, p.name ASC
   `).all()
 
@@ -8122,24 +9681,10 @@ admin.post('/package-service-access/bulk', requirePermission('packages.edit'), a
   ).bind(package_id).first() as any
   if (!pkg) return c.json({ error: 'Package introuvable' }, 404)
 
-  // Mettre à jour tous les accès de ce package
+  // Mettre à jour toutes les entrées du package en une seule requête.
+  // La matrice est garantie complète depuis la migration 0095 (INSERT OR IGNORE
+  // lors de l'ajout de nouveaux services via CRUD futur couvrira les éventuels ajouts).
   const result = await c.env.DB.prepare(`
-    UPDATE package_service_access
-    SET is_enabled = ?, updated_at = datetime('now'), updated_by = ?
-    WHERE package_id = ?
-  `).bind(enabled, adminId, package_id).run()
-
-  // S'il n'y avait pas encore d'entrées pour ce package (nouveaux services ajoutés)
-  // → insérer les manquants
-  await c.env.DB.prepare(`
-    INSERT OR IGNORE INTO package_service_access (package_id, service_id, is_enabled, updated_at, updated_by)
-    SELECT ?, s.id, ?, datetime('now'), ?
-    FROM services s
-    WHERE s.status != 'inactive'
-  `).bind(package_id, enabled, adminId).run()
-
-  // Remettre à jour après l'insert (les inserts avaient is_enabled correct déjà)
-  await c.env.DB.prepare(`
     UPDATE package_service_access
     SET is_enabled = ?, updated_at = datetime('now'), updated_by = ?
     WHERE package_id = ?
@@ -8646,6 +10191,678 @@ admin.post('/members/:id/move', requirePermission('tree.edit'), async (c) => {
       error: err?.message || 'Erreur interne lors du déplacement',
       detail: String(err),
     }, 500)
+  }
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// GET /admin/config/leadx — Lire la configuration de l'intégration LeadX
+// PUT /admin/config/leadx — Modifier la configuration LeadX
+// ════════════════════════════════════════════════════════════════════════════
+
+admin.get('/config/leadx', requirePermission('settings.view'), async (c) => {
+  const keys = [
+    'leadx_bv_credit_enabled',
+    'leadx_bv_rate',
+    'leadx_commission_enabled',
+    'leadx_commission_rate',
+    'leadx_notify_member_enabled',
+    'leadx_notify_sponsor_enabled',
+    'leadx_commission_validate_on_delivery',
+    'leadx_bv_debit_on_refund',
+    'leadx_commission_cancel_on_refund',
+    // Configs étendues
+    'leadx_store_url',
+    'leadx_api_url',
+    'leadx_drm_enabled',
+    'leadx_drm_eur_rate',
+    'leadx_discount_tier2',
+    'leadx_discount_tier3',
+    'leadx_discount_tier4',
+    'leadx_promo_discount_enabled',
+    'leadx_promo_discount_tier2',
+    'leadx_promo_discount_tier3',
+    'leadx_widget_enabled',
+  ]
+  const rows = await c.env.DB.prepare(
+    `SELECT key, value FROM system_config WHERE key IN (${keys.map(() => '?').join(',')})`
+  ).bind(...keys).all()
+
+  const cfg: Record<string, string> = {}
+  for (const row of (rows.results as any[])) cfg[row.key] = row.value
+
+  // Statut env vars sensibles (read-only — ne jamais exposer la valeur)
+  const env = c.env as any
+  const ssoSecretConfigured = !!(env.LEADX_SSO_SECRET as string | undefined)
+
+  return c.json({
+    // order.paid
+    leadx_bv_credit_enabled:               cfg.leadx_bv_credit_enabled               ?? '1',
+    leadx_bv_rate:                          cfg.leadx_bv_rate                          ?? '1.0',
+    leadx_commission_enabled:              cfg.leadx_commission_enabled               ?? '0',
+    leadx_commission_rate:                  cfg.leadx_commission_rate                  ?? '0.10',
+    leadx_notify_member_enabled:           cfg.leadx_notify_member_enabled            ?? '1',
+    leadx_notify_sponsor_enabled:          cfg.leadx_notify_sponsor_enabled           ?? '1',
+    // order.delivered
+    leadx_commission_validate_on_delivery: cfg.leadx_commission_validate_on_delivery  ?? '1',
+    // order.refunded / order.cancelled
+    leadx_bv_debit_on_refund:              cfg.leadx_bv_debit_on_refund               ?? '1',
+    leadx_commission_cancel_on_refund:     cfg.leadx_commission_cancel_on_refund      ?? '1',
+    // URLs de connexion
+    leadx_store_url:                       cfg.leadx_store_url                        ?? '',
+    leadx_api_url:                         cfg.leadx_api_url                          ?? '',
+    leadx_sso_secret_configured:           ssoSecretConfigured,  // bool read-only
+    // DreamMiles
+    leadx_drm_enabled:                     cfg.leadx_drm_enabled                      ?? '1',
+    leadx_drm_eur_rate:                    cfg.leadx_drm_eur_rate                     ?? '0.93',
+    // Grille remises SSO
+    leadx_discount_tier2:                  cfg.leadx_discount_tier2                   ?? '5',
+    leadx_discount_tier3:                  cfg.leadx_discount_tier3                   ?? '10',
+    leadx_discount_tier4:                  cfg.leadx_discount_tier4                   ?? '15',
+    // Grille remises promo-validate
+    leadx_promo_discount_enabled:          cfg.leadx_promo_discount_enabled           ?? '0',
+    leadx_promo_discount_tier2:            cfg.leadx_promo_discount_tier2             ?? '5',
+    leadx_promo_discount_tier3:            cfg.leadx_promo_discount_tier3             ?? '10',
+    // Widget dashboard membre
+    leadx_widget_enabled:                  cfg.leadx_widget_enabled                   ?? '0',
+  })
+})
+
+admin.put('/config/leadx', requirePermission('settings.edit'), async (c) => {
+  const body = await c.req.json() as Record<string, any>
+
+  // Clés autorisées + type de validation
+  // 'bool'    → '1' ou '0'
+  // 'rate'    → float entre 0 et 1 (ex: 0.10 = 10%)
+  // 'number'  → float positif
+  // 'percent' → float entre 0 et 100 (pourcentage de remise)
+  // 'url'     → string URL ou vide (jamais null)
+  // 'decimal' → float positif (taux de conversion, ex: 0.93)
+  const ALLOWED: Record<string, 'bool' | 'rate' | 'number' | 'percent' | 'url' | 'decimal'> = {
+    // Webhooks entrants
+    leadx_bv_credit_enabled:               'bool',
+    leadx_bv_rate:                          'number',
+    leadx_commission_enabled:              'bool',
+    leadx_commission_rate:                  'rate',
+    leadx_notify_member_enabled:           'bool',
+    leadx_notify_sponsor_enabled:          'bool',
+    leadx_commission_validate_on_delivery: 'bool',
+    leadx_bv_debit_on_refund:              'bool',
+    leadx_commission_cancel_on_refund:     'bool',
+    // URLs de connexion
+    leadx_store_url:                       'url',
+    leadx_api_url:                         'url',
+    // DreamMiles
+    leadx_drm_enabled:                     'bool',
+    leadx_drm_eur_rate:                    'decimal',
+    // Grille remises SSO (0–100%)
+    leadx_discount_tier2:                  'percent',
+    leadx_discount_tier3:                  'percent',
+    leadx_discount_tier4:                  'percent',
+    // Grille remises promo-validate (0–100%)
+    leadx_promo_discount_enabled:          'bool',
+    leadx_promo_discount_tier2:            'percent',
+    leadx_promo_discount_tier3:            'percent',
+    // Widget dashboard membre
+    leadx_widget_enabled:                  'bool',
+  }
+
+  const updated: string[] = []
+  const errors: string[]  = []
+
+  for (const [key, type] of Object.entries(ALLOWED)) {
+    if (!(key in body)) continue
+
+    let value: string
+    const raw = body[key]
+
+    if (type === 'bool') {
+      // Accepte true/false (boolean) ou '1'/'0' (string)
+      if (raw === true || raw === '1' || raw === 1)       value = '1'
+      else if (raw === false || raw === '0' || raw === 0) value = '0'
+      else { errors.push(`${key} : valeur booléenne attendue (true/false)`); continue }
+
+    } else if (type === 'rate') {
+      // Taux entre 0 et 1 (ex: 0.10 = 10%)
+      const n = parseFloat(raw)
+      if (isNaN(n) || n < 0 || n > 1) { errors.push(`${key} : taux entre 0 et 1 attendu (ex: 0.10)`); continue }
+      value = n.toFixed(4)
+
+    } else if (type === 'percent') {
+      // Pourcentage entre 0 et 100
+      const n = parseFloat(raw)
+      if (isNaN(n) || n < 0 || n > 100) { errors.push(`${key} : pourcentage entre 0 et 100 attendu`); continue }
+      value = n.toString()
+
+    } else if (type === 'decimal') {
+      // Float positif (taux de conversion)
+      const n = parseFloat(raw)
+      if (isNaN(n) || n <= 0) { errors.push(`${key} : nombre décimal positif attendu (ex: 0.93)`); continue }
+      value = n.toString()
+
+    } else if (type === 'url') {
+      // URL valide (http/https) ou vide pour effacer
+      const s = String(raw ?? '').trim()
+      if (s !== '' && !s.startsWith('http://') && !s.startsWith('https://')) {
+        errors.push(`${key} : URL http(s) ou chaîne vide attendue`)
+        continue
+      }
+      value = s
+
+    } else {
+      // number positif
+      const n = parseFloat(raw)
+      if (isNaN(n) || n < 0) { errors.push(`${key} : nombre positif attendu`); continue }
+      value = n.toString()
+    }
+
+    await c.env.DB.prepare(
+      `INSERT INTO system_config (key, value, updated_at)
+       VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`
+    ).bind(key, value).run()
+    updated.push(key)
+  }
+
+  if (errors.length > 0 && updated.length === 0) {
+    return c.json({ error: 'Paramètres invalides', details: errors }, 400)
+  }
+
+  return c.json({
+    success: true,
+    updated,
+    ...(errors.length > 0 ? { warnings: errors } : {})
+  })
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// GET /api/admin/config/leadx-pack-discounts
+// Retourne la liste des packs actifs + leur remise LeadX configurée
+// ════════════════════════════════════════════════════════════════════════════
+admin.get('/config/leadx-pack-discounts', requirePermission('settings.edit'), async (c) => {
+  const db = c.env.DB
+  // Lire tous les packs actifs (hors licence)
+  const packs = await db.prepare(
+    `SELECT id, name, slug FROM packages WHERE is_active = 1 AND slug != 'licence' ORDER BY display_order ASC, name ASC`
+  ).all()
+
+  // Lire les remises configurées pour ces packs
+  const slugs = (packs.results as any[]).map((p: any) => `leadx_discount_pack_${p.slug}`)
+  let discountMap: Record<string, string> = {}
+  if (slugs.length > 0) {
+    const rows = await db.prepare(
+      `SELECT key, value FROM system_config WHERE key IN (${slugs.map(() => '?').join(',')})`
+    ).bind(...slugs).all()
+    for (const row of (rows.results as any[])) discountMap[row.key] = row.value
+  }
+
+  const result = (packs.results as any[]).map((p: any) => ({
+    id:       p.id,
+    name:     p.name,
+    slug:     p.slug,
+    discount: parseFloat(discountMap[`leadx_discount_pack_${p.slug}`] || '0') || 0
+  }))
+
+  return c.json({ packs: result })
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// PUT /api/admin/config/leadx-pack-discounts
+// Sauvegarde les remises LeadX par pack
+// Body : { discounts: { [slug]: number } }  ex: { "starter": 5, "gold": 10 }
+// ════════════════════════════════════════════════════════════════════════════
+admin.put('/config/leadx-pack-discounts', requirePermission('settings.edit'), async (c) => {
+  const db = c.env.DB
+  const body = await c.req.json() as { discounts: Record<string, number> }
+  if (!body?.discounts || typeof body.discounts !== 'object') {
+    return c.json({ error: 'Body attendu : { discounts: { slug: percent } }' }, 400)
+  }
+
+  const updated: string[] = []
+  const errors: string[]  = []
+
+  for (const [slug, val] of Object.entries(body.discounts)) {
+    // Valider le slug (alphanumérique + tiret)
+    if (!/^[a-z0-9_-]+$/i.test(slug)) { errors.push(`Slug invalide : ${slug}`); continue }
+    const pct = parseFloat(String(val))
+    if (isNaN(pct) || pct < 0 || pct > 100) { errors.push(`${slug} : pourcentage entre 0 et 100 attendu`); continue }
+
+    const key = `leadx_discount_pack_${slug}`
+    await db.prepare(
+      `INSERT INTO system_config (key, value, updated_at)
+       VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`
+    ).bind(key, pct.toString()).run()
+    updated.push(key)
+  }
+
+  if (errors.length > 0 && updated.length === 0) {
+    return c.json({ error: 'Paramètres invalides', details: errors }, 400)
+  }
+
+  return c.json({ success: true, updated, ...(errors.length > 0 ? { warnings: errors } : {}) })
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// GET /api/admin/config/stars
+// Retourne la configuration STARS (URLs, toggles)
+// ════════════════════════════════════════════════════════════════════════════
+admin.get('/config/stars', requirePermission('settings.edit'), async (c) => {
+  const keys = [
+    'stars_enabled',
+    'stars_widget_enabled',
+    'stars_api_url',
+    'stars_iframe_url',
+  ]
+  const rows = await c.env.DB.prepare(
+    `SELECT key, value FROM system_config WHERE key IN (${keys.map(() => '?').join(',')})`
+  ).bind(...keys).all()
+  const cfg: Record<string, string> = {}
+  for (const row of (rows.results as any[])) cfg[row.key] = row.value
+
+  const env = c.env as any
+  return c.json({
+    stars_enabled:              cfg.stars_enabled              ?? '0',
+    stars_widget_enabled:       cfg.stars_widget_enabled       ?? '0',
+    stars_api_url:              cfg.stars_api_url              ?? '',
+    stars_iframe_url:           cfg.stars_iframe_url           ?? '',
+    stars_sso_secret_configured: !!(env.STARS_SSO_SECRET as string | undefined),
+    stars_api_key_configured:    !!(env.STARS_API_KEY    as string | undefined),
+  })
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// PUT /api/admin/config/stars
+// Sauvegarde la configuration STARS
+// ════════════════════════════════════════════════════════════════════════════
+admin.put('/config/stars', requirePermission('settings.edit'), async (c) => {
+  const db   = c.env.DB
+  const body = await c.req.json() as Record<string, any>
+
+  const ALLOWED: Record<string, 'bool' | 'url'> = {
+    stars_enabled:        'bool',
+    stars_widget_enabled: 'bool',
+    stars_api_url:        'url',
+    stars_iframe_url:     'url',
+  }
+
+  const updated: string[] = []
+  const errors:  string[] = []
+
+  for (const [key, type] of Object.entries(ALLOWED)) {
+    if (!(key in body)) continue
+    const raw = body[key]
+    let value: string
+
+    if (type === 'bool') {
+      if      (raw === true  || raw === '1' || raw === 1)  value = '1'
+      else if (raw === false || raw === '0' || raw === 0)  value = '0'
+      else { errors.push(`${key} : booléen attendu`); continue }
+    } else {
+      const s = String(raw ?? '').trim()
+      if (s !== '' && !s.startsWith('http://') && !s.startsWith('https://')) {
+        errors.push(`${key} : URL http(s) ou vide attendu`); continue
+      }
+      value = s
+    }
+
+    await db.prepare(
+      `INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`
+    ).bind(key, value).run()
+    updated.push(key)
+  }
+
+  if (errors.length > 0 && updated.length === 0) {
+    return c.json({ error: 'Paramètres invalides', details: errors }, 400)
+  }
+  return c.json({ success: true, updated, ...(errors.length > 0 ? { warnings: errors } : {}) })
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// GET /api/admin/config/stars-pack-levels
+// Retourne la liste des packs actifs + leur level STARS configuré
+// ════════════════════════════════════════════════════════════════════════════
+admin.get('/config/stars-pack-levels', requirePermission('settings.edit'), async (c) => {
+  const db    = c.env.DB
+  const packs = await db.prepare(
+    `SELECT id, name, slug FROM packages WHERE is_active = 1 AND slug != 'licence' ORDER BY display_order ASC, name ASC`
+  ).all()
+
+  const slugs = (packs.results as any[]).map((p: any) => `stars_level_pack_${p.slug}`)
+  let levelMap: Record<string, string> = {}
+  if (slugs.length > 0) {
+    const rows = await db.prepare(
+      `SELECT key, value FROM system_config WHERE key IN (${slugs.map(() => '?').join(',')})`
+    ).bind(...slugs).all()
+    for (const row of (rows.results as any[])) levelMap[row.key] = row.value
+  }
+
+  const result = (packs.results as any[]).map((p: any) => ({
+    id:    p.id,
+    name:  p.name,
+    slug:  p.slug,
+    level: parseInt(levelMap[`stars_level_pack_${p.slug}`] || '0') || 0
+  }))
+
+  return c.json({ packs: result })
+})
+
+// ════════════════════════════════════════════════════════════════════════════
+// PUT /api/admin/config/stars-pack-levels
+// Sauvegarde les levels STARS par pack
+// Body : { levels: { [slug]: number } }  ex: { "starter": 1, "gold": 2 }
+// ════════════════════════════════════════════════════════════════════════════
+admin.put('/config/stars-pack-levels', requirePermission('settings.edit'), async (c) => {
+  const db   = c.env.DB
+  const body = await c.req.json() as { levels: Record<string, number> }
+  if (!body?.levels || typeof body.levels !== 'object') {
+    return c.json({ error: 'Body attendu : { levels: { slug: number } }' }, 400)
+  }
+
+  const updated: string[] = []
+  const errors:  string[] = []
+
+  for (const [slug, val] of Object.entries(body.levels)) {
+    if (!/^[a-z0-9_-]+$/i.test(slug)) { errors.push(`Slug invalide : ${slug}`); continue }
+    const lvl = parseInt(String(val))
+    if (isNaN(lvl) || lvl < 0) { errors.push(`${slug} : level entier >= 0 attendu`); continue }
+
+    const key = `stars_level_pack_${slug}`
+    await db.prepare(
+      `INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`
+    ).bind(key, lvl.toString()).run()
+    updated.push(key)
+  }
+
+  if (errors.length > 0 && updated.length === 0) {
+    return c.json({ error: 'Paramètres invalides', details: errors }, 400)
+  }
+  return c.json({ success: true, updated, ...(errors.length > 0 ? { warnings: errors } : {}) })
+})
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ABONNEMENTS — CONFIGURATION GÉNÉRALE
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── LIRE LA CONFIG ABONNEMENTS ──────────────────────────────
+// GET /admin/subscriptions/config
+// Retourne tous les paramètres subscription_* depuis system_config
+admin.get('/subscriptions/config', requirePermission('commissions.view'), async (c) => {
+  const keys = [
+    'subscription_enabled',
+    'subscription_grace_days',
+    'subscription_billing_mode',
+    'subscription_billing_day',
+    'subscription_payment_priority',
+    'subscription_retry_days',
+  ]
+
+  const rows = await c.env.DB.prepare(
+    `SELECT key, value FROM system_config WHERE key IN (${keys.map(() => '?').join(',')})`
+  ).bind(...keys).all()
+
+  const cfg: Record<string, string> = {}
+  for (const row of (rows.results || []) as any[]) {
+    cfg[row.key] = row.value
+  }
+
+  return c.json({
+    enabled:          cfg.subscription_enabled          ?? 'true',
+    grace_days:       cfg.subscription_grace_days        ?? '7',
+    billing_mode:     cfg.subscription_billing_mode      ?? 'fixed',
+    billing_day:      cfg.subscription_billing_day       ?? '1',
+    payment_priority: cfg.subscription_payment_priority  ?? 'wallet,cb,trio',
+    retry_days:       cfg.subscription_retry_days        ?? '1,3,5',
+  })
+})
+
+// ── MODIFIER LA CONFIG ABONNEMENTS ─────────────────────────
+// POST /admin/subscriptions/config
+// Body JSON : { enabled?, grace_days?, billing_mode?, billing_day?, payment_priority?, retry_days? }
+admin.post('/subscriptions/config', requirePermission('commissions.edit'), async (c) => {
+  const body = await c.req.json() as any
+
+  const allowed: Record<string, (v: string) => boolean> = {
+    subscription_enabled:          (v) => ['true', 'false'].includes(v),
+    subscription_grace_days:       (v) => /^\d+$/.test(v) && +v >= 0 && +v <= 30,
+    subscription_billing_mode:     (v) => ['fixed', 'rolling'].includes(v),
+    subscription_billing_day:      (v) => /^\d+$/.test(v) && +v >= 1 && +v <= 28,
+    subscription_payment_priority: (v) => /^[a-z]+(,[a-z]+)*$/.test(v),
+    subscription_retry_days:       (v) => /^\d+(,\d+)*$/.test(v),
+  }
+
+  // Mapping body key → system_config key
+  const mapping: Record<string, string> = {
+    enabled:          'subscription_enabled',
+    grace_days:       'subscription_grace_days',
+    billing_mode:     'subscription_billing_mode',
+    billing_day:      'subscription_billing_day',
+    payment_priority: 'subscription_payment_priority',
+    retry_days:       'subscription_retry_days',
+  }
+
+  const errors: string[] = []
+  const updated: string[] = []
+
+  for (const [bodyKey, cfgKey] of Object.entries(mapping)) {
+    if (body[bodyKey] === undefined) continue
+    const val = String(body[bodyKey])
+    if (!allowed[cfgKey](val)) {
+      errors.push(`Valeur invalide pour ${bodyKey}: "${val}"`)
+      continue
+    }
+    await c.env.DB.prepare(
+      `INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`
+    ).bind(cfgKey, val).run()
+    updated.push(bodyKey)
+  }
+
+  if (errors.length > 0 && updated.length === 0) {
+    return c.json({ error: 'Paramètres invalides', details: errors }, 400)
+  }
+  return c.json({
+    success: true,
+    updated,
+    ...(errors.length > 0 ? { warnings: errors } : {}),
+  })
+})
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ABONNEMENTS — MEMBRES SUSPENDUS
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── LISTE DES MEMBRES SUSPENDUS ────────────────────────────
+// GET /admin/subscriptions/suspended?page=1&per_page=25&search=
+admin.get('/subscriptions/suspended', requirePermission('commissions.view'), async (c) => {
+  const page    = Math.max(1, parseInt(c.req.query('page')     || '1',  10))
+  const perPage = Math.min(100, parseInt(c.req.query('per_page') || '25', 10))
+  const search  = c.req.query('search') || ''
+  const offset  = (page - 1) * perPage
+
+  let where = `WHERE po.subscription_suspended_at IS NOT NULL
+               AND p.payment_mode = 'subscription'`
+  const params: any[] = []
+
+  if (search) {
+    where += ` AND (m.first_name LIKE ? OR m.last_name LIKE ? OR m.email LIKE ?)`
+    params.push(`%${search}%`, `%${search}%`, `%${search}%`)
+  }
+
+  const totalRow = await c.env.DB.prepare(
+    `SELECT COUNT(*) as cnt
+     FROM package_orders po
+     JOIN members  m ON m.id  = po.member_id
+     JOIN packages p ON p.id  = po.package_id
+     ${where}`
+  ).bind(...params).first() as any
+
+  const rows = await c.env.DB.prepare(
+    `SELECT
+       po.id             as order_id,
+       po.member_id,
+       po.package_id,
+       po.subscription_suspended_at,
+       po.created_at     as order_created_at,
+       m.first_name,
+       m.last_name,
+       m.email,
+       p.name            as pkg_name,
+       p.price_monthly,
+       -- Dernière tentative de renouvellement
+       (SELECT sr.status FROM subscription_renewals sr
+        WHERE sr.package_order_id = po.id
+        ORDER BY sr.created_at DESC LIMIT 1) as last_renewal_status,
+       (SELECT sr.created_at FROM subscription_renewals sr
+        WHERE sr.package_order_id = po.id
+        ORDER BY sr.created_at DESC LIMIT 1) as last_renewal_at,
+       (SELECT sr.failure_reason FROM subscription_renewals sr
+        WHERE sr.package_order_id = po.id
+        ORDER BY sr.created_at DESC LIMIT 1) as last_failure_reason
+     FROM package_orders po
+     JOIN members  m ON m.id  = po.member_id
+     JOIN packages p ON p.id  = po.package_id
+     ${where}
+     ORDER BY po.subscription_suspended_at DESC
+     LIMIT ? OFFSET ?`
+  ).bind(...params, perPage, offset).all()
+
+  return c.json({
+    suspended:  rows.results || [],
+    total:      totalRow?.cnt || 0,
+    page,
+    per_page:   perPage,
+  })
+})
+
+// ── RÉACTIVER UN ABONNEMENT SUSPENDU ───────────────────────
+// POST /admin/subscriptions/:orderId/reactivate
+// Body JSON : { reason? }  — note optionnelle pour l'historique
+admin.post('/subscriptions/:orderId/reactivate', requirePermission('commissions.edit'), async (c) => {
+  const orderId = c.req.param('orderId')
+  const { reason } = await c.req.json().catch(() => ({}) as any) as any
+
+  // Vérifier que la commande existe et est suspendue
+  const order = await c.env.DB.prepare(
+    `SELECT po.*, m.first_name, m.last_name, m.email, p.name as pkg_name
+     FROM package_orders po
+     JOIN members  m ON m.id = po.member_id
+     JOIN packages p ON p.id = po.package_id
+     WHERE po.id = ?`
+  ).bind(orderId).first() as any
+
+  if (!order) return c.json({ error: 'Commande introuvable' }, 404)
+  if (!order.subscription_suspended_at) {
+    return c.json({ error: 'Cet abonnement n\'est pas suspendu' }, 409)
+  }
+
+  // Lire le mode de facturation pour savoir si on doit recalculer next_billing_date
+  const billingCfgRow = await c.env.DB.prepare(
+    `SELECT value FROM system_config WHERE key = 'subscription_billing_mode'`
+  ).first() as any
+  const billingMode = billingCfgRow?.value || 'fixed'
+
+  // Lever la suspension
+  // En mode rolling : remettre à zéro la next_billing_date = aujourd'hui + 30j
+  // (l'abonnement repart pour un cycle complet depuis la réactivation)
+  if (billingMode === 'rolling') {
+    const nextBilling = new Date()
+    nextBilling.setUTCDate(nextBilling.getUTCDate() + 30)
+    const nextBillingStr = nextBilling.toISOString().substring(0, 10)
+    await c.env.DB.prepare(
+      `UPDATE package_orders
+       SET subscription_suspended_at = NULL,
+           subscription_next_billing_date = ?,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).bind(nextBillingStr, orderId).run()
+  } else {
+    await c.env.DB.prepare(
+      `UPDATE package_orders
+       SET subscription_suspended_at = NULL,
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).bind(orderId).run()
+  }
+
+  // Log dans subscription_renewals (entrée manuelle de réactivation)
+  // Utilise 'trio_confirmed' — seul statut de validation manuelle compatible avec le CHECK constraint
+  // (pending|paid_wallet|paid_cb|trio_pending|trio_confirmed|failed|suspended)
+  const reactivationId = `react-${orderId}-${Date.now()}`
+  await c.env.DB.prepare(
+    `INSERT OR IGNORE INTO subscription_renewals
+       (id, member_id, package_id, package_order_id, period, status,
+        amount_due, payment_method, billing_mode, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'trio_confirmed', 0, 'admin', ?, ?, datetime('now'), datetime('now'))`
+  ).bind(
+    reactivationId,
+    order.member_id,
+    order.package_id,
+    orderId,
+    new Date().toISOString().substring(0, 7),
+    billingMode,
+    reason ? `Réactivation manuelle admin : ${reason}` : 'Réactivation manuelle par admin'
+  ).run()
+
+  // Notifier le membre
+  await c.env.DB.prepare(
+    `INSERT INTO notifications (id, member_id, type, title, message, created_at)
+     VALUES (?, ?, 'success', 'Abonnement réactivé', ?, datetime('now'))`
+  ).bind(
+    `notif-react-${reactivationId}`,
+    order.member_id,
+    `Votre abonnement ${order.pkg_name} a été réactivé par l'administration.`
+  ).run()
+
+  return c.json({
+    success: true,
+    order_id: orderId,
+    member: `${order.first_name} ${order.last_name}`,
+    package: order.pkg_name,
+    message: 'Abonnement réactivé avec succès',
+  })
+})
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ABONNEMENTS — RETRY CB MANUEL
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── RELANCER UNE CB ÉCHOUÉE MANUELLEMENT ───────────────────
+// POST /admin/subscriptions/renewals/:id/retry-cb
+// Déclenche une nouvelle tentative Stripe off_session pour un renouvellement en échec
+// La précédente route manuelle créait un PaymentIntent sans réservation,
+// sans consentement vérifié et sans clé d'idempotence. Elle pourrait débiter
+// deux fois si l'admin clique plusieurs fois ou après un timeout Stripe.
+// Les relances planifiées (J+1/J+3/J+5) gardent leurs protections ; une
+// relance manuelle nécessitera une procédure de rapprochement dédiée.
+admin.post('/subscriptions/renewals/:id/retry-cb', requirePermission('commissions.edit'), (c) => {
+  return c.json({ error: 'Relance CB manuelle désactivée pour éviter un double débit. Vérifier Stripe et utiliser les relances planifiées.' }, 409)
+})
+
+// ── DÉCLENCHER LES RETRIES CB AUTOMATIQUES ─────────────────
+// POST /admin/subscriptions/run-cb-retries
+// Déclenche manuellement processSubscriptionCBRetries (normalement lancé par cron quotidien)
+admin.post('/subscriptions/run-cb-retries', requirePermission('commissions.edit'), async (c) => {
+  try {
+    const result = await processSubscriptionCBRetries(c.env.DB)
+    return c.json({ success: true, ...result })
+  } catch (err: any) {
+    console.error('[admin/subscriptions/run-cb-retries] Erreur:', err?.message)
+    return c.json({ error: err?.message || 'Erreur lors des retries CB' }, 500)
+  }
+})
+
+// ── ENVOYER LES RAPPELS D'ABONNEMENT ───────────────────────
+// POST /admin/subscriptions/send-reminders
+// Déclenche manuellement sendSubscriptionReminderEmails
+admin.post('/subscriptions/send-reminders', requirePermission('commissions.edit'), async (c) => {
+  try {
+    const result = await sendSubscriptionReminderEmails(c.env.DB)
+    return c.json({ success: true, ...result })
+  } catch (err: any) {
+    console.error('[admin/subscriptions/send-reminders] Erreur:', err?.message)
+    return c.json({ error: err?.message || 'Erreur lors de l\'envoi des rappels' }, 500)
   }
 })
 

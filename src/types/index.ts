@@ -33,6 +33,8 @@ export interface Member {
   id: string
   unique_id: string
   email: string
+  email_verified?: number
+  email_verified_at?: string
   first_name: string
   last_name: string
   phone?: string
@@ -130,6 +132,7 @@ export interface Withdrawal {
 export type Bindings = {
   DB: D1Database
   JWT_SECRET: string
+  PASSWORD_RECOVERY_ORIGIN?: string // Fixed HTTPS origin, overridden only in isolated validation.
   FILES_KV?: KVNamespace       // Stockage binaire des fichiers uploadés (optionnel — absent en gsk-hosted)
   PAYPAL_CLIENT_ID: string     // PayPal App Client ID (sandbox ou live)
   PAYPAL_CLIENT_SECRET: string // PayPal App Client Secret
@@ -146,4 +149,24 @@ export type Bindings = {
   DEEPSEEK_API_KEY?: string    // DeepSeek API Key — support IA + agent admin (fallback: OpenAI)
   KYC_DOCS: R2Bucket           // R2 Bucket pour stockage documents KYC (kyc/{member_id}/{app_id}/{doc_type}.jpg)
   I18N_KV?: KVNamespace        // Cache KV traductions i18n (clé: i18n:{lang}:{hash})
+  LEADER_NETWORK_SECRET?: string // Clé secrète partagée avec Luxia pour authentifier les webhooks
+  LUXIA_API_URL?: string        // URL de l'endpoint Luxia : https://luxia-elite-flow.base44.app/functions/syncDreamiles
+  LEADX_WEBHOOK_SECRET?: string // Clé secrète partagée avec LeadX pour authentifier les webhooks entrants
+  LEADX_API_URL?: string        // URL du webhook sortant LeadX : POST /api/webhooks/leader (notifications LN→LeadX)
+  LEADX_SSO_SECRET?: string     // Secret HS256 partagé avec LeadX pour les tokens SSO (GET /api/leadx/sso)
+  LEADX_STORE_URL?: string      // URL de la boutique LeadX : https://leadx.app/store/leader (redirect SSO)
+  RESEND_WEBHOOK_SECRET?: string // Secret whsec_ du webhook Resend, stocké comme secret Pages
+  // SSO LEADER -> FINSTRATEGIA (ES256/JWKS, aucun secret partenaire dans le navigateur)
+  FINSTRATEGIA_SSO_ENABLED?: string
+  FINSTRATEGIA_SSO_CLIENT_ID?: string
+  FINSTRATEGIA_SSO_EXPECTED_ISSUER?: string
+  FINSTRATEGIA_SSO_CALLBACK_URL?: string
+  FINSTRATEGIA_SSO_START_URL?: string
+  FINSTRATEGIA_SSO_JWKS_URL?: string
+  FINSTRATEGIA_SSO_EXCHANGE_AUDIENCE?: string
+  FINSTRATEGIA_LICENSE_STATUS_AUDIENCE?: string
+  FINSTRATEGIA_SSO_CODE_TTL_SECONDS?: string
+  FINSTRATEGIA_SSO_ASSERTION_MAX_TTL_SECONDS?: string
+  FINSTRATEGIA_SSO_CLOCK_SKEW_SECONDS?: string
+  FINSTRATEGIA_SSO_PLAN_CODE?: string
 }

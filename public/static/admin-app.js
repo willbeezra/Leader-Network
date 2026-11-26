@@ -57,7 +57,7 @@ function _applyMobileFixes(){
     }
   });
 }
-function openAdminSidebar(){const s=document.getElementById('admin-sidebar'),o=document.getElementById('admin-sidebar-overlay');if(s)s.classList.remove('-translate-x-full');if(o){o.classList.remove('hidden');document.body.style.overflow='hidden';}}function closeAdminSidebar(){const s=document.getElementById('admin-sidebar'),o=document.getElementById('admin-sidebar-overlay');if(s)s.classList.add('-translate-x-full');if(o){o.classList.add('hidden');document.body.style.overflow='';}}function toggleAdminSidebar(){const isMobile=window.innerWidth<768;if(isMobile){const s=document.getElementById('admin-sidebar');const isOpen=s&&!s.classList.contains('-translate-x-full');if(isOpen){closeAdminSidebar();}else{openAdminSidebar();}}}function _forceAdminLogout(e){localStorage.removeItem("leader_admin_token"),adminToken=null,currentAdmin=null,showToast(e||"Session expirée — veuillez vous reconnecter","error"),setTimeout(()=>{document.getElementById("admin-app")?.classList.add("hidden"),document.getElementById("admin-auth-screen")?.classList.remove("hidden")},1500)}function _showAccessDenied(permission){const el=document.getElementById("admin-page-content");if(!el)return;const perm=permission||"cette section";el.innerHTML=`<div class="flex flex-col items-center justify-center py-24 gap-6"><div class="w-20 h-20 rounded-full bg-red-500/10 border border-red-500/30 flex items-center justify-center"><i class="fas fa-lock text-red-400 text-3xl"></i></div><div class="text-center"><h2 class="text-xl font-bold text-white mb-2">Accès non autorisé</h2><p class="text-gray-400 text-sm max-w-sm">Vous n'avez pas la permission d'accéder à <span class="text-red-400 font-mono text-xs bg-red-900/20 px-2 py-0.5 rounded">${perm}</span>.<br>Contactez un Super Admin pour obtenir l'accès.</p></div><button onclick="showAdminPage('dashboard')" class="bg-dark-700 hover:bg-dark-600 text-gray-300 px-6 py-2.5 rounded-xl border border-dark-500 transition text-sm"><i class="fas fa-arrow-left mr-2"></i>Retour au Dashboard</button></div>`;}function apiAdmin(e,t,n){return adminToken?axios({method:e,url:`/api/admin${t}`,data:n,headers:{Authorization:`Bearer ${adminToken}`}}).then(e=>e.data).catch(e=>{const t=e.response?.status,n=e.response?.data?.code,r=e.response?.data;if(401===t||"INVALID_ADMIN_SESSION"===n){_forceAdminLogout("Session expirée — veuillez vous reconnecter");const err=r||{error:e.message};err._accessDenied=true;throw err;}if(403===t){const err=r||{error:e.message};err._accessDenied=true;_showAccessDenied(r?.required);throw err;}throw r||{error:e.message}}):(_forceAdminLogout("Aucune session active — veuillez vous connecter"),Promise.reject({error:"Non connecté"}))}function apiAuth(e,t,n){return axios({method:e,url:`/api/auth${t}`,data:n}).then(e=>e.data).catch(e=>{throw e.response?.data||{error:e.message}})}function fmt$(e){return"$"+Number(e||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}function fmtBV(e){return Number(e||0).toLocaleString("en-US",{maximumFractionDigits:0})+" BV"}function fmtDate(e){return e?new Date(e).toLocaleDateString("fr-FR",{day:"2-digit",month:"short",year:"numeric"}):"—"}function fmtDatetime(e){return e?new Date(e).toLocaleString("fr-FR",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}):"—"}function fmtPct(e){return Number(e||0).toFixed(1)+"%"}function showToast(e,t="success"){let n=document.getElementById("toast-floating");n||(n=document.createElement("div"),n.id="toast-floating",n.style.cssText="position:fixed;bottom:24px;right:24px;z-index:9999;transition:opacity 0.4s;pointer-events:none;",document.body.appendChild(n)),n.innerHTML=`<div class="px-6 py-3 rounded-xl shadow-2xl text-sm font-semibold flex items-center gap-3 ${"success"===t?"bg-green-600 text-white border border-green-400/40":"bg-red-600 text-white border border-red-400/40"}"><i class="fas ${"success"===t?"fa-check-circle":"fa-exclamation-triangle"}"></i>${e}</div>`,n.style.opacity="1",clearTimeout(n._hideTimer),n._hideTimer=setTimeout(()=>{n.style.opacity="0"},3500)}function btnSaving(e){if(!e||"BUTTON"!==e.tagName)return()=>{};const t=e.innerHTML,n=e.className;return e.disabled=!0,e.innerHTML='<i class="fas fa-spinner fa-spin mr-2"></i>Sauvegarde...',()=>{e.disabled=!1,e.innerHTML=t,e.className=n}}function btnSaved(e){e&&"BUTTON"===e.tagName&&(e.innerHTML='<i class="fas fa-check mr-2"></i>Sauvegardé !',e.classList.remove("bg-gold-500","hover:bg-gold-400","bg-green-600","hover:bg-green-500","bg-blue-600","hover:bg-blue-500","bg-purple-600","hover:bg-purple-500"),e.classList.add("bg-green-600","hover:bg-green-500"),e.disabled=!1)}!function(){const e=localStorage.getItem("leader_admin_token");if(e)try{const t=e.split(".");if(3!==t.length)throw new Error("JWT malformé");"admin"!==JSON.parse(atob(t[1].replace(/-/g,"+").replace(/_/g,"/"))).role&&(localStorage.removeItem("leader_admin_token"),adminToken=null)}catch(e){localStorage.removeItem("leader_admin_token"),adminToken=null}}();const RANK_COLORS={none:"text-gray-500 bg-gray-500/10",administrator:"text-slate-300 bg-slate-500/20",manager:"text-blue-300 bg-blue-500/20",captain:"text-cyan-300 bg-cyan-500/20",leader:"text-green-300 bg-green-500/20",mentor:"text-teal-300 bg-teal-500/20",superviseur:"text-yellow-300 bg-yellow-500/20",executive:"text-orange-300 bg-orange-500/20",president:"text-amber-300 bg-amber-500/20",director:"text-red-300 bg-red-500/20",boss:"text-pink-300 bg-pink-500/20",visionary:"text-gold-400 bg-gold-400/20"};function rankBadge(e){const t=(e||"none").toLowerCase();return`<span class="${RANK_COLORS[t]||"text-gray-400 bg-gray-500/10"} text-xs px-2 py-0.5 rounded-full font-medium">${e&&"none"!==e?e:"—"}</span>`}function statusBadge(e){return`<span class="${{AMI:"bg-gold-500/20 text-gold-400",Partenaire:"bg-purple-500/20 text-purple-300",Client:"bg-blue-500/20 text-blue-300",Membre:"bg-gray-500/20 text-gray-400"}[e]||"bg-gray-500/20 text-gray-400"} text-xs px-2 py-0.5 rounded-full font-medium">${e||"—"}</span>`}function orderStatusBadge(e){return`<span class="${{pending:"bg-yellow-500/20 text-yellow-400",proof_submitted:"bg-blue-500/20 text-blue-400",validated:"bg-green-500/20 text-green-400",rejected:"bg-red-500/20 text-red-400",active:"bg-green-500/20 text-green-400",expired:"bg-red-500/20 text-red-400"}[e]||"bg-gray-500/20 text-gray-400"} text-xs px-2 py-0.5 rounded-full">${e||"—"}</span>`}function commTypeBadge(e){return`<span class="${{prime_leadership:"bg-gold-500/20 text-gold-400",bonus_influence:"bg-purple-500/20 text-purple-300",bonus_rayonnement:"bg-cyan-500/20 text-cyan-300",valorisation_recommandation:"bg-blue-500/20 text-blue-300",fast_start:"bg-green-500/20 text-green-400",credit_croissance:"bg-orange-500/20 text-orange-300",reserve_strategique:"bg-red-500/20 text-red-400",admin_credit:"bg-gray-500/20 text-gray-300"}[e]||"bg-gray-500/20 text-gray-400"} text-xs px-2 py-0.5 rounded-full">${{prime_leadership:"Prime Leadership",bonus_influence:"Influence",bonus_rayonnement:"Rayonnement",valorisation_recommandation:"Valorisation",fast_start:"Fast Start",credit_croissance:"Crédit Croissance",reserve_strategique:"Réserve Strat.",admin_credit:"Admin"}[e]||e}</span>`}function commStatusBadge(e){return`<span class="${{pending:"bg-yellow-500/20 text-yellow-400",approved:"bg-green-500/20 text-green-400",paid:"bg-blue-500/20 text-blue-300",cancelled:"bg-red-500/20 text-red-400",non_withdrawable:"bg-orange-500/20 text-orange-300",locked:"bg-purple-500/20 text-purple-300"}[e]||"bg-gray-500/20 text-gray-400"} text-xs px-2 py-0.5 rounded-full">${e||"—"}</span>`}function showModal(e){document.getElementById("modal-content").innerHTML=e,document.getElementById("modal-overlay").classList.remove("hidden")}function closeModal(){document.getElementById("modal-overlay").classList.add("hidden")}async function doAdminLogin(){const e=document.getElementById("admin-email").value.trim(),t=document.getElementById("admin-password").value,n=document.getElementById("admin-login-error");n.classList.add("hidden");try{const n=await apiAuth("POST","/admin/login",{email:e,password:t});adminToken=n.token,localStorage.setItem("leader_admin_token",n.token),currentAdmin=n.admin,initAdminApp()}catch(e){n.textContent=e.error||"Identifiants incorrects",n.classList.remove("hidden")}}function doAdminLogout(){localStorage.removeItem("leader_admin_token"),adminToken=null,currentAdmin=null,document.getElementById("admin-app").classList.add("hidden"),document.getElementById("admin-auth-screen").classList.remove("hidden")}async function initAdminApp(){
+function openAdminSidebar(){const s=document.getElementById('admin-sidebar'),o=document.getElementById('admin-sidebar-overlay');if(s)s.classList.remove('-translate-x-full');if(o){o.classList.remove('hidden');document.body.style.overflow='hidden';}}function closeAdminSidebar(){const s=document.getElementById('admin-sidebar'),o=document.getElementById('admin-sidebar-overlay');if(s)s.classList.add('-translate-x-full');if(o){o.classList.add('hidden');document.body.style.overflow='';}}function toggleAdminSidebar(){const isMobile=window.innerWidth<768;if(isMobile){const s=document.getElementById('admin-sidebar');const isOpen=s&&!s.classList.contains('-translate-x-full');if(isOpen){closeAdminSidebar();}else{openAdminSidebar();}}}function _forceAdminLogout(e){localStorage.removeItem("leader_admin_token"),adminToken=null,currentAdmin=null,showToast(e||"Session expirée — veuillez vous reconnecter","error"),setTimeout(()=>{document.getElementById("admin-app")?.classList.add("hidden"),document.getElementById("admin-auth-screen")?.classList.remove("hidden")},1500)}function _showAccessDenied(permission){const el=document.getElementById("admin-page-content");if(!el)return;const perm=permission||"cette section";el.innerHTML=`<div class="flex flex-col items-center justify-center py-24 gap-6"><div class="w-20 h-20 rounded-full bg-red-500/10 border border-red-500/30 flex items-center justify-center"><i class="fas fa-lock text-red-400 text-3xl"></i></div><div class="text-center"><h2 class="text-xl font-bold text-white mb-2">Accès non autorisé</h2><p class="text-gray-400 text-sm max-w-sm">Vous n'avez pas la permission d'accéder à <span class="text-red-400 font-mono text-xs bg-red-900/20 px-2 py-0.5 rounded">${perm}</span>.<br>Contactez un Super Admin pour obtenir l'accès.</p></div><button onclick="showAdminPage('dashboard')" class="bg-dark-700 hover:bg-dark-600 text-gray-300 px-6 py-2.5 rounded-xl border border-dark-500 transition text-sm"><i class="fas fa-arrow-left mr-2"></i>Retour au Dashboard</button></div>`;}function apiAdmin(e,t,n){return adminToken?axios({method:e,url:`/api/admin${t}`,data:n,headers:{Authorization:`Bearer ${adminToken}`}}).then(e=>e.data).catch(e=>{const t=e.response?.status,n=e.response?.data?.code,r=e.response?.data;if(401===t||"INVALID_ADMIN_SESSION"===n){_forceAdminLogout("Session expirée — veuillez vous reconnecter");const err=r||{error:e.message};err._accessDenied=true;throw err;}if(403===t){const err=r||{error:e.message};err._accessDenied=true;_showAccessDenied(r?.required);throw err;}const err=r||{error:e.message};err._httpStatus=t;throw err}):(_forceAdminLogout("Aucune session active — veuillez vous connecter"),Promise.reject({error:"Non connecté"}))}function apiAuth(e,t,n){return axios({method:e,url:`/api/auth${t}`,data:n}).then(e=>e.data).catch(e=>{throw e.response?.data||{error:e.message}})}function fmt$(e){return"$"+Number(e||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}function fmtBV(e){return Number(e||0).toLocaleString("en-US",{maximumFractionDigits:0})+" BV"}function fmtDate(e){return e?new Date(e).toLocaleDateString("fr-FR",{day:"2-digit",month:"short",year:"numeric"}):"—"}function fmtDatetime(e){return e?new Date(e).toLocaleString("fr-FR",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"}):"—"}function fmtPct(e){return Number(e||0).toFixed(1)+"%"}function showToast(e,t="success"){let n=document.getElementById("toast-floating");n||(n=document.createElement("div"),n.id="toast-floating",n.style.cssText="position:fixed;bottom:24px;right:24px;z-index:9999;transition:opacity 0.4s;pointer-events:none;",document.body.appendChild(n)),n.innerHTML=`<div class="px-6 py-3 rounded-xl shadow-2xl text-sm font-semibold flex items-center gap-3 ${"success"===t?"bg-green-600 text-white border border-green-400/40":"bg-red-600 text-white border border-red-400/40"}"><i class="fas ${"success"===t?"fa-check-circle":"fa-exclamation-triangle"}"></i>${e}</div>`,n.style.opacity="1",clearTimeout(n._hideTimer),n._hideTimer=setTimeout(()=>{n.style.opacity="0"},3500)}function btnSaving(e){if(!e||"BUTTON"!==e.tagName)return()=>{};const t=e.innerHTML,n=e.className;return e.disabled=!0,e.innerHTML='<i class="fas fa-spinner fa-spin mr-2"></i>Sauvegarde...',()=>{e.disabled=!1,e.innerHTML=t,e.className=n}}function btnSaved(e){e&&"BUTTON"===e.tagName&&(e.innerHTML='<i class="fas fa-check mr-2"></i>Sauvegardé !',e.classList.remove("bg-gold-500","hover:bg-gold-400","bg-green-600","hover:bg-green-500","bg-blue-600","hover:bg-blue-500","bg-purple-600","hover:bg-purple-500"),e.classList.add("bg-green-600","hover:bg-green-500"),e.disabled=!1)}!function(){const e=localStorage.getItem("leader_admin_token");if(e)try{const t=e.split(".");if(3!==t.length)throw new Error("JWT malformé");"admin"!==JSON.parse(atob(t[1].replace(/-/g,"+").replace(/_/g,"/"))).role&&(localStorage.removeItem("leader_admin_token"),adminToken=null)}catch(e){localStorage.removeItem("leader_admin_token"),adminToken=null}}();const RANK_COLORS={none:"text-gray-500 bg-gray-500/10",administrator:"text-slate-300 bg-slate-500/20",manager:"text-blue-300 bg-blue-500/20",captain:"text-cyan-300 bg-cyan-500/20",leader:"text-green-300 bg-green-500/20",mentor:"text-teal-300 bg-teal-500/20",superviseur:"text-yellow-300 bg-yellow-500/20",executive:"text-orange-300 bg-orange-500/20",president:"text-amber-300 bg-amber-500/20",director:"text-red-300 bg-red-500/20",boss:"text-pink-300 bg-pink-500/20",visionary:"text-gold-400 bg-gold-400/20"};function rankBadge(e){const t=(e||"none").toLowerCase();return`<span class="${RANK_COLORS[t]||"text-gray-400 bg-gray-500/10"} text-xs px-2 py-0.5 rounded-full font-medium">${e&&"none"!==e?e:"—"}</span>`}function statusBadge(e){return`<span class="${{AMI:"bg-gold-500/20 text-gold-400",Partenaire:"bg-purple-500/20 text-purple-300",Client:"bg-blue-500/20 text-blue-300",Membre:"bg-gray-500/20 text-gray-400"}[e]||"bg-gray-500/20 text-gray-400"} text-xs px-2 py-0.5 rounded-full font-medium">${e||"—"}</span>`}function orderStatusBadge(e){return`<span class="${{pending:"bg-yellow-500/20 text-yellow-400",proof_submitted:"bg-blue-500/20 text-blue-400",validated:"bg-green-500/20 text-green-400",rejected:"bg-red-500/20 text-red-400",active:"bg-green-500/20 text-green-400",expired:"bg-red-500/20 text-red-400"}[e]||"bg-gray-500/20 text-gray-400"} text-xs px-2 py-0.5 rounded-full">${e||"—"}</span>`}function commTypeBadge(e){return`<span class="${{prime_leadership:"bg-gold-500/20 text-gold-400",bonus_influence:"bg-purple-500/20 text-purple-300",bonus_rayonnement:"bg-cyan-500/20 text-cyan-300",valorisation_recommandation:"bg-blue-500/20 text-blue-300",fast_start:"bg-green-500/20 text-green-400",credit_croissance:"bg-orange-500/20 text-orange-300",reserve_strategique:"bg-red-500/20 text-red-400",admin_credit:"bg-gray-500/20 text-gray-300"}[e]||"bg-gray-500/20 text-gray-400"} text-xs px-2 py-0.5 rounded-full">${{prime_leadership:"Prime Leadership",bonus_influence:"Influence",bonus_rayonnement:"Rayonnement",valorisation_recommandation:"Valorisation",fast_start:"Fast Start",credit_croissance:"Crédit Croissance",reserve_strategique:"Réserve Strat.",admin_credit:"Admin"}[e]||e}</span>`}function commStatusBadge(e){return`<span class="${{pending:"bg-yellow-500/20 text-yellow-400",approved:"bg-green-500/20 text-green-400",paid:"bg-blue-500/20 text-blue-300",cancelled:"bg-red-500/20 text-red-400",non_withdrawable:"bg-orange-500/20 text-orange-300",locked:"bg-purple-500/20 text-purple-300"}[e]||"bg-gray-500/20 text-gray-400"} text-xs px-2 py-0.5 rounded-full">${e||"—"}</span>`}function showModal(e){document.getElementById("modal-content").innerHTML=e,document.getElementById("modal-overlay").classList.remove("hidden")}function closeModal(){document.getElementById("modal-overlay").classList.add("hidden")}async function doAdminLogin(){const e=document.getElementById("admin-email").value.trim(),t=document.getElementById("admin-password").value,n=document.getElementById("admin-login-error");n.classList.add("hidden");try{const n=await apiAuth("POST","/admin/login",{email:e,password:t});adminToken=n.token,localStorage.setItem("leader_admin_token",n.token),currentAdmin=n.admin,initAdminApp()}catch(e){n.textContent=e.error||"Identifiants incorrects",n.classList.remove("hidden")}}function doAdminLogout(){localStorage.removeItem("leader_admin_token"),adminToken=null,currentAdmin=null,document.getElementById("admin-app").classList.add("hidden"),document.getElementById("admin-auth-screen").classList.remove("hidden")}async function initAdminApp(){
   if(!adminToken){document.getElementById("admin-auth-screen").classList.remove("hidden");return;}
   document.getElementById("admin-auth-screen").classList.add("hidden");
   document.getElementById("admin-app").classList.remove("hidden");
@@ -98,7 +98,163 @@ async function loadBrandingConfig(){
   }catch(e){
     console.warn('loadBrandingConfig error:', e);
   }
-}async function loadAdminBadges(){try{const e=(await apiAdmin("GET","/dashboard")).stats;setBadge("admin-ht-badge",e.holdingTankCount),setBadge("admin-act-badge",e.pendingOrders),setBadge("admin-wd-badge",e.pendingWithdrawals),setBadge("admin-kyc-badge",e.pendingKYC),setBadge("admin-support-badge",e.openTickets||0),setBadge("admin-cc-badge",e.pendingCCWithdrawals||0),document.getElementById("admin-header-info").textContent=`${e.totalMembers} membres · ${e.activeAMI} AMI actifs · BV Queue: ${e.pendingBVQueue||0}`}catch{}}function setBadge(e,t){const n=document.getElementById(e);n&&(t>0?(n.textContent=t,n.classList.remove("hidden")):n.classList.add("hidden"))}function showAdminPage(e){document.querySelectorAll(".admin-nav-btn").forEach(t=>t.classList.toggle("active",t.dataset.page===e)),document.getElementById("admin-page-title").textContent={dashboard:"Dashboard",members:"Membres","binary-tree":"Arbre Binaire","holding-tank":"Holding Tank",activations:"Activations",withdrawals:"Retraits",kyc:"Vérification KYC",commissions:"Commissions & Compensation",wallets:"Wallets",bv:"Volumes BV",licenses:"Licences","admin-fee":"Frais d'administration",config:"Configuration MLM",packages:"Gestion des Packages",campus:"Campus","package-service-access":"Accès Services par Package","payment-gateway":"Passerelle de Paiement",topups:"Recharges Wallet",reports:"Rapports",marketing:"Assets Marketing",admins:"Administrateurs","audit-log":"Journal d'Audit","cc-withdrawals":"Crédit de Croissance — Remboursements",support:"Support Client",team:"Équipe & Rôles","ai-agent":"Leader IA",administration:"Administration","earnings-docs":"Earnings & Documents","member-cards":"Cartes de Membre",emails:"Emails",broker:"Broker Triomarkets",subscriptions:"Abonnements Mensuels",landing:"Landing Page","i18n-languages":"Langues & Traductions"}[e]||e;const t=document.getElementById("admin-page-content");t.className="p-4 md:p-6 fade-in";const n={dashboard:adminDashboard,members:adminMembers,"binary-tree":adminBinaryTree,"holding-tank":adminHoldingTank,activations:adminActivations,withdrawals:adminWithdrawals,kyc:adminKycPage,commissions:adminCommissions,wallets:adminWallets,bv:adminBV,licenses:adminLicenses,"admin-fee":adminAdminFee,config:adminConfig,packages:adminPackages,campus:showAdminCampus,"package-service-access":adminPackageServiceAccess,"payment-gateway":adminPaymentGateway,topups:adminTopups,reports:adminReports,marketing:adminMarketing,admins:adminAdmins,"audit-log":adminAuditLog,"cc-withdrawals":adminCCWithdrawals,support:adminSupportPage,team:adminTeamPage,"ai-agent":adminAiAgentPage,administration:adminAdministration,"earnings-docs":adminEarningsDocs,"member-cards":adminMemberCards,emails:adminEmailsPage,broker:adminBrokerPage,subscriptions:adminSubscriptionsPage,landing:adminLandingPage,"i18n-languages":adminI18nLanguages};return n[e]?Promise.resolve(n[e](t)).then(r=>{setTimeout(_applyMobileFixes,300);return r;}):(t.innerHTML='<p class="text-gray-400">Page en construction</p>',setTimeout(_applyMobileFixes,300),Promise.resolve())}
+}async function loadAdminBadges(){try{const e=(await apiAdmin("GET","/dashboard")).stats;setBadge("admin-ht-badge",e.holdingTankCount),setBadge("admin-act-badge",e.pendingOrders),setBadge("admin-wd-badge",e.pendingWithdrawals),setBadge("admin-kyc-badge",e.pendingKYC),setBadge("admin-support-badge",e.openTickets||0),setBadge("admin-cc-badge",e.pendingCCWithdrawals||0),document.getElementById("admin-header-info").textContent=`${e.totalMembers} membres · ${e.activeAMI} AMI actifs · BV Queue: ${e.pendingBVQueue||0}`}catch{}}function setBadge(e,t){const n=document.getElementById(e);n&&(t>0?(n.textContent=t,n.classList.remove("hidden")):n.classList.add("hidden"))}function showAdminPage(e){document.querySelectorAll(".admin-nav-btn").forEach(t=>t.classList.toggle("active",t.dataset.page===e)),document.getElementById("admin-page-title").textContent={dashboard:"Dashboard",members:"Membres","binary-tree":"Arbre Binaire","holding-tank":"Holding Tank",activations:"Activations",withdrawals:"Retraits",kyc:"Vérification KYC",commissions:"Commissions & Compensation",wallets:"Wallets",bv:"Volumes BV",licenses:"Licences","admin-fee":"Frais d'administration",config:"Configuration MLM",packages:"Gestion des Packages",campus:"Campus","package-service-access":"Accès Services par Package","payment-gateway":"Passerelle de Paiement",topups:"Recharges Wallet",reports:"Rapports",marketing:"Assets Marketing",admins:"Administrateurs","audit-log":"Journal d'Audit","cc-withdrawals":"Crédit de Croissance — Remboursements",support:"Support Client",team:"Équipe & Rôles","ai-agent":"Leader IA",administration:"Administration","earnings-docs":"Earnings & Documents","member-cards":"Cartes de Membre",emails:"Emails",broker:"Broker Triomarkets",subscriptions:"Abonnements Mensuels",landing:"Landing Page","i18n-languages":"Langues & Traductions","leadx":"Intégration LeadX","iframe-services":"Liens iframe","dreamiles-store":"Boutique DreamMiles"}[e]||e;const t=document.getElementById("admin-page-content");t.className="p-4 md:p-6 fade-in";const n={dashboard:adminDashboard,members:adminMembers,"binary-tree":adminBinaryTree,"holding-tank":adminHoldingTank,activations:adminActivations,withdrawals:adminWithdrawals,kyc:adminKycPage,commissions:adminCommissions,wallets:adminWallets,bv:adminBV,licenses:adminLicenses,"admin-fee":adminAdminFee,config:adminConfig,packages:adminPackages,campus:showAdminCampus,"package-service-access":adminPackageServiceAccess,"payment-gateway":adminPaymentGateway,topups:adminTopups,reports:adminReports,marketing:adminMarketing,admins:adminAdmins,"audit-log":adminAuditLog,"cc-withdrawals":adminCCWithdrawals,support:adminSupportPage,team:adminTeamPage,"ai-agent":adminAiAgentPage,administration:adminAdministration,"earnings-docs":adminEarningsDocs,"member-cards":adminMemberCards,emails:adminEmailsPage,broker:adminBrokerPage,subscriptions:adminSubscriptionsPage,landing:adminLandingPage,"i18n-languages":adminI18nLanguages,"leadx":adminLeadXConfig,"iframe-services":adminIframeServices,"dreamiles-store":adminDreamilesStorePage};return n[e]?Promise.resolve(n[e](t)).then(r=>{if(e==='dashboard')renderRankQueueHealthBanner(t);setTimeout(_applyMobileFixes,300);return r;}):(t.innerHTML='<p class="text-gray-400">Page en construction</p>',setTimeout(_applyMobileFixes,300),Promise.resolve())}
+// Surveillance des rangs, en lecture seule : aucune action sur commissions ou jobs.
+async function renderRankQueueHealthBanner(root) {
+  try {
+    const health = await apiAdmin('GET', '/rank-queue-health');
+    if (document.getElementById('admin-page-content') !== root || !root.isConnected) return;
+    const summary = health.queue || {};
+    const pending = Number(summary.pending_eligible || 0);
+    const overdue = Number(summary.overdue_pending || 0);
+    const stale = Number(summary.stale_processing || 0);
+    const exhausted = Number(summary.exhausted || 0);
+    const age = health.last_success_age_minutes;
+    const cron = age === null ? 'Aucune fin du cron dédié vérifiée' : `Dernière fin du cron dédié : il y a ${age} min`;
+    const host = root.querySelector('.space-y-6');
+    if (!host || host.querySelector('#rank-queue-health-banner')) return;
+    host.insertAdjacentHTML('afterbegin', `<section id="rank-queue-health-banner" class="rounded-2xl border ${health.alert ? 'border-yellow-500/50 bg-yellow-900/20' : 'border-green-500/40 bg-green-900/20'} p-4" aria-live="polite">
+      <h3 class="font-semibold ${health.alert ? 'text-yellow-300' : 'text-green-300'}">Surveillance des rangs — ${health.alert ? 'attention requise' : 'file sous contrôle'}</h3>
+      <p class="text-sm text-gray-300 mt-1">${pending} job(s) admissible(s), ${overdue} en retard (&gt;15 min), ${stale} bail(s) expiré(s), ${exhausted} dossier(s) épuisé(s) à examiner.</p>
+      <p class="text-xs text-gray-400 mt-1">${cron}. Lecture seule : ne pas relancer en masse les primes historiques.</p>
+    </section>`);
+  } catch (_) { /* Le dashboard existant reste disponible si ce contrôle échoue. */ }
+}
+
+// ── Page Liens iframe — URLs des services ───────────────────────────────
+async function adminIframeServices(el) {
+  el.innerHTML = '<div class="flex justify-center py-16"><div class="loader"></div></div>';
+  let services = [], ezraTutorials = [];
+  try {
+    const res = await apiAdmin('GET', '/services');
+    services = res.services || [];
+    ezraTutorials = Array.from({ length: 3 }, (_, index) => (res.ezra_tutorials || [])[index] || { title: `Tutoriel ${index + 1}`, url: '' });
+  } catch (e) {
+    if (!e._accessDenied) el.innerHTML = '<p class="text-red-400 p-4">Erreur chargement services : ' + (e.error || e.message || 'inconnue') + '</p>';
+    return;
+  }
+  const attr = (value) => String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  el.innerHTML = `
+    <div class="space-y-6">
+      <div>
+        <h2 class="text-xl font-bold text-white flex items-center gap-2 mb-1">
+          <i class="fas fa-window-maximize text-gold-400"></i> Liens iframe des services
+        </h2>
+        <p class="text-sm text-gray-400">URL affichée dans l'iframe côté membre pour chaque service.</p>
+      </div>
+      <div class="overflow-x-auto rounded-2xl border border-dark-600">
+        <table class="w-full text-sm">
+          <thead>
+            <tr class="bg-dark-700 text-gray-400 uppercase text-xs">
+              <th class="px-4 py-3 text-left w-48">Service</th>
+              <th class="px-4 py-3 text-left">URL iframe</th>
+              <th class="px-4 py-3 text-center w-32">Action</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-dark-600">
+            ${services.map(s => `
+              <tr class="bg-dark-800 hover:bg-dark-700 transition" id="ifs-row-${s.id}">
+                <td class="px-4 py-3">
+                  <div class="font-medium text-white">${s.name}</div>
+                  <div class="text-xs text-gray-500">${s.slug || ''}</div>
+                </td>
+                <td class="px-4 py-3">
+                  <input
+                    id="ifs-url-${s.id}"
+                    type="url"
+                    value="${(s.url || '').replace(/"/g, '&quot;')}"
+                    placeholder="https://..."
+                    class="w-full bg-dark-600 border border-dark-500 text-white text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-gold-500 placeholder-gray-600"
+                  />
+                </td>
+                <td class="px-4 py-3 text-center">
+                  <button
+                    onclick="window._saveIframeUrl(${s.id}, this)"
+                    class="bg-gold-500 hover:bg-gold-400 text-dark-900 font-semibold text-xs px-4 py-2 rounded-lg transition">
+                    Sauvegarder
+                  </button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+      <section class="rounded-2xl border border-emerald-500/25 bg-dark-800 p-5 sm:p-6 space-y-5" aria-labelledby="ezra-tutorial-admin-title">
+        <div>
+          <h3 id="ezra-tutorial-admin-title" class="text-lg font-bold text-white flex items-center gap-2"><i class="fab fa-vimeo-v text-emerald-400"></i> Tutoriels Vimeo EZRA</h3>
+          <p class="text-sm text-gray-400 mt-1">Configurez jusqu'à trois vidéos affichées en carrousel dans le guide membre EZRA.</p>
+        </div>
+        <div class="grid gap-4 lg:grid-cols-3">
+          ${ezraTutorials.map((video, index) => `
+            <article class="rounded-xl border border-dark-600 bg-dark-700/50 p-4 space-y-3">
+              <div class="text-xs font-bold uppercase tracking-wide text-emerald-300">Vidéo ${index + 1}</div>
+              <label class="block text-xs text-gray-400">Titre
+                <input id="ezra-tutorial-title-${index}" maxlength="120" value="${attr(video.title)}" class="mt-1 w-full bg-dark-600 border border-dark-500 text-white rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500" />
+              </label>
+              <label class="block text-xs text-gray-400">Lien Vimeo
+                <input id="ezra-tutorial-url-${index}" type="url" value="${attr(video.url)}" placeholder="https://vimeo.com/123456789" class="mt-1 w-full bg-dark-600 border border-dark-500 text-white rounded-lg px-3 py-2 focus:outline-none focus:border-emerald-500" />
+              </label>
+            </article>
+          `).join('')}
+        </div>
+        <div class="flex items-center gap-3">
+          <button id="ezra-tutorial-save" onclick="window._saveEzraTutorials(this)" class="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm px-5 py-2.5 rounded-lg transition"><i class="fas fa-save mr-2"></i>Enregistrer les tutoriels</button>
+          <span id="ezra-tutorial-status" class="text-sm text-gray-400" aria-live="polite"></span>
+        </div>
+      </section>
+    </div>
+  `;
+}
+window._saveIframeUrl = async function(id, btn) {
+  const input = document.getElementById('ifs-url-' + id);
+  if (!input) return;
+  const url = input.value.trim();
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+  try {
+    await apiAdmin('PATCH', '/services/' + id + '/url', { url });
+    btn.innerHTML = '<i class="fas fa-check"></i> OK';
+    btn.classList.remove('bg-gold-500', 'hover:bg-gold-400');
+    btn.classList.add('bg-green-600');
+    setTimeout(() => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      btn.classList.add('bg-gold-500', 'hover:bg-gold-400');
+      btn.classList.remove('bg-green-600');
+    }, 2000);
+  } catch (e) {
+    showToast(e.error || 'Erreur sauvegarde', 'error');
+    btn.disabled = false;
+    btn.innerHTML = orig;
+  }
+};
+window._saveEzraTutorials = async function(btn) {
+  const status = document.getElementById('ezra-tutorial-status');
+  const videos = Array.from({ length: 3 }, (_, index) => ({
+    title: document.getElementById('ezra-tutorial-title-' + index)?.value?.trim() || `Tutoriel ${index + 1}`,
+    url: document.getElementById('ezra-tutorial-url-' + index)?.value?.trim() || '',
+  }));
+  const original = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Enregistrement…';
+  if (status) status.textContent = '';
+  try {
+    const result = await apiAdmin('PATCH', '/services/ezra-tutorials', { videos });
+    (result.ezra_tutorials || []).forEach((video, index) => {
+      const input = document.getElementById('ezra-tutorial-url-' + index);
+      if (input) input.value = video.url || '';
+    });
+    btn.innerHTML = '<i class="fas fa-check mr-2"></i>Enregistré';
+    if (status) { status.textContent = 'Le carrousel EZRA est à jour.'; status.className = 'text-sm text-emerald-400'; }
+  } catch (e) {
+    btn.disabled = false;
+    btn.innerHTML = original;
+    if (status) { status.textContent = e.error || 'Erreur de sauvegarde'; status.className = 'text-sm text-red-400'; }
+    return;
+  }
+  setTimeout(() => { btn.disabled = false; btn.innerHTML = original; }, 1800);
+};
 // ── Auto-refresh système ─────────────────────────────────────────────────
 function _currentPage(){var a=document.querySelector('.admin-nav-btn.active');return a?a.dataset.page:'dashboard';}
 async function _refreshCurrentPage(){try{await showAdminPage(_currentPage());}catch(e){}try{loadAdminBadges();}catch(e){}}
@@ -1074,7 +1230,8 @@ window.execActivateLicense = execActivateLicense;
 async function viewMember(e){try{const t=await apiAdmin("GET",`/members/${e}`),n=t.member,a=t.wallet,s=t.rankConfig||null,r=s?.badge_url||null;showModal(`\n    <div class="p-6 space-y-5 max-h-[80vh] overflow-y-auto">\n      \x3c!-- En-tête avec badge SVG premium --\x3e\n      <div class="flex justify-between items-start">\n        <div class="flex items-center gap-4">\n          ${n.current_rank&&"none"!==n.current_rank?`\n      <div class="flex flex-col items-center gap-2">\n        <div class="relative">\n          <div class="w-20 h-20 rounded-full overflow-hidden flex items-center justify-center\n                      ${r?"bg-transparent":"bg-gradient-to-br from-dark-600 to-dark-800 border-2 border-dark-500"}\n                      shadow-xl">\n            ${r?`<img src="${r}" class="w-full h-full object-cover" style="border-radius:50%"\n                      onerror="this.parentElement.innerHTML='<i class=\\'fas fa-medal text-gold-400 text-3xl\\'></i>'">`:'<i class="fas fa-medal text-gold-400 text-3xl"></i>'}\n          </div>\n          <div class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-green-500 border-2 border-dark-800 flex items-center justify-center">\n            <i class="fas fa-check text-white text-[9px]"></i>\n          </div>\n        </div>\n        ${rankBadge(n.current_rank)}\n      </div>`:'\n      <div class="flex flex-col items-center gap-2">\n        <div class="w-16 h-16 rounded-full bg-dark-700 border-2 border-dark-500 flex items-center justify-center">\n          <i class="fas fa-user text-gray-600 text-2xl"></i>\n        </div>\n        <span class="text-xs text-gray-500">Aucun rang</span>\n      </div>'}\n          <div>\n            <h3 class="font-bold text-xl">${n.first_name} ${n.last_name}</h3>\n            <div class="text-gold-400 font-mono text-sm mt-0.5">${n.unique_id}</div>\n            <div class="mt-1">${statusBadge(n.member_status)}</div>\n          </div>\n        </div>\n        <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1"><i class="fas fa-times"></i></button><button onclick="downloadMemberReport('${n.id}','${n.first_name} ${n.last_name}')" class="bg-red-600 hover:bg-red-500 text-white font-semibold px-3 py-1.5 rounded-lg text-xs transition"><i class="fas fa-file-pdf mr-1.5"></i>Rapport PDF</button>\n      </div>\n      <div class="grid grid-cols-2 gap-3 text-sm">\n        <div class="bg-dark-700 rounded-lg p-3"><div class="text-xs text-gray-400 mb-1">Email</div>${n.email}</div>\n        <div class="bg-dark-700 rounded-lg p-3"><div class="text-xs text-gray-400 mb-1">Téléphone</div>${n.phone||"—"}</div>\n        <div class="bg-dark-700 rounded-lg p-3"><div class="text-xs text-gray-400 mb-1">Statut</div>${statusBadge(n.member_status)}</div>\n        <div class="bg-dark-700 rounded-lg p-3"><div class="text-xs text-gray-400 mb-1">Rang actuel</div>${rankBadge(n.current_rank)}</div>\n        <div class="bg-dark-700 rounded-lg p-3"><div class="text-xs text-gray-400 mb-1">Package</div><span class="text-sm">${n.package_type||"—"}</span></div>\n        <div class="bg-dark-700 rounded-lg p-3"><div class="text-xs text-gray-400 mb-1">KYC</div><span class="text-xs ${"verified"===n.kyc_status?"text-green-400":"text-yellow-400"}">${n.kyc_status}</span></div>\n        <div class="bg-dark-700 rounded-lg p-3"><div class="text-xs text-gray-400 mb-1">Licence</div><span class="${n.license_active?"text-green-400":"text-red-400"} text-sm font-medium">${n.license_active?"Active":"Inactive"}</span>${n.license_expires_at?`<div class="text-[10px] text-gray-500">expire ${fmtDate(n.license_expires_at)}</div>`:""}</div>\n        <div class="bg-dark-700 rounded-lg p-3"><div class="text-xs text-gray-400 mb-1">Holding Tank</div><span class="${n.in_holding_tank?"text-orange-400":"text-green-400"} text-sm">${n.in_holding_tank?"En attente":"Placé"}</span></div>\n      </div>\n      <div class="bg-dark-700 rounded-xl p-4">\n        <div class="text-xs text-gray-400 mb-3 font-medium uppercase">Volumes BV (mensuel)</div>\n        <div class="grid grid-cols-3 gap-3 text-center">\n          <div><div class="text-xs text-gray-500">Gauche</div><div class="text-blue-400 font-bold">${fmtBV(n.left_bv_monthly)}</div></div>\n          <div><div class="text-xs text-gray-500">Droite</div><div class="text-green-400 font-bold">${fmtBV(n.right_bv_monthly)}</div></div>\n          <div><div class="text-xs text-gray-500">Personnel</div><div class="text-gold-400 font-bold">${fmtBV(n.personal_bv_monthly)}</div></div>\n        </div>\n      </div>\n      <div class="bg-dark-700 rounded-xl p-4">\n        <div class="text-xs text-gray-400 mb-3 font-medium uppercase">Wallet</div>\n        <div class="grid grid-cols-3 gap-3 text-center">\n          <div><div class="text-xs text-gray-500">Solde</div><div class="text-gold-400 font-bold">${fmt$(a?.balance)}</div></div>\n          <div><div class="text-xs text-gray-500">Total gagné</div><div class="text-green-400 font-bold">${fmt$(a?.total_earned)}</div></div>\n          <div><div class="text-xs text-gray-500">Total retiré</div><div class="text-red-400 font-bold">${fmt$(a?.total_withdrawn)}</div></div>\n        </div>\n        ${n.credit_croissance>0?`<div class="mt-2 text-xs text-orange-300">Crédit Croissance: ${fmt$(n.credit_croissance)}</div>`:""}\n        ${n.reserve_strategique>0?`<div class="text-xs text-purple-300">Réserve Stratégique: ${fmt$(n.reserve_strategique)}</div>`:""}\n      </div>\n      \x3c!-- CDC v2 A11 — Frais admin, Licence admin actions --\x3e\n      <div class="bg-dark-700 rounded-xl p-4">\n        <div class="text-xs text-gray-400 mb-3 font-medium uppercase tracking-wider">\n          <i class="fas fa-shield-halved mr-1 text-gold-400"></i>Administration CDC v2\n        </div>\n        <div class="grid grid-cols-1 gap-2">\n          \x3c!-- Frais admin --\x3e\n          <div class="flex items-center justify-between bg-dark-800 rounded-lg px-3 py-2">\n            <div>\n              <span class="text-xs text-gray-400">Frais admin ($49)</span>\n              <span class="ml-2 text-xs ${n.admin_fee_paid?"text-green-400":"text-red-400"} font-medium">\n                ${n.admin_fee_paid?"OK Réglés"+(n.admin_fee_paid_at?" — "+fmtDate(n.admin_fee_paid_at):""):"X Non réglés"}\n              </span>\n            </div>\n            ${n.admin_fee_paid?"":`<button onclick="adminMarkFeePaid('${n.id}')" class="text-xs bg-green-600/20 text-green-400 border border-green-500/30 px-3 py-1.5 rounded-lg hover:bg-green-600/30 transition whitespace-nowrap">\n              <i class="fas fa-check mr-1"></i>Marquer payés\n            </button>`}\n          </div>\n          \x3c!-- Licence admin --\x3e\n          <div class="flex items-center justify-between bg-dark-800 rounded-lg px-3 py-2">\n            <div>\n              <span class="text-xs text-gray-400">Licence</span>\n              <span class="ml-2 text-xs ${n.license_active?"text-green-400":"text-red-400"} font-medium">\n                ${n.license_active?"OK Active"+(n.license_expires_at?" → "+fmtDate(n.license_expires_at):""):"X Inactive"}\n              </span>\n            </div>\n            <div class="flex gap-2">\n              <button onclick="adminRenewLicense('${n.id}','${n.first_name} ${n.last_name}')" class="text-xs bg-blue-600 text-white border border-blue-400/60 px-2.5 py-1.5 rounded-lg hover:bg-blue-500 transition whitespace-nowrap">\n                <i class="fas fa-rotate-right mr-1"></i>Renouveler\n              </button>\n              ${n.license_active?`<button onclick="adminSuspendLicense('${n.id}','${n.first_name} ${n.last_name}')" class="text-xs bg-red-600/20 text-red-400 border border-red-500/30 px-2.5 py-1.5 rounded-lg hover:bg-red-600/30 transition whitespace-nowrap">\n                <i class="fas fa-ban mr-1"></i>Suspendre\n              </button>`:""}\n              ${!n.license_active?`<button onclick=\"activateMemberLicense('${n.id}','${n.first_name} ${n.last_name}')\" class=\"text-xs bg-green-600/20 text-green-400 border border-green-500/30 px-2.5 py-1.5 rounded-lg hover:bg-green-600/30 transition whitespace-nowrap\">\n                <i class=\"fas fa-key mr-1\"></i>Activer\n              </button>`:""}\n            </div>\n          </div>\n          \x3c!-- Package info CDC v2 --\x3e\n          <div class="flex items-center justify-between bg-dark-800 rounded-lg px-3 py-2">\n            <span class="text-xs text-gray-400">Package actif</span>\n            <span class="text-xs text-white font-medium">${n.package_name||n.package_type||"—"}</span>\n          </div>\n          <!-- Statut membre admin -->\n          <div class="bg-dark-800 rounded-lg px-3 py-2 space-y-2">\n            <div class="flex items-center justify-between">\n              <div class="flex items-center gap-2">\n                <span class="text-xs text-gray-400">Statut membre</span>\n                <span id="member-status-badge-${n.id}">${statusBadge(n.member_status)}</span>\n              </div>\n              <button onclick="adminRecalculateStatus('${n.id}','${n.first_name} ${n.last_name}')" class="text-xs bg-yellow-600/20 text-yellow-400 border border-yellow-500/30 px-2.5 py-1.5 rounded-lg hover:bg-yellow-600/30 transition whitespace-nowrap">\n                <i class="fas fa-rotate mr-1"></i>Recalculer\n              </button>\n            </div>\n            <div class="flex items-center gap-2">\n              <select id="force-status-select-${n.id}" class="flex-1 bg-dark-700 border border-dark-500 text-white text-xs rounded-lg px-2 py-1.5 focus:outline-none focus:border-gold-500">\n                <option value="">— Choisir un statut à forcer —</option>\n                <option value="AMI">AMI (licence + package)</option>\n                <option value="Partenaire">Partenaire (licence seule)</option>\n                <option value="Client">Client (package seul)</option>\n                <option value="Membre">Membre (aucun)</option>\n              </select>\n              <button onclick="adminSetStatus('${n.id}','${n.first_name} ${n.last_name}')" class="text-xs bg-purple-600/20 text-purple-400 border border-purple-500/30 px-2.5 py-1.5 rounded-lg hover:bg-purple-600/30 transition whitespace-nowrap">\n                <i class="fas fa-pen mr-1"></i>Forcer\n              </button>\n            </div>\n          </div>\n        </div>\n      </div>\n\n      ${(t.commissions||[]).length>0?`\n      <div>\n        <div class="text-sm font-medium mb-2">Dernières commissions</div>\n        ${t.commissions.slice(0,5).map(e=>`\n        <div class="flex items-center justify-between text-xs bg-dark-700 rounded-lg p-2.5 mb-1">\n          <span>${commTypeBadge(e.type)}</span>\n          <span class="text-green-400 font-bold">${fmt$(e.amount)}</span>\n          <span class="text-gray-500">${e.period||fmtDate(e.created_at)}</span>\n          ${commStatusBadge(e.status)}\n        </div>`).join("")}\n      </div>`:""}\n      <div class="text-xs text-gray-500 pt-1">Inscrit le ${fmtDatetime(n.created_at)}</div>\n\n      \x3c!-- SECTION : Parrainage — Lignée ascendante + downline --\x3e\n      <div class="bg-dark-700 rounded-xl p-4 border border-indigo-500/20">\n        <div class="flex items-center justify-between mb-3">\n          <div class="text-xs text-gray-400 font-medium uppercase tracking-wider">\n            <i class="fas fa-sitemap mr-1 text-indigo-400"></i>Parrainage\n          </div>\n          <button onclick="loadAdminSponsorship('${n.id}')"\n            class="text-xs text-indigo-400 hover:text-indigo-300 px-2 py-1 rounded bg-indigo-900/20 hover:bg-indigo-900/30 transition">\n            <i class="fas fa-rotate-right mr-1"></i>Actualiser\n          </button>\n        </div>\n        <div id="admin-sponsorship-${n.id}" class="text-xs text-gray-500 italic">Chargement…</div>\n      </div>\n\n      \x3c!-- SECTION : Valorisation Recommandation reçues --\x3e\n      <div class="bg-dark-700 rounded-xl p-4 border border-blue-500/20">\n        <div class="flex items-center justify-between mb-3">\n          <div class="text-xs text-gray-400 font-medium uppercase tracking-wider">\n            <i class="fas fa-handshake mr-1 text-blue-400"></i>Valorisation Recommandation reçues\n          </div>\n          <button onclick="loadMemberVR('${n.id}')"\n            class="text-xs text-blue-400 hover:text-blue-300 px-2 py-1 rounded bg-blue-900/20 hover:bg-blue-900/30 transition">\n            <i class="fas fa-rotate-right mr-1"></i>Actualiser\n          </button>\n        </div>\n        <div id="member-vr-${n.id}" class="text-xs text-gray-500 italic">Chargement…</div>\n      </div>\n\n      \x3c!-- SECTION : Diagnostic Rang --\x3e\n      <div class="bg-dark-700 rounded-xl p-4 border border-blue-500/20">\n        <div class="flex items-center justify-between mb-3">\n          <div class="text-xs text-gray-400 font-medium uppercase tracking-wider">\n            <i class="fas fa-trophy mr-1 text-blue-400"></i>Diagnostic Rang\n          </div>\n          <button onclick="loadRankDiagnosis('${n.id}')"\n            class="text-xs text-blue-400 hover:text-blue-300 px-2 py-1 rounded bg-blue-900/20 hover:bg-blue-900/30 transition">\n            <i class="fas fa-rotate-right mr-1"></i>Actualiser\n          </button>\n        </div>\n        <div id="rank-diagnosis-${n.id}" class="text-xs text-gray-500 italic">Chargement…</div>\n      </div>\n\n      \x3c!-- SECTION : Nettoyage des slots binaires --\x3e\n      <div class="bg-dark-700 rounded-xl p-4 border border-red-500/20">\n        <div class="text-xs text-gray-400 mb-3 font-medium uppercase tracking-wider">\n          <i class="fas fa-broom mr-1 text-red-400"></i>Slots Binaires — Nettoyage Admin\n        </div>\n        <div id="binary-slots-${n.id}" class="text-xs text-gray-500 italic">Chargement des slots…</div>\n      </div>\n\n      \x3c!-- SECTION : Reset Placement ─────────────────────────────── --\x3e\n      <div class="bg-dark-700 rounded-xl p-4 border border-orange-500/30">\n        <div class="text-xs text-gray-400 mb-3 font-medium uppercase tracking-wider">\n          <i class="fas fa-rotate-left mr-1 text-orange-400"></i>Reset Placement Binaire\n        </div>\n        ${!n.binary_parent_id&&n.in_holding_tank?'<div class="text-xs text-orange-300 italic flex items-center gap-2">\n               <i class="fas fa-clock text-orange-400"></i>\n               Ce membre est déjà en Holding Tank — aucun placement actif à annuler.\n             </div>':`<div class="space-y-3">\n               <div class="bg-orange-900/20 border border-orange-500/20 rounded-lg p-3 text-xs text-orange-200 leading-relaxed">\n                 <i class="fas fa-exclamation-triangle mr-1 text-orange-400"></i>\n                 <strong>Action irréversible.</strong> Ce membre sera retiré de l'arbre binaire, ses BV propagés annulés,\n                 ses commissions liées annulées, et il retournera dans le Holding Tank de son parrain pour être replacé proprement.\n               </div>\n               <div class="bg-dark-800 rounded-lg px-3 py-2 text-xs">\n                 <span class="text-gray-500">Position actuelle :</span>\n                 <span class="text-orange-300 font-mono ml-2">\n                   ${n.binary_parent_id?`Parent : ${n.binary_parent_id.substring(0,8)}… | Slot : ${n.binary_position||"?"}`:"Non placé dans l'arbre"}\n                 </span>\n               </div>\n               <button onclick="confirmResetPlacement('${n.id}','${n.first_name} ${n.last_name}','${n.unique_id}')"\n                 class="w-full px-4 py-2.5 bg-orange-600/20 text-orange-300 border border-orange-500/40 rounded-xl\n                        hover:bg-orange-600/30 hover:text-orange-200 transition text-sm font-semibold flex items-center justify-center gap-2">\n                 <i class="fas fa-rotate-left"></i>\n                 Annuler le placement — Retour Holding Tank\n               </button>\n             </div>`}\n\n      <div class=\"mt-3 pt-3 border-t border-dark-600\"><button onclick=\"openMoveMember(\'${n.id}\',\'${n.first_name} ${n.last_name}\',\'${n.unique_id}\')\" class=\"w-full bg-indigo-600 text-white font-semibold px-4 py-2.5 rounded-xl hover:bg-indigo-500 transition text-sm flex items-center justify-center gap-2\"><i class=\"fas fa-arrows-up-down-left-right mr-2\"></i>Déplacer dans l’arbre binaire</button><p class=\"text-xs text-gray-500 text-center mt-1\">Déplace ce membre vers une nouvelle position</p></div>\n\n      <div class=\"mt-4 pt-4 border-t border-dark-600\">\n        <button onclick=\"adminRecalculBonus(\'${n.id}\',\'${n.first_name} ${n.last_name}\')\"\n          class=\"w-full bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 font-semibold px-4 py-2.5 rounded-xl hover:bg-indigo-600/30 transition text-sm flex items-center justify-center gap-2\">\n          <i class=\"fas fa-history mr-2\"></i>Recalcul bonus rétroactif\n        </button>\n        <p class=\"text-xs text-gray-500 text-center mt-1\">Recalcule rayonnement + influence pour le mois courant (respecte le toggle rétroactivité)</p>\n      </div>\n      </div>\n    </div>\n
       <!-- SECTION : Ajustements manuels -->\n      <div class="bg-dark-700 rounded-xl border border-purple-500/20 overflow-hidden">\n        <button onclick="toggleOverridePanel('${n.id}')"\n          class="w-full flex items-center justify-between px-4 py-3 hover:bg-purple-900/10 transition">\n          <div class="flex items-center gap-2">\n            <i class="fas fa-sliders text-purple-400"></i>\n            <span class="text-sm font-semibold text-purple-300">Ajustements manuels</span>\n          </div>\n          <i id="override-chevron-${n.id}" class="fas fa-chevron-down text-purple-400 text-xs"></i>\n        </button>\n        <div id="override-content-${n.id}" class="hidden px-4 pb-4">\n          <div class="flex justify-center py-8"><div class="loader"></div></div>\n        </div>\n      </div>
 
-    </div>`),loadBinarySlots(n.id),loadRankDiagnosis(n.id),loadMemberVR(n.id),loadAdminSponsorship(n.id)}catch(e){showToast(e.error||"Erreur","error")}}async function loadAdminSponsorship(e){const t=document.getElementById(`admin-sponsorship-${e}`);if(t)try{const a=await apiAdmin("GET",`/members/${e}/sponsorship`),s=a.ancestry&&a.ancestry.length>0?`<div class="mb-3">\n           <div class="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5 font-semibold">\n             <i class="fas fa-arrow-up mr-1 text-indigo-400"></i>Lignée ascendante (parrain → grand-parrain…)\n           </div>\n           <div class="flex flex-wrap items-center gap-1.5">\n             ${a.ancestry.map((e,t)=>`\n               <div class="flex items-center gap-1.5">\n                 ${t>0?'<i class="fas fa-chevron-right text-gray-600 text-[9px]"></i>':""}\n                 <div class="bg-dark-800 border border-indigo-500/30 rounded-lg px-2.5 py-1.5">\n                   <div class="text-xs font-semibold text-indigo-300">${e.first_name} ${e.last_name}</div>\n                   <div class="text-[10px] text-gray-500 font-mono">${e.unique_id}</div>\n                   <div class="text-[10px] text-gray-600 mt-0.5">${rankBadge(e.current_rank)}</div>\n                 </div>\n               </div>`).join("")}\n           </div>\n         </div>`:'<div class="text-[10px] text-gray-500 mb-3 italic">Ce membre n\'a pas de parrain enregistré (root)</div>';function n(e,t){const a=20*t,s={administrator:"#94A3B8",manager:"#93C5FD",captain:"#67E8F9",leader:"#86EFAC",mentor:"#5EEAD4",superviseur:"#FDE047",executive:"#FDBA74",president:"#FCD34D",director:"#FCA5A5",boss:"#F9A8D4",visionary:"#F59E0B"}[e.current_rank]||"#6B7280",r=`${(e.first_name||"?")[0]}${(e.last_name||"?")[0]}`.toUpperCase(),i=e.children&&e.children.length>0,l=`adm-sp-${e.id.substring(0,8)}`;return`<div style="margin-left:${a}px; padding-top:3px;">\n        <div class="flex items-center gap-2 group py-1">\n          ${t>0?'<div style="width:14px;height:1px;background:#374151;margin-left:-14px;flex-shrink:0"></div>':""}\n          \x3c!-- Avatar --\x3e\n          <div class="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 text-[10px] font-bold"\n               style="background:${s}22;border:1.5px solid ${s};color:${s}">\n            ${r}\n          </div>\n          \x3c!-- Infos --\x3e\n          <div class="flex-1 min-w-0">\n            <div class="flex items-center gap-1.5 flex-wrap">\n              <span class="text-xs font-semibold text-white">${e.first_name} ${e.last_name}</span>\n              <span class="text-[10px] text-gray-500 font-mono">${e.unique_id}</span>\n              ${rankBadge(e.current_rank)}\n              <span class="text-[9px] ${e.license_active?"text-green-400":"text-red-400"}">${e.license_active?"Actif":"Inactif"}</span>\n              ${i?`<button onclick="toggleAdmSpNode('${l}')"\n                class="text-[10px] text-indigo-400 hover:text-indigo-300 ml-1">\n                <i id="${l}-icon" class="fas fa-chevron-down text-[8px]"></i>\n                ${e.children.length} filleul${e.children.length>1?"s":""}\n              </button>`:""}\n            </div>\n          </div>\n          \x3c!-- Lien détail --\x3e\n          <button onclick="viewMember('${e.id}')"\n            class="opacity-0 group-hover:opacity-100 transition text-[10px] text-blue-400 hover:text-blue-300 flex-shrink-0 px-1.5 py-0.5 rounded bg-blue-900/20">\n            <i class="fas fa-eye"></i>\n          </button>\n        </div>\n        ${i?`\n        <div id="${l}-children" class="border-l border-dark-600 ml-3">\n          ${e.children.map(e=>n(e,t+1)).join("")}\n        </div>`:""}\n      </div>`}const r=a.totalCount,i=`\n      <div class="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5 font-semibold">\n        <i class="fas fa-arrow-down mr-1 text-indigo-400"></i>Downline de parrainage\n        <span class="text-indigo-400 font-bold ml-1">${r}</span> membre${r>1?"s":""}\n        <span class="text-gray-600 ml-1">(${a.activeCount} actif${a.activeCount>1?"s":""})</span>\n      </div>\n      ${a.downline&&a.downline.length>0?`<div class="bg-dark-800 rounded-lg p-3 border border-dark-600 max-h-64 overflow-y-auto">\n             ${a.downline.map(e=>n(e,0)).join("")}\n           </div>`:'<div class="text-[10px] text-gray-500 italic">Aucun filleul dans le réseau de parrainage</div>'}`;t.innerHTML=s+i}catch(l){if(!l._accessDenied){t.innerHTML=`<span class="text-red-400">Erreur : ${l.error||l.message}</span>`}}}function toggleAdmSpNode(e){const t=document.getElementById(`${e}-children`),n=document.getElementById(`${e}-icon`);if(!t)return;const a="none"===t.style.display;t.style.display=a?"":"none",n&&(n.className=`fas ${a?"fa-chevron-down":"fa-chevron-right"} text-[8px]`)}async function adminViewSponsorship(e,t){showModal(`\n  <div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto min-w-[600px]">\n    <div class="flex items-center justify-between">\n      <div class="flex items-center gap-2">\n        <i class="fas fa-sitemap text-indigo-400 text-lg"></i>\n        <h3 class="font-bold text-lg">Arbre de parrainage</h3>\n        <span class="text-gray-400 text-sm font-normal">— ${t}</span>\n      </div>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1"><i class="fas fa-times"></i></button>\n    </div>\n    <div id="admin-sp-modal-body">\n      <div class="flex justify-center py-8"><div class="loader"></div></div>\n    </div>\n  </div>`);try{const a=await apiAdmin("GET",`/members/${e}/sponsorship`),s=document.getElementById("admin-sp-modal-body");if(!s)return;const r=a.ancestry&&a.ancestry.length>0?`<div class="bg-dark-800 border border-indigo-500/20 rounded-xl p-4 mb-4">\n           <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider mb-3">\n             <i class="fas fa-arrow-up mr-1 text-indigo-400"></i>Lignée ascendante — qui a parrainé ce membre\n           </div>\n           <div class="flex flex-wrap items-center gap-2">\n             \x3c!-- Membre lui-même --\x3e\n             <div class="bg-indigo-900/30 border border-indigo-500/40 rounded-lg px-3 py-2 text-center">\n               <div class="text-xs font-bold text-indigo-300">${t}</div>\n               <div class="text-[10px] text-gray-500">← vous regardez ce membre</div>\n             </div>\n             ${a.ancestry.map((e,t)=>`\n             <i class="fas fa-chevron-right text-gray-600 text-xs"></i>\n             <div class="bg-dark-700 border border-dark-500 rounded-lg px-3 py-2 text-center cursor-pointer hover:border-blue-500/40 transition"\n                  onclick="closeModal();setTimeout(()=>viewMember('${e.id}'),100)" title="Voir le profil">\n               <div class="text-xs font-semibold text-white">${e.first_name} ${e.last_name}</div>\n               <div class="text-[10px] text-gray-500 font-mono">${e.unique_id}</div>\n               <div class="mt-0.5">${rankBadge(e.current_rank)}</div>\n               <div class="text-[9px] text-gray-600 mt-0.5">${0===t?"Parrain direct":`Niveau ${t+1}`}</div>\n             </div>`).join("")}\n           </div>\n         </div>`:'<div class="bg-dark-800 border border-dark-600 rounded-xl p-4 mb-4 text-center text-sm text-gray-500">\n           <i class="fas fa-anchor mr-1"></i>Ce membre est à la racine (pas de parrain)\n         </div>';function n(e,t){const a=22*t,s={administrator:"#94A3B8",manager:"#93C5FD",captain:"#67E8F9",leader:"#86EFAC",mentor:"#5EEAD4",superviseur:"#FDE047",executive:"#FDBA74",president:"#FCD34D",director:"#FCA5A5",boss:"#F9A8D4",visionary:"#F59E0B"}[e.current_rank]||"#6B7280",r=`${(e.first_name||"?")[0]}${(e.last_name||"?")[0]}`.toUpperCase(),i=e.children?.length>0,l=`sp-modal-${e.id.substring(0,8)}`;return`<div style="margin-left:${a}px;padding-top:4px">\n        <div class="flex items-center gap-2 group py-1.5 px-2 rounded-lg hover:bg-dark-700/50 transition cursor-pointer"\n             onclick="closeModal();setTimeout(()=>viewMember('${e.id}'),100)">\n          ${t>0?'<div style="width:18px;height:1px;background:#374151;margin-left:-18px;flex-shrink:0"></div>':""}\n          <div class="w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 text-[11px] font-bold"\n               style="background:${s}22;border:1.5px solid ${s};color:${s}">${r}</div>\n          <div class="flex-1 min-w-0">\n            <div class="flex items-center gap-1.5 flex-wrap">\n              <span class="text-sm font-semibold text-white">${e.first_name} ${e.last_name}</span>\n              <span class="text-[10px] text-gray-500 font-mono">${e.unique_id}</span>\n              ${rankBadge(e.current_rank)}\n            </div>\n            <div class="flex items-center gap-2 mt-0.5 text-[10px] text-gray-500">\n              <span class="${e.license_active?"text-green-400":"text-red-400"}">${e.license_active?"Actif":"Inactif"}</span>\n              ${0===t?'<span class="text-indigo-400">Filleul direct</span>':`<span>Niv. ${t+1}</span>`}\n              ${i?`<span class="text-gold-400">${e.children.length} filleul${e.children.length>1?"s":""}</span>`:""}\n            </div>\n          </div>\n          ${i?`<button onclick="event.stopPropagation();toggleSpModalNode('${l}')"\n            class="flex-shrink-0 w-5 h-5 rounded flex items-center justify-center bg-dark-600 hover:bg-dark-500 transition">\n            <i id="${l}-icon" class="fas fa-chevron-down text-[8px] text-gray-400"></i>\n          </button>`:""}\n        </div>\n        ${i?`<div id="${l}-children" class="border-l border-dark-600 ml-3.5">\n          ${e.children.map(e=>n(e,t+1)).join("")}\n        </div>`:""}\n      </div>`}const i=`\n    <div class="bg-dark-800 border border-dark-600 rounded-xl p-4">\n      <div class="flex items-center justify-between mb-3">\n        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider">\n          <i class="fas fa-arrow-down mr-1 text-indigo-400"></i>Downline de parrainage\n        </div>\n        <div class="flex gap-3 text-xs">\n          <span class="text-white font-bold">${a.totalCount} membre${a.totalCount>1?"s":""}</span>\n          <span class="text-green-400">${a.activeCount} actif${a.activeCount>1?"s":""}</span>\n          <span class="text-red-400">${a.totalCount-a.activeCount} inactif${a.totalCount-a.activeCount>1?"s":""}</span>\n        </div>\n      </div>\n      ${a.downline&&a.downline.length>0?`<div class="space-y-0 max-h-96 overflow-y-auto pr-1">\n             ${a.downline.map(e=>n(e,0)).join("")}\n           </div>`:'<p class="text-sm text-gray-500 text-center py-4">Aucun filleul dans le réseau de parrainage</p>'}\n    </div>`;s.innerHTML=r+i}catch(l){const d=document.getElementById("admin-sp-modal-body");d&&(d.innerHTML=`<p class="text-red-400 text-sm">Erreur : ${l.error||l.message}</p>`)}}function toggleSpModalNode(e){const t=document.getElementById(`${e}-children`),n=document.getElementById(`${e}-icon`);if(!t)return;const a="none"===t.style.display;t.style.display=a?"":"none",n&&(n.className=`fas ${a?"fa-chevron-down":"fa-chevron-right"} text-[8px] text-gray-400`)}async function loadBinarySlots(e){const t=document.getElementById(`binary-slots-${e}`);if(t)try{const a=await apiAdmin("GET",`/members/${e}/binary-slots`),{slots:s,member:r}=a;function n(t,n){const a="L"===t?"Gauche (L)":"Droite (R)",s="L"===t?"fa-chevron-left":"fa-chevron-right",i=n.is_occupied&&!n.is_synced;if(!n.is_occupied)return`\n        <div class="flex items-center justify-between bg-dark-800 rounded-lg px-3 py-2.5">\n          <div class="flex items-center gap-2">\n            <i class="fas ${s} text-gray-600 text-xs"></i>\n            <span class="text-gray-400 font-medium">${a}</span>\n          </div>\n          <span class="text-green-400 text-xs font-medium"><i class="fas fa-check-circle mr-1"></i>Libre</span>\n        </div>`;const l=n.child_by_column||n.child_by_parent_ref,d=l?`${l.full_name} (${l.unique_id})`:n.column_value||"?";return`\n      <div class="bg-dark-800 rounded-lg px-3 py-2.5 ${i?"border border-orange-500/40":""}">\n        <div class="flex items-center justify-between mb-1.5">\n          <div class="flex items-center gap-2">\n            <i class="fas ${s} text-yellow-400 text-xs"></i>\n            <span class="text-gray-300 font-medium text-xs">${a}</span>\n            ${i?'<span class="text-orange-400 text-[10px] font-bold ml-1"> DÉSYNC</span>':""}\n          </div>\n          <button onclick="clearBinarySlot('${e}','${t}','${r.full_name}')"\n            class="text-xs bg-red-600/20 text-red-400 border border-red-500/30 px-2.5 py-1 rounded-lg hover:bg-red-600/40 transition font-medium whitespace-nowrap">\n            <i class="fas fa-broom mr-1"></i>Nettoyer\n          </button>\n        </div>\n        <div class="text-[11px] text-gray-400 truncate">\n          <i class="fas fa-user mr-1 text-gray-600"></i>${d}\n        </div>\n        ${i?`<div class="text-[10px] text-orange-300 mt-1">Colonne: ${n.column_value||"NULL"} / Ref: ${n.child_by_parent_ref?.id||"NULL"}</div>`:""}\n      </div>`}t.innerHTML=`\n    <div class="space-y-2">\n      ${n("L",s.L)}\n      ${n("R",s.R)}\n    </div>`}catch(i){t&&(t.innerHTML=`<div class="text-red-400 text-xs">Erreur chargement slots : ${i.error||i.message||"?"}</div>`)}}async function loadRankDiagnosis(e){const t=document.getElementById(`rank-diagnosis-${e}`);if(t){t.innerHTML='<span class="text-gray-500 italic">Chargement…</span>';try{const n=await apiAdmin("GET",`/members/${e}/rank-diagnosis`),{member:a,blockers:s,next_rank:r,rank_analysis:i,directs_qualified:l}=n,d=s.length>0?s.map(e=>`<div class="text-red-300 flex items-start gap-1.5"><i class="fas fa-ban text-red-400 mt-0.5 flex-shrink-0"></i>${e}</div>`).join(""):'<div class="text-green-400 text-xs flex items-center gap-1"><i class="fas fa-check-circle"></i>Aucun blocage général</div>',o=a.current_rank&&"none"!==a.current_rank?`<span class="text-gold-400 font-bold">${a.current_rank}</span>`:'<span class="text-gray-500">— aucun —</span>',c=`\n      <div class="grid grid-cols-3 gap-2 text-center mt-1">\n        <div><div class="text-[10px] text-gray-500">BV Gauche (${a.bv_mode})</div><div class="text-blue-400 font-bold text-xs">${a.left_bv.total.toLocaleString()}</div></div>\n        <div><div class="text-[10px] text-gray-500">BV Droite (${a.bv_mode})</div><div class="text-green-400 font-bold text-xs">${a.right_bv.total.toLocaleString()}</div></div>\n        <div><div class="text-[10px] text-gray-500">Jambe faible</div><div class="text-yellow-400 font-bold text-xs">${a.min_leg_bv.toLocaleString()}</div></div>\n      </div>`,m=l.length>0?l.map(e=>`<span class="inline-flex items-center gap-1 bg-dark-900 text-[10px] px-2 py-0.5 rounded-full ${"Pinnacle"===e.package_type?"text-purple-300 border border-purple-500/30":"Production"===e.package_type?"text-blue-300 border border-blue-500/30":"text-gray-400 border border-gray-600/30"}">${e.first_name} ${e.last_name} · ${e.package_type}</span>`).join(" "):'<span class="text-gray-500">Aucun direct qualifié</span>';let u="";if(r){const e=r.bv.missing>0?`<div class="${r.bv.ok?"text-green-400":"text-red-300"} flex items-center gap-1"><i class="fas fa-${r.bv.ok?"check":"times"}-circle text-xs"></i>BV jambe faible : ${a.min_leg_bv.toLocaleString()} / ${r.bv.required.toLocaleString()} requis${r.bv.missing>0?` — manque <strong>${r.bv.missing.toLocaleString()} BV</strong>`:""}</div>`:`<div class="text-green-400 flex items-center gap-1"><i class="fas fa-check-circle text-xs"></i>BV jambe faible OK (${a.min_leg_bv.toLocaleString()} / ${r.bv.required.toLocaleString()})</div>`,t=r.directs.missing>0?`<div class="text-red-300 flex items-center gap-1"><i class="fas fa-times-circle text-xs"></i>Directs ${r.directs.required_type} : ${r.directs.actual} / ${r.directs.required} requis — <strong>manque ${r.directs.missing}</strong></div>`:`<div class="text-green-400 flex items-center gap-1"><i class="fas fa-check-circle text-xs"></i>Directs OK (${r.directs.actual} / ${r.directs.required})</div>`;u=`\n      <div class="mt-3 bg-dark-800 rounded-lg p-3 border border-gold-500/20">\n        <div class="text-[11px] text-gold-400 font-bold mb-2 uppercase tracking-wider">\n          <i class="fas fa-arrow-up mr-1"></i>Prochain rang : ${r.rank_name}\n        </div>\n        <div class="space-y-1 text-[11px]">\n          ${e}\n          ${t}\n        </div>\n        ${r.is_achievable?'<div class="mt-2 text-green-400 text-[10px] font-bold"><i class="fas fa-star mr-1"></i>CONDITIONS REMPLIES — exécuter l\'orchestrateur pour valider</div>':""}\n      </div>`}else u='<div class="mt-2 text-gray-500 text-[10px]">Rang maximum atteint ou aucun rang suivant configuré.</div>';t.innerHTML=`\n    <div class="space-y-3">\n      \x3c!-- Rang actuel + BV --\x3e\n      <div class="flex items-center justify-between">\n        <span class="text-gray-400">Rang actuel :</span>\n        ${o}\n      </div>\n      ${c}\n\n      \x3c!-- Directs qualifiés --\x3e\n      <div>\n        <div class="text-[10px] text-gray-500 mb-1">Directs qualifiés (${l.length})</div>\n        <div class="flex flex-wrap gap-1">${m}</div>\n      </div>\n\n      \x3c!-- Blocages --\x3e\n      ${s.length>0?`<div class="bg-red-900/20 border border-red-500/20 rounded-lg p-2 space-y-1 text-[11px]">${d}</div>`:d}\n\n      \x3c!-- Prochain rang --\x3e\n      ${u}\n    </div>`}catch(e){t&&(t.innerHTML=`<div class="text-red-400 text-xs">Erreur diagnostic rang : ${e.error||e.message||"?"}</div>`)}}}async function clearBinarySlot(e,t,n){const a="L"===t?"Gauche (L)":"Droite (R)";showModal(`\n  <div class="p-6 space-y-4 max-w-md">\n    <div class="flex justify-between items-start">\n      <h3 class="font-bold text-lg text-red-400"><i class="fas fa-broom mr-2"></i>Nettoyer le slot ${a}</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1"><i class="fas fa-times"></i></button>\n    </div>\n    <div class="bg-red-900/20 border border-red-500/30 rounded-xl p-4 text-sm text-red-200">\n      <i class="fas fa-exclamation-triangle mr-2 text-red-400"></i>\n      Cette action va <strong>remettre l'enfant en Holding Tank</strong> et libérer le slot <strong>${a}</strong> de <strong>${n}</strong>.\n      <br><br>L'enfant devra être replacé manuellement dans l'arbre binaire.\n    </div>\n    <div>\n      <label class="form-label text-gray-300">Raison (obligatoire)</label>\n      <input id="clear-slot-reason" class="form-input w-full"\n        placeholder="Ex: Désynchronisation slot R détectée, correction manuelle…">\n    </div>\n    <div class="flex gap-3 pt-1">\n      <button onclick="closeModal()" class="flex-1 px-4 py-2.5 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm font-medium">Annuler</button>\n      <button onclick="execClearSlot('${e}','${t}')"\n        class="flex-1 px-4 py-2.5 bg-red-600 text-white rounded-xl hover:bg-red-500 transition text-sm font-bold">\n        <i class="fas fa-broom mr-1"></i>Confirmer le nettoyage\n      </button>\n    </div>\n  </div>`)}async function execClearSlot(e,t){const n=document.getElementById("clear-slot-reason")?.value?.trim();if(!n||n.length<3)showToast("Veuillez entrer une raison (min 3 caractères)","error");else try{const a=document.querySelector('[onclick^="execClearSlot"]');a&&(a.disabled=!0,a.innerHTML='<i class="fas fa-spinner fa-spin mr-1"></i>Traitement…');const s=await apiAdmin("POST",`/members/${e}/clear-slot`,{position:t,reason:n});closeModal(),showToast(`Slot ${t} nettoyé — ${s.cleaned_children?.length||0} enfant(s) remis en Holding Tank`,"success"),"function"==typeof loadAdminMembers&&loadAdminMembers()}catch(e){showToast(e.error||e.message||"Erreur lors du nettoyage","error");const t=document.querySelector('[onclick^="execClearSlot"]');t&&(t.disabled=!1,t.innerHTML='<i class="fas fa-broom mr-1"></i>Confirmer le nettoyage')}}function confirmResetPlacement(e,t,n){showModal(`\n  <div class="p-6 space-y-4 max-w-md">\n    <div class="flex justify-between items-start">\n      <h3 class="font-bold text-lg text-orange-400">\n        <i class="fas fa-rotate-left mr-2"></i>Annuler le placement\n      </h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1"><i class="fas fa-times"></i></button>\n    </div>\n\n    \x3c!-- Identité membre --\x3e\n    <div class="bg-dark-800 rounded-xl px-4 py-3 flex items-center gap-3">\n      <div class="w-10 h-10 rounded-full bg-orange-900/40 border border-orange-500/40 flex items-center justify-center flex-shrink-0">\n        <i class="fas fa-user text-orange-400"></i>\n      </div>\n      <div>\n        <div class="font-semibold text-white text-sm">${t}</div>\n        <div class="text-xs text-gray-400 font-mono">${n}</div>\n      </div>\n    </div>\n\n    \x3c!-- Avertissement --\x3e\n    <div class="bg-orange-900/20 border border-orange-500/30 rounded-xl p-4 text-sm text-orange-200 space-y-2">\n      <div class="font-semibold text-orange-300 flex items-center gap-2">\n        <i class="fas fa-exclamation-triangle text-orange-400"></i>\n        Ce qui va se passer :\n      </div>\n      <ul class="text-xs text-orange-200/80 space-y-1 ml-4 list-disc">\n        <li>Le membre est retiré de l'arbre binaire</li>\n        <li>Tous ses BV propagés sont annulés (bv_logs supprimés)</li>\n        <li>Les compteurs BV des ancêtres sont recalculés</li>\n        <li>Ses commissions VR/binaires liées sont annulées</li>\n        <li>Il retourne dans le Holding Tank de son parrain</li>\n        <li>Le parrain récupère son délai de placement (15 jours)</li>\n      </ul>\n      <div class="text-[11px] text-orange-400/70 mt-2 border-t border-orange-500/20 pt-2">\n        Cette action est <strong>irréversible</strong>. Elle n'annule pas les ordres d'achat — seul le placement binaire est réinitialisé.\n      </div>\n    </div>\n\n    \x3c!-- Raison --\x3e\n    <div>\n      <label class="form-label text-gray-300">Raison de l'annulation <span class="text-red-400">*</span></label>\n      <input id="reset-placement-reason"\n        class="form-input w-full mt-1"\n        placeholder="Ex : Erreur de placement côté parrain, slot incorrect…"\n        autofocus>\n    </div>\n\n    \x3c!-- Confirmation textuelle --\x3e\n    <div>\n      <label class="form-label text-gray-400 text-xs">\n        Tapez <span class="font-mono text-orange-300 font-bold">CONFIRMER</span> pour valider\n      </label>\n      <input id="reset-placement-confirm" class="form-input w-full mt-1 font-mono"\n        placeholder="CONFIRMER">\n    </div>\n\n    <div class="flex gap-3 pt-1">\n      <button onclick="closeModal()"\n        class="flex-1 px-4 py-2.5 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm font-medium">\n        Annuler\n      </button>\n      <button onclick="execResetPlacement('${e}','${t}','${n}')"\n        class="flex-1 px-4 py-2.5 bg-orange-600 text-white rounded-xl hover:bg-orange-500 transition text-sm font-bold flex items-center justify-center gap-2">\n        <i class="fas fa-rotate-left"></i>Réinitialiser\n      </button>\n    </div>\n  </div>`)}async function execResetPlacement(e,t,n){const a=document.getElementById("reset-placement-reason")?.value?.trim();if(!a||a.length<5)return void showToast("Veuillez saisir une raison (min 5 caractères)","error");const s=document.getElementById("reset-placement-confirm")?.value?.trim();if("CONFIRMER"!==s)return void showToast("Veuillez taper CONFIRMER pour valider","error");const r=document.querySelector('[onclick^="execResetPlacement"]');r&&(r.disabled=!0,r.innerHTML='<i class="fas fa-spinner fa-spin mr-1"></i>Traitement…');try{const s=await apiAdmin("POST",`/members/${e}/reset-placement`,{reason:a});closeModal(),showToast(`Placement annulé — ${t} (${n}) retourné en Holding Tank`,"success"),s.summary&&s.summary.length>0&&setTimeout(()=>{showToast(s.summary.join(" | "),"info",6e3)},800),"function"==typeof loadAdminMembers&&setTimeout(loadAdminMembers,500)}catch(e){showToast(e.error||e.message||"Erreur lors du reset placement","error"),r&&(r.disabled=!1,r.innerHTML='<i class="fas fa-rotate-left"></i>Réinitialiser')}}async function loadMemberVR(e){const t=document.getElementById(`member-vr-${e}`);if(t){t.innerHTML='<span class="text-gray-500 italic">Chargement…</span>';try{const n=await apiAdmin("GET",`/members/${e}/vr-history`),{vr_received:a,total_amount:s,count:r}=n;if(!r)return void(t.innerHTML='<div class="text-gray-500 text-xs">Aucune Valorisation Recommandation reçue.</div>');t.innerHTML=`\n    <div class="space-y-1.5">\n      <div class="flex items-center justify-between mb-2">\n        <span class="text-xs text-gray-400">${r} versement(s)</span>\n        <span class="text-blue-400 font-bold text-sm">${fmt$(s)} total</span>\n      </div>\n      ${a.map(e=>`\n      <div class="flex items-center justify-between text-xs bg-dark-800 rounded-lg px-3 py-2">\n        <div class="flex items-center gap-2">\n          <i class="fas fa-user text-blue-400"></i>\n          <span class="text-gray-300">${e.filleul_name} <span class="text-gray-500">(${e.filleul_uid})</span></span>\n        </div>\n        <div class="flex items-center gap-3">\n          <span class="text-blue-400 font-bold">${fmt$(e.amount)}</span>\n          <span class="text-gray-500">${e.period||fmtDate(e.created_at)}</span>\n          ${commStatusBadge(e.status)}\n        </div>\n      </div>`).join("")}\n    </div>`}catch(e){t&&(t.innerHTML=`<div class="text-red-400 text-xs">Erreur : ${e.error||e.message||"?"}</div>`)}}}async function editMember(id){try{const t=(await apiAdmin("GET",`/members/${id}`)).member;const ageTxt=t.birth_date?('<span class=\'text-xs text-teal-300 block mt-1\'><i class=\'fas fa-birthday-cake mr-1\'></i>'+Math.floor((Date.now()-new Date(t.birth_date))/(365.25*24*3600*1e3))+' ans</span>'):'';const kycOpts=['not_submitted','pending','verified','rejected'].map(s=>'<option '+(t.kyc_status===s?'selected':'')+'>'+s+'</option>').join('');showModal('<div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto"><div class="flex justify-between items-center"><h3 class="font-bold text-lg"><i class="fas fa-user-edit mr-2 text-gold-400"></i>Modifier &mdash; '+t.first_name+' '+t.last_name+'</h3><button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button></div><div class="grid grid-cols-2 gap-3"><div><label class="form-label">Prénom</label><input id="em-fn" class="form-input" value="'+t.first_name+'"></div><div><label class="form-label">Nom</label><input id="em-ln" class="form-input" value="'+t.last_name+'"></div></div><div><label class="form-label">Email</label><input id="em-email" type="email" class="form-input" value="'+t.email+'" placeholder="email@exemple.com"></div><div class="grid grid-cols-2 gap-3"><div><label class="form-label">Téléphone</label><input id="em-phone" class="form-input" value="'+(t.phone||'')+'" placeholder="+1 555 000 0000"></div><div><label class="form-label">Pays de résidence</label><input id="em-country" class="form-input" value="'+(t.country||'')+'" placeholder="France"></div></div><div><label class="form-label">KYC Status</label><select id="em-kyc" class="form-input">'+kycOpts+'</select></div><div class="bg-dark-700 rounded-xl p-4 border border-teal-500/30"><div class="text-xs text-teal-400 font-semibold uppercase tracking-wider mb-3"><i class="fas fa-id-card mr-1"></i>KYC — Données Démographiques</div><div class="grid grid-cols-2 gap-3"><div><label class="form-label">Date de naissance</label><input id="em-birth" type="date" class="form-input" value="'+(t.birth_date||'')+'">'+ageTxt+'</div><div><label class="form-label">Pays d\'origine</label><input id="em-origin" type="text" class="form-input" value="'+(t.country_of_origin||'')+'" placeholder="Ex: Sénégal, Maroc…"></div></div></div><div><label class="form-label">Nouveau mot de passe <span class="text-gray-500 font-normal">(laisser vide pour ne pas changer)</span></label><input id="em-pwd" type="password" class="form-input" placeholder="Minimum 8 caractères"></div><div class="bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-3 text-xs text-yellow-300"><i class="fas fa-info-circle mr-1"></i>Le statut et le rang sont calculés automatiquement. Modifiez via les activations.</div><button onclick="saveMemberEdit(\''+id+'\')" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition"><i class="fas fa-save mr-2"></i>Sauvegarder</button></div>')}catch(e){showToast(e.error||'Erreur','error')}}async function saveMemberEdit(e){try{const t={first_name:document.getElementById("em-fn").value,last_name:document.getElementById("em-ln").value,email:document.getElementById("em-email")?.value?.trim()||null,phone:document.getElementById("em-phone")?.value?.trim()||null,country:document.getElementById("em-country")?.value?.trim()||null,kyc_status:document.getElementById("em-kyc").value,birth_date:document.getElementById("em-birth")?.value?.trim()||null,country_of_origin:document.getElementById("em-origin")?.value?.trim()||null},n=document.getElementById("em-pwd")?.value?.trim();n&&(t.password=n),await apiAdmin("PUT",`/members/${e}`,t),closeModal(),showToast("Membre mis à jour !"),loadAdminMembers();_refreshCurrentPage()}catch(e){showToast(e.error||"Erreur","error")}}async function deleteMember(e,t){if(confirm(`Supprimer définitivement "${t}" et TOUTES ses données ?\nCette action est IRRÉVERSIBLE.`))try{await apiAdmin("DELETE",`/members/${e}`),showToast("Membre supprimé");_refreshCurrentPage(),loadAdminMembers()}catch(e){showToast(e.error||"Erreur","error")}}async function adminMarkFeePaid(e){if(confirm("Marquer les frais d'administration comme réglés pour ce membre ?"))try{await apiAdmin("POST",`/members/${e}/mark-admin-fee-paid`,{}),showToast(" Frais d'administration marqués comme réglés");_refreshCurrentPage(),closeModal(),loadAdminMembers()}catch(e){showToast(e.error||"Erreur","error")}}async function adminRenewLicense(e,t){if(confirm(`Renouveler gratuitement la licence de ${t} (+365 jours) ?`))try{const n=await apiAdmin("POST",`/members/${e}/renew-license-free`,{});showToast(` Licence de ${t} renouvelée — expire le ${fmtDate(n.expires_at)} — Rang : ${n.newRank}`),closeModal(),loadAdminMembers();_refreshCurrentPage()}catch(e){showToast(e.error||"Erreur","error")}}async function adminRecalculBonus(memberId,memberName){const period=new Date().toISOString().substring(0,7);if(!confirm('Recalcul bonus rétroactif pour '+memberName+'\nPériode : '+period+'\n\nCela recalculera rayonnement + influence selon le toggle rétroactivité.'))return;try{const r=await apiAdmin("POST","/members/"+memberId+"/recalcul-bonus",{period});showToast("Recalcul OK — Rayonnement: $"+(r.rayonnement||0).toFixed(2)+" | Influence: $"+(r.influence||0).toFixed(2),"success");console.log("[Recalcul bonus] Détails:\n"+(r.details||[]).join("\n"));}catch(e){showToast(e.error||"Erreur recalcul bonus","error")}}async function adminSuspendLicense(e,t){const n=prompt(`Raison de la suspension de la licence de ${t} :`,"Non-respect des conditions");if(null!==n)try{await apiAdmin("POST",`/members/${e}/suspend-license`,{reason:n}),showToast(`[!] Licence de ${t} suspendue`);_refreshCurrentPage(),closeModal(),loadAdminMembers()}catch(e){showToast(e.error||"Erreur","error")}}function showCreateMemberModal(){showModal('\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center"><h3 class="font-bold text-lg">Nouveau membre</h3><button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button></div>\n    <div class="grid grid-cols-2 gap-3">\n      <div><label class="form-label">Prénom *</label><input id="nm-fn" class="form-input" placeholder="Prénom"></div>\n      <div><label class="form-label">Nom *</label><input id="nm-ln" class="form-input" placeholder="Nom"></div>\n    </div>\n    <div><label class="form-label">Email *</label><input id="nm-email" type="email" class="form-input" placeholder="email@example.com"></div>\n    <div><label class="form-label">Mot de passe (défaut : Leader2026!)</label><input id="nm-pwd" type="password" class="form-input" placeholder="Minimum 8 caractères"></div>\n    <div><label class="form-label">Pays</label><input id="nm-country" class="form-input" placeholder="France"></div>\n    <button onclick="createMemberAdmin()" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">Créer le membre</button>\n  </div>')}async function createMemberAdmin(){try{const e=await apiAdmin("POST","/members",{first_name:document.getElementById("nm-fn").value,last_name:document.getElementById("nm-ln").value,email:document.getElementById("nm-email").value,password:document.getElementById("nm-pwd").value||"Leader2026!",country:document.getElementById("nm-country").value});closeModal(),showToast(`Membre créé : ${e.unique_id}`);_refreshCurrentPage(),loadAdminMembers(),loadAdminBadges()}catch(e){showToast(e.error||"Erreur de création","error")}}async function adminHoldingTank(e){e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const t=await apiAdmin("GET","/holding-tank");setBadge("admin-ht-badge",(t.members||[]).length);const n=t.sponsor_days||15,a=t.members||[],s=a.filter(e=>!e.admin_can_place&&"ROOT"!==e.sponsor_uid),r=a.filter(e=>!e.admin_can_place&&"ROOT"===e.sponsor_uid),i=a.filter(e=>e.admin_can_place);e.innerHTML=`\n    <div class="space-y-5">\n\n      \x3c!-- Bandeau explicatif du système sponsor-first --\x3e\n      <div class="bg-blue-900/20 border border-blue-500/30 rounded-xl p-4 text-sm text-blue-300 flex items-start gap-3">\n        <i class="fas fa-info-circle text-blue-400 mt-0.5 flex-shrink-0 text-base"></i>\n        <div>\n          <p class="font-semibold text-blue-200 mb-1">Système de placement — Priorité au parrain</p>\n          <p>Le parrain a <strong class="text-white">${n} jours</strong> pour placer son filleul dans l'arbre binaire.\n          L'admin peut <strong class="text-white">voir</strong> tous les membres en attente mais ne peut <strong class="text-red-400">pas placer</strong> pendant ce délai.\n          Passé ce délai, le bouton "Placer" s'active pour l'admin et le parrain reçoit une notification.</p>\n        </div>\n      </div>\n\n      \x3c!-- Section : parrainé par ROOT → admin peut placer immédiatement --\x3e\n      ${r.length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-blue-500/30 overflow-hidden">\n        <div class="px-5 py-4 border-b border-blue-500/20 flex items-center gap-3">\n          <i class="fas fa-star text-blue-400"></i>\n          <h3 class="font-semibold text-blue-300">Parrainé par ROOT — Placement admin disponible</h3>\n          <span class="bg-blue-500/20 text-blue-400 text-xs px-2.5 py-0.5 rounded-full font-bold">${r.length}</span>\n          <span class="text-xs text-gray-400 ml-2">Le parrain ROOT est le compte système, l'admin peut placer sans délai</span>\n        </div>\n        <div class="overflow-x-auto">\n          <table class="data-table">\n            <thead><tr><th>Membre</th><th>Parrain</th><th>Package</th><th>Statut</th><th>Inscrit le</th><th>Délai restant</th><th>Action admin</th></tr></thead>\n            <tbody>\n              ${r.map(e=>{const t=null!==e.days_remaining?e.days_remaining:n,a=t<=3?"text-red-400":t<=7?"text-yellow-400":"text-orange-400";return`\n                <tr>\n                  <td>\n                    <div class="font-medium">${e.first_name} ${e.last_name}</div>\n                    <div class="text-xs text-gold-400 font-mono">${e.unique_id}</div>\n                    <div class="text-xs text-gray-500">${e.email}</div>\n                  </td>\n                  <td><div class="text-sm font-medium text-blue-300">ROOT</div><div class="text-xs text-gray-500">Compte système</div></td>\n                  <td class="text-xs text-gray-300">${e.package_name||"—"}</td>\n                  <td>${statusBadge(e.member_status)}</td>\n                  <td class="text-gray-500 text-xs">${fmtDatetime(e.created_at)}</td>\n                  <td class="text-center">\n                    <span class="${a} font-bold text-sm">${Math.max(0,t)}j</span>\n                    <div class="text-[10px] text-gray-500">restant(s)</div>\n                  </td>\n                  <td>\n                    <button onclick="showPlaceModal('${e.member_id}','${e.first_name} ${e.last_name}', true)"\n                      class="bg-indigo-500 hover:bg-indigo-400 text-white font-bold px-3 py-1.5 rounded-lg transition text-xs flex items-center gap-1.5">\n                      <i class="fas fa-arrows-to-circle"></i>Placer\n                    </button>\n                  </td>\n                </tr>`}).join("")}\n            </tbody>\n          </table>\n        </div>\n      </div>`:""}\n\n      \x3c!-- Section : parrain a encore la priorité --\x3e\n      ${s.length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">\n        <div class="px-5 py-4 border-b border-dark-600 flex items-center gap-3">\n          <i class="fas fa-hourglass-half text-orange-400"></i>\n          <h3 class="font-semibold text-orange-300">En attente — Parrain responsable du placement</h3>\n          <span class="bg-orange-500/20 text-orange-400 text-xs px-2.5 py-0.5 rounded-full font-bold">${s.length}</span>\n        </div>\n        <div class="overflow-x-auto">\n          <table class="data-table">\n            <thead><tr><th>Membre</th><th>Parrain</th><th>Package</th><th>Statut</th><th>Inscrit le</th><th>Délai restant</th><th>Action admin</th></tr></thead>\n            <tbody>\n              ${s.map(e=>{const t=null!==e.days_remaining?e.days_remaining:n,a=t<=3?"text-red-400":t<=7?"text-yellow-400":"text-orange-400";return`\n                <tr class="opacity-90">\n                  <td>\n                    <div class="font-medium">${e.first_name} ${e.last_name}</div>\n                    <div class="text-xs text-gold-400 font-mono">${e.unique_id}</div>\n                    <div class="text-xs text-gray-500">${e.email}</div>\n                  </td>\n                  <td>${e.sponsor_first?`<div class="text-sm font-medium">${e.sponsor_first} ${e.sponsor_last}</div><div class="text-xs text-gold-400 font-mono">${e.sponsor_uid}</div>`:'<span class="text-gray-500 text-xs italic">Sans parrain</span>'}</td>\n                  <td class="text-xs text-gray-300">${e.package_name||"—"}</td>\n                  <td>${statusBadge(e.member_status)}</td>\n                  <td class="text-gray-500 text-xs">${fmtDatetime(e.created_at)}</td>\n                  <td class="text-center">\n                    <span class="${a} font-bold text-sm">${Math.max(0,t)}j</span>\n                    <div class="text-[10px] text-gray-500">restant(s)</div>\n                  </td>\n                  <td>\n                    <div class="flex items-center gap-1.5">\n                      <span class="bg-gray-700 text-gray-500 text-xs px-3 py-1.5 rounded-lg cursor-not-allowed select-none" title="Le parrain a encore la priorité">\n                        <i class="fas fa-lock mr-1 text-gray-600"></i>Verrouillé\n                      </span>\n                    </div>\n                  </td>\n                </tr>`}).join("")}\n            </tbody>\n          </table>\n        </div>\n      </div>`:""}\n\n      \x3c!-- Section : délai expiré → admin peut placer --\x3e\n      ${i.length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-red-500/30 overflow-hidden">\n        <div class="px-5 py-4 border-b border-red-500/20 flex items-center gap-3">\n          <i class="fas fa-clock text-red-400"></i>\n          <h3 class="font-semibold text-red-300">Délai expiré — L'admin peut maintenant placer</h3>\n          <span class="bg-red-500/20 text-red-400 text-xs px-2.5 py-0.5 rounded-full font-bold">${i.length}</span>\n        </div>\n        <div class="overflow-x-auto">\n          <table class="data-table">\n            <thead><tr><th>Membre</th><th>Parrain</th><th>Package</th><th>Statut</th><th>Inscrit le</th><th>Retard</th><th>Action admin</th></tr></thead>\n            <tbody>\n              ${i.map(e=>{const t=null!==e.days_remaining?Math.abs(e.days_remaining):0;return`\n                <tr>\n                  <td>\n                    <div class="font-medium">${e.first_name} ${e.last_name}</div>\n                    <div class="text-xs text-gold-400 font-mono">${e.unique_id}</div>\n                    <div class="text-xs text-gray-500">${e.email}</div>\n                  </td>\n                  <td>${e.sponsor_first?`<div class="text-sm font-medium">${e.sponsor_first} ${e.sponsor_last}</div><div class="text-xs text-gold-400 font-mono">${e.sponsor_uid}</div>`:'<span class="text-gray-500 text-xs italic">Sans parrain</span>'}</td>\n                  <td class="text-xs text-gray-300">${e.package_name||"—"}</td>\n                  <td>${statusBadge(e.member_status)}</td>\n                  <td class="text-gray-500 text-xs">${fmtDatetime(e.created_at)}</td>\n                  <td class="text-center">\n                    <span class="text-red-400 font-bold text-sm">+${t}j</span>\n                    <div class="text-[10px] text-red-500">de retard</div>\n                  </td>\n                  <td>\n                    <button onclick="showPlaceModal('${e.member_id}','${e.first_name} ${e.last_name}')"\n                      class="bg-red-600 hover:bg-red-500 text-white font-bold px-3 py-1.5 rounded-lg transition text-xs flex items-center gap-1.5">\n                      <i class="fas fa-arrows-to-circle"></i>Placer\n                    </button>\n                  </td>\n                </tr>`}).join("")}\n            </tbody>\n          </table>\n        </div>\n      </div>`:""}\n\n      \x3c!-- Aucun membre --\x3e\n      ${0===a.length?'\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 p-12 text-center">\n        <i class="fas fa-check-circle text-green-500 text-4xl mb-4"></i>\n        <p class="text-gray-400">Aucun membre en attente de placement</p>\n        <p class="text-xs text-gray-600 mt-1">Tous les membres sont positionnés dans l\'arbre binaire</p>\n      </div>':""}\n\n    </div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="text-red-400 p-4">Erreur: ${t.error||t.message}</p>`}}}function showPlaceModal(e,t,n=!1){showModal(`\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Placer : ${t}</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    ${n?'<div class="bg-blue-900/20 border border-blue-500/30 rounded-lg p-2.5 text-xs text-blue-300"><i class="fas fa-star mr-1"></i>Parrain ROOT — placement admin immédiat autorisé</div>':""}\n    <p class="text-sm text-gray-400">Définissez le membre parent dans l'arbre binaire et la position (Gauche / Droite).</p>\n    <div>\n      <label class="form-label">ID ou email du parent</label>\n      <input id="place-parent" class="form-input" placeholder="LDR000001 ou email@...">\n    </div>\n    <div>\n      <label class="form-label">Position</label>\n      <div class="grid grid-cols-2 gap-3">\n        <label class="flex items-center gap-3 bg-dark-700 rounded-xl p-4 cursor-pointer border border-transparent hover:border-blue-500/50 transition">\n          <input type="radio" name="place-pos" value="L" class="accent-blue-500">\n          <span><i class="fas fa-arrow-left text-blue-400 mr-2"></i>Gauche (L)</span>\n        </label>\n        <label class="flex items-center gap-3 bg-dark-700 rounded-xl p-4 cursor-pointer border border-transparent hover:border-green-500/50 transition">\n          <input type="radio" name="place-pos" value="R" class="accent-green-500">\n          <span><i class="fas fa-arrow-right text-green-400 mr-2"></i>Droite (R)</span>\n        </label>\n      </div>\n    </div>\n    <button onclick="placeMember('${e}', ${n})" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n      <i class="fas fa-check mr-2"></i>Confirmer le placement\n    </button>\n  </div>`)}async function placeMember(e,t=!1){const n=document.getElementById("place-parent").value.trim(),a=document.querySelector('input[name="place-pos"]:checked')?.value;if(n&&a)try{const s=await apiAdmin("GET",`/members?search=${encodeURIComponent(n)}&per_page=1`),r=s.members?.[0];if(!r)return void showToast("Parent introuvable","error");const i=await apiAdmin("POST","/holding-tank/place",{member_id:e,parent_id:r.id,position:a,force_place:t});closeModal(),showToast(` Placé en position ${a} sous ${r.first_name} ${r.last_name} — Rang: ${i.newRank||"none"}`),await showAdminPage("holding-tank"),loadAdminBadges()}catch(e){showToast(e.error||"Erreur","error")}else showToast("Remplissez tous les champs","error")}async function adminActivations(e){
+    </div>`),loadBinarySlots(n.id),loadRankDiagnosis(n.id),loadMemberVR(n.id),loadAdminSponsorship(n.id)}catch(e){showToast(e.error||"Erreur","error")}}async function loadAdminSponsorship(e){const t=document.getElementById(`admin-sponsorship-${e}`);if(t)try{const a=await apiAdmin("GET",`/members/${e}/sponsorship`),s=a.ancestry&&a.ancestry.length>0?`<div class="mb-3">\n           <div class="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5 font-semibold">\n             <i class="fas fa-arrow-up mr-1 text-indigo-400"></i>Lignée ascendante (parrain → grand-parrain…)\n           </div>\n           <div class="flex flex-wrap items-center gap-1.5">\n             ${a.ancestry.map((e,t)=>`\n               <div class="flex items-center gap-1.5">\n                 ${t>0?'<i class="fas fa-chevron-right text-gray-600 text-[9px]"></i>':""}\n                 <div class="bg-dark-800 border border-indigo-500/30 rounded-lg px-2.5 py-1.5">\n                   <div class="text-xs font-semibold text-indigo-300">${e.first_name} ${e.last_name}</div>\n                   <div class="text-[10px] text-gray-500 font-mono">${e.unique_id}</div>\n                   <div class="text-[10px] text-gray-600 mt-0.5">${rankBadge(e.current_rank)}</div>\n                 </div>\n               </div>`).join("")}\n           </div>\n         </div>`:'<div class="text-[10px] text-gray-500 mb-3 italic">Ce membre n\'a pas de parrain enregistré (root)</div>';function n(e,t){const a=20*t,s={administrator:"#94A3B8",manager:"#93C5FD",captain:"#67E8F9",leader:"#86EFAC",mentor:"#5EEAD4",superviseur:"#FDE047",executive:"#FDBA74",president:"#FCD34D",director:"#FCA5A5",boss:"#F9A8D4",visionary:"#F59E0B"}[e.current_rank]||"#6B7280",r=`${(e.first_name||"?")[0]}${(e.last_name||"?")[0]}`.toUpperCase(),i=e.children&&e.children.length>0,l=`adm-sp-${e.id.substring(0,8)}`;return`<div style="margin-left:${a}px; padding-top:3px;">\n        <div class="flex items-center gap-2 group py-1">\n          ${t>0?'<div style="width:14px;height:1px;background:#374151;margin-left:-14px;flex-shrink:0"></div>':""}\n          \x3c!-- Avatar --\x3e\n          <div class="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 text-[10px] font-bold"\n               style="background:${s}22;border:1.5px solid ${s};color:${s}">\n            ${r}\n          </div>\n          \x3c!-- Infos --\x3e\n          <div class="flex-1 min-w-0">\n            <div class="flex items-center gap-1.5 flex-wrap">\n              <span class="text-xs font-semibold text-white">${e.first_name} ${e.last_name}</span>\n              <span class="text-[10px] text-gray-500 font-mono">${e.unique_id}</span>\n              ${rankBadge(e.current_rank)}\n              <span class="text-[9px] ${e.license_active?"text-green-400":"text-red-400"}">${e.license_active?"Actif":"Inactif"}</span>\n              ${i?`<button onclick="toggleAdmSpNode('${l}')"\n                class="text-[10px] text-indigo-400 hover:text-indigo-300 ml-1">\n                <i id="${l}-icon" class="fas fa-chevron-down text-[8px]"></i>\n                ${e.children.length} filleul${e.children.length>1?"s":""}\n              </button>`:""}\n            </div>\n          </div>\n          \x3c!-- Lien détail --\x3e\n          <button onclick="viewMember('${e.id}')"\n            class="opacity-0 group-hover:opacity-100 transition text-[10px] text-blue-400 hover:text-blue-300 flex-shrink-0 px-1.5 py-0.5 rounded bg-blue-900/20">\n            <i class="fas fa-eye"></i>\n          </button>\n        </div>\n        ${i?`\n        <div id="${l}-children" class="border-l border-dark-600 ml-3">\n          ${e.children.map(e=>n(e,t+1)).join("")}\n        </div>`:""}\n      </div>`}const r=a.totalCount,i=`\n      <div class="text-[10px] text-gray-500 uppercase tracking-wider mb-1.5 font-semibold">\n        <i class="fas fa-arrow-down mr-1 text-indigo-400"></i>Downline de parrainage\n        <span class="text-indigo-400 font-bold ml-1">${r}</span> membre${r>1?"s":""}\n        <span class="text-gray-600 ml-1">(${a.activeCount} actif${a.activeCount>1?"s":""})</span>\n      </div>\n      ${a.downline&&a.downline.length>0?`<div class="bg-dark-800 rounded-lg p-3 border border-dark-600 max-h-64 overflow-y-auto">\n             ${a.downline.map(e=>n(e,0)).join("")}\n           </div>`:'<div class="text-[10px] text-gray-500 italic">Aucun filleul dans le réseau de parrainage</div>'}`;t.innerHTML=s+i}catch(l){if(!l._accessDenied){t.innerHTML=`<span class="text-red-400">Erreur : ${l.error||l.message}</span>`}}}function toggleAdmSpNode(e){const t=document.getElementById(`${e}-children`),n=document.getElementById(`${e}-icon`);if(!t)return;const a="none"===t.style.display;t.style.display=a?"":"none",n&&(n.className=`fas ${a?"fa-chevron-down":"fa-chevron-right"} text-[8px]`)}async function adminViewSponsorship(e,t){showModal(`\n  <div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto min-w-[600px]">\n    <div class="flex items-center justify-between">\n      <div class="flex items-center gap-2">\n        <i class="fas fa-sitemap text-indigo-400 text-lg"></i>\n        <h3 class="font-bold text-lg">Arbre de parrainage</h3>\n        <span class="text-gray-400 text-sm font-normal">— ${t}</span>\n      </div>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1"><i class="fas fa-times"></i></button>\n    </div>\n    <div id="admin-sp-modal-body">\n      <div class="flex justify-center py-8"><div class="loader"></div></div>\n    </div>\n  </div>`);try{const a=await apiAdmin("GET",`/members/${e}/sponsorship`),s=document.getElementById("admin-sp-modal-body");if(!s)return;const r=a.ancestry&&a.ancestry.length>0?`<div class="bg-dark-800 border border-indigo-500/20 rounded-xl p-4 mb-4">\n           <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider mb-3">\n             <i class="fas fa-arrow-up mr-1 text-indigo-400"></i>Lignée ascendante — qui a parrainé ce membre\n           </div>\n           <div class="flex flex-wrap items-center gap-2">\n             \x3c!-- Membre lui-même --\x3e\n             <div class="bg-indigo-900/30 border border-indigo-500/40 rounded-lg px-3 py-2 text-center">\n               <div class="text-xs font-bold text-indigo-300">${t}</div>\n               <div class="text-[10px] text-gray-500">← vous regardez ce membre</div>\n             </div>\n             ${a.ancestry.map((e,t)=>`\n             <i class="fas fa-chevron-right text-gray-600 text-xs"></i>\n             <div class="bg-dark-700 border border-dark-500 rounded-lg px-3 py-2 text-center cursor-pointer hover:border-blue-500/40 transition"\n                  onclick="closeModal();setTimeout(()=>viewMember('${e.id}'),100)" title="Voir le profil">\n               <div class="text-xs font-semibold text-white">${e.first_name} ${e.last_name}</div>\n               <div class="text-[10px] text-gray-500 font-mono">${e.unique_id}</div>\n               <div class="mt-0.5">${rankBadge(e.current_rank)}</div>\n               <div class="text-[9px] text-gray-600 mt-0.5">${0===t?"Parrain direct":`Niveau ${t+1}`}</div>\n             </div>`).join("")}\n           </div>\n         </div>`:'<div class="bg-dark-800 border border-dark-600 rounded-xl p-4 mb-4 text-center text-sm text-gray-500">\n           <i class="fas fa-anchor mr-1"></i>Ce membre est à la racine (pas de parrain)\n         </div>';function n(e,t){const a=22*t,s={administrator:"#94A3B8",manager:"#93C5FD",captain:"#67E8F9",leader:"#86EFAC",mentor:"#5EEAD4",superviseur:"#FDE047",executive:"#FDBA74",president:"#FCD34D",director:"#FCA5A5",boss:"#F9A8D4",visionary:"#F59E0B"}[e.current_rank]||"#6B7280",r=`${(e.first_name||"?")[0]}${(e.last_name||"?")[0]}`.toUpperCase(),i=e.children?.length>0,l=`sp-modal-${e.id.substring(0,8)}`;return`<div style="margin-left:${a}px;padding-top:4px">\n        <div class="flex items-center gap-2 group py-1.5 px-2 rounded-lg hover:bg-dark-700/50 transition cursor-pointer"\n             onclick="closeModal();setTimeout(()=>viewMember('${e.id}'),100)">\n          ${t>0?'<div style="width:18px;height:1px;background:#374151;margin-left:-18px;flex-shrink:0"></div>':""}\n          <div class="w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 text-[11px] font-bold"\n               style="background:${s}22;border:1.5px solid ${s};color:${s}">${r}</div>\n          <div class="flex-1 min-w-0">\n            <div class="flex items-center gap-1.5 flex-wrap">\n              <span class="text-sm font-semibold text-white">${e.first_name} ${e.last_name}</span>\n              <span class="text-[10px] text-gray-500 font-mono">${e.unique_id}</span>\n              ${rankBadge(e.current_rank)}\n            </div>\n            <div class="flex items-center gap-2 mt-0.5 text-[10px] text-gray-500">\n              <span class="${e.license_active?"text-green-400":"text-red-400"}">${e.license_active?"Actif":"Inactif"}</span>\n              ${0===t?'<span class="text-indigo-400">Filleul direct</span>':`<span>Niv. ${t+1}</span>`}\n              ${i?`<span class="text-gold-400">${e.children.length} filleul${e.children.length>1?"s":""}</span>`:""}\n            </div>\n          </div>\n          ${i?`<button onclick="event.stopPropagation();toggleSpModalNode('${l}')"\n            class="flex-shrink-0 w-5 h-5 rounded flex items-center justify-center bg-dark-600 hover:bg-dark-500 transition">\n            <i id="${l}-icon" class="fas fa-chevron-down text-[8px] text-gray-400"></i>\n          </button>`:""}\n        </div>\n        ${i?`<div id="${l}-children" class="border-l border-dark-600 ml-3.5">\n          ${e.children.map(e=>n(e,t+1)).join("")}\n        </div>`:""}\n      </div>`}const i=`\n    <div class="bg-dark-800 border border-dark-600 rounded-xl p-4">\n      <div class="flex items-center justify-between mb-3">\n        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wider">\n          <i class="fas fa-arrow-down mr-1 text-indigo-400"></i>Downline de parrainage\n        </div>\n        <div class="flex gap-3 text-xs">\n          <span class="text-white font-bold">${a.totalCount} membre${a.totalCount>1?"s":""}</span>\n          <span class="text-green-400">${a.activeCount} actif${a.activeCount>1?"s":""}</span>\n          <span class="text-red-400">${a.totalCount-a.activeCount} inactif${a.totalCount-a.activeCount>1?"s":""}</span>\n        </div>\n      </div>\n      ${a.downline&&a.downline.length>0?`<div class="space-y-0 max-h-96 overflow-y-auto pr-1">\n             ${a.downline.map(e=>n(e,0)).join("")}\n           </div>`:'<p class="text-sm text-gray-500 text-center py-4">Aucun filleul dans le réseau de parrainage</p>'}\n    </div>`;s.innerHTML=r+i}catch(l){const d=document.getElementById("admin-sp-modal-body");d&&(d.innerHTML=`<p class="text-red-400 text-sm">Erreur : ${l.error||l.message}</p>`)}}function toggleSpModalNode(e){const t=document.getElementById(`${e}-children`),n=document.getElementById(`${e}-icon`);if(!t)return;const a="none"===t.style.display;t.style.display=a?"":"none",n&&(n.className=`fas ${a?"fa-chevron-down":"fa-chevron-right"} text-[8px] text-gray-400`)}async function loadBinarySlots(e){const t=document.getElementById(`binary-slots-${e}`);if(t)try{const a=await apiAdmin("GET",`/members/${e}/binary-slots`),{slots:s,member:r}=a;function n(t,n){const a="L"===t?"Gauche (L)":"Droite (R)",s="L"===t?"fa-chevron-left":"fa-chevron-right",i=n.is_occupied&&!n.is_synced;if(!n.is_occupied)return`\n        <div class="flex items-center justify-between bg-dark-800 rounded-lg px-3 py-2.5">\n          <div class="flex items-center gap-2">\n            <i class="fas ${s} text-gray-600 text-xs"></i>\n            <span class="text-gray-400 font-medium">${a}</span>\n          </div>\n          <span class="text-green-400 text-xs font-medium"><i class="fas fa-check-circle mr-1"></i>Libre</span>\n        </div>`;const l=n.child_by_column||n.child_by_parent_ref,d=l?`${l.full_name} (${l.unique_id})`:n.column_value||"?";return`\n      <div class="bg-dark-800 rounded-lg px-3 py-2.5 ${i?"border border-orange-500/40":""}">\n        <div class="flex items-center justify-between mb-1.5">\n          <div class="flex items-center gap-2">\n            <i class="fas ${s} text-yellow-400 text-xs"></i>\n            <span class="text-gray-300 font-medium text-xs">${a}</span>\n            ${i?'<span class="text-orange-400 text-[10px] font-bold ml-1"> DÉSYNC</span>':""}\n          </div>\n          <button onclick="clearBinarySlot('${e}','${t}','${r.full_name}')"\n            class="text-xs bg-red-600/20 text-red-400 border border-red-500/30 px-2.5 py-1 rounded-lg hover:bg-red-600/40 transition font-medium whitespace-nowrap">\n            <i class="fas fa-broom mr-1"></i>Nettoyer\n          </button>\n        </div>\n        <div class="text-[11px] text-gray-400 truncate">\n          <i class="fas fa-user mr-1 text-gray-600"></i>${d}\n        </div>\n        ${i?`<div class="text-[10px] text-orange-300 mt-1">Colonne: ${n.column_value||"NULL"} / Ref: ${n.child_by_parent_ref?.id||"NULL"}</div>`:""}\n      </div>`}t.innerHTML=`\n    <div class="space-y-2">\n      ${n("L",s.L)}\n      ${n("R",s.R)}\n    </div>`}catch(i){t&&(t.innerHTML=`<div class="text-red-400 text-xs">Erreur chargement slots : ${i.error||i.message||"?"}</div>`)}}async function loadRankDiagnosis(e){const t=document.getElementById(`rank-diagnosis-${e}`);if(t){t.innerHTML='<span class="text-gray-500 italic">Chargement…</span>';try{const n=await apiAdmin("GET",`/members/${e}/rank-diagnosis`),{member:a,blockers:s,next_rank:r,rank_analysis:i,directs_qualified:l}=n,d=s.length>0?s.map(e=>`<div class="text-red-300 flex items-start gap-1.5"><i class="fas fa-ban text-red-400 mt-0.5 flex-shrink-0"></i>${e}</div>`).join(""):'<div class="text-green-400 text-xs flex items-center gap-1"><i class="fas fa-check-circle"></i>Aucun blocage général</div>',o=a.current_rank&&"none"!==a.current_rank?`<span class="text-gold-400 font-bold">${a.current_rank}</span>`:'<span class="text-gray-500">— aucun —</span>',c=`\n      <div class="grid grid-cols-3 gap-2 text-center mt-1">\n        <div><div class="text-[10px] text-gray-500">BV Gauche (${a.bv_mode})</div><div class="text-blue-400 font-bold text-xs">${a.left_bv.total.toLocaleString()}</div></div>\n        <div><div class="text-[10px] text-gray-500">BV Droite (${a.bv_mode})</div><div class="text-green-400 font-bold text-xs">${a.right_bv.total.toLocaleString()}</div></div>\n        <div><div class="text-[10px] text-gray-500">Jambe faible</div><div class="text-yellow-400 font-bold text-xs">${a.min_leg_bv.toLocaleString()}</div></div>\n      </div>`,m=l.length>0?l.map(e=>`<span class="inline-flex items-center gap-1 bg-dark-900 text-[10px] px-2 py-0.5 rounded-full text-green-300 border border-green-500/30">${e.first_name} ${e.last_name} · package éligible validé</span>`).join(" "):'<span class="text-gray-500">Aucun direct qualifié</span>';let u="";if(r){const e=r.bv.missing>0?`<div class="${r.bv.ok?"text-green-400":"text-red-300"} flex items-center gap-1"><i class="fas fa-${r.bv.ok?"check":"times"}-circle text-xs"></i>BV jambe faible : ${a.min_leg_bv.toLocaleString()} / ${r.bv.required.toLocaleString()} requis${r.bv.missing>0?` — manque <strong>${r.bv.missing.toLocaleString()} BV</strong>`:""}</div>`:`<div class="text-green-400 flex items-center gap-1"><i class="fas fa-check-circle text-xs"></i>BV jambe faible OK (${a.min_leg_bv.toLocaleString()} / ${r.bv.required.toLocaleString()})</div>`,t=r.directs.missing>0?`<div class="text-red-300 flex items-center gap-1"><i class="fas fa-times-circle text-xs"></i>Directs avec package coché : ${r.directs.actual} / ${r.directs.required} requis — <strong>manque ${r.directs.missing}</strong></div>`:`<div class="text-green-400 flex items-center gap-1"><i class="fas fa-check-circle text-xs"></i>Directs OK (${r.directs.actual} / ${r.directs.required})</div>`;u=`\n      <div class="mt-3 bg-dark-800 rounded-lg p-3 border border-gold-500/20">\n        <div class="text-[11px] text-gold-400 font-bold mb-2 uppercase tracking-wider">\n          <i class="fas fa-arrow-up mr-1"></i>Prochain rang : ${r.rank_name}\n        </div>\n        <div class="space-y-1 text-[11px]">\n          ${e}\n          ${t}\n        </div>\n        ${r.is_achievable?'<div class="mt-2 text-green-400 text-[10px] font-bold"><i class="fas fa-star mr-1"></i>CONDITIONS REMPLIES — exécuter l\'orchestrateur pour valider</div>':""}\n      </div>`}else u='<div class="mt-2 text-gray-500 text-[10px]">Rang maximum atteint ou aucun rang suivant configuré.</div>';t.innerHTML=`\n    <div class="space-y-3">\n      \x3c!-- Rang actuel + BV --\x3e\n      <div class="flex items-center justify-between">\n        <span class="text-gray-400">Rang actuel :</span>\n        ${o}\n      </div>\n      ${c}\n\n      \x3c!-- Directs qualifiés --\x3e\n      <div>\n        <div class="text-[10px] text-gray-500 mb-1">Directs qualifiés (${l.length})</div>\n        <div class="flex flex-wrap gap-1">${m}</div>\n      </div>\n\n      \x3c!-- Blocages --\x3e\n      ${s.length>0?`<div class="bg-red-900/20 border border-red-500/20 rounded-lg p-2 space-y-1 text-[11px]">${d}</div>`:d}\n\n      \x3c!-- Prochain rang --\x3e\n      ${u}\n      ${r?.is_achievable?`<button type="button" onclick="processMemberRankQueue('${e}')" class="mt-3 bg-gold-500 text-dark-900 px-3 py-2 rounded-lg text-xs font-bold">Traiter le rang de ce membre</button>`:''}\n    </div>`}catch(e){t&&(t.innerHTML=`<div class="text-red-400 text-xs">Erreur diagnostic rang : ${e.error||e.message||"?"}</div>`)}}}
+async function processMemberRankQueue(memberId){if(!confirm('Traiter uniquement les jobs de rang de ce membre ? Le moteur peut créer sa prime de rang en attente si les conditions sont remplies.'))return;try{const result=await apiAdmin('POST',`/members/${memberId}/process-rank-queue`,{});showToast(result.processed?`Rang traité : ${result.rank||'aucun'}`:(result.remaining?.last_error||'Job non terminé'),result.processed?'success':'error');await loadRankDiagnosis(memberId)}catch(e){showToast(e.error||'Échec du traitement du rang','error')}}async function clearBinarySlot(e,t,n){const a="L"===t?"Gauche (L)":"Droite (R)";showModal(`\n  <div class="p-6 space-y-4 max-w-md">\n    <div class="flex justify-between items-start">\n      <h3 class="font-bold text-lg text-red-400"><i class="fas fa-broom mr-2"></i>Nettoyer le slot ${a}</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1"><i class="fas fa-times"></i></button>\n    </div>\n    <div class="bg-red-900/20 border border-red-500/30 rounded-xl p-4 text-sm text-red-200">\n      <i class="fas fa-exclamation-triangle mr-2 text-red-400"></i>\n      Cette action va <strong>remettre l'enfant en Holding Tank</strong> et libérer le slot <strong>${a}</strong> de <strong>${n}</strong>.\n      <br><br>L'enfant devra être replacé manuellement dans l'arbre binaire.\n    </div>\n    <div>\n      <label class="form-label text-gray-300">Raison (obligatoire)</label>\n      <input id="clear-slot-reason" class="form-input w-full"\n        placeholder="Ex: Désynchronisation slot R détectée, correction manuelle…">\n    </div>\n    <div class="flex gap-3 pt-1">\n      <button onclick="closeModal()" class="flex-1 px-4 py-2.5 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm font-medium">Annuler</button>\n      <button onclick="execClearSlot('${e}','${t}')"\n        class="flex-1 px-4 py-2.5 bg-red-600 text-white rounded-xl hover:bg-red-500 transition text-sm font-bold">\n        <i class="fas fa-broom mr-1"></i>Confirmer le nettoyage\n      </button>\n    </div>\n  </div>`)}async function execClearSlot(e,t){const n=document.getElementById("clear-slot-reason")?.value?.trim();if(!n||n.length<3)showToast("Veuillez entrer une raison (min 3 caractères)","error");else try{const a=document.querySelector('[onclick^="execClearSlot"]');a&&(a.disabled=!0,a.innerHTML='<i class="fas fa-spinner fa-spin mr-1"></i>Traitement…');const s=await apiAdmin("POST",`/members/${e}/clear-slot`,{position:t,reason:n});closeModal(),showToast(`Slot ${t} nettoyé — ${s.cleaned_children?.length||0} enfant(s) remis en Holding Tank`,"success"),"function"==typeof loadAdminMembers&&loadAdminMembers()}catch(e){showToast(e.error||e.message||"Erreur lors du nettoyage","error");const t=document.querySelector('[onclick^="execClearSlot"]');t&&(t.disabled=!1,t.innerHTML='<i class="fas fa-broom mr-1"></i>Confirmer le nettoyage')}}function confirmResetPlacement(e,t,n){showModal(`\n  <div class="p-6 space-y-4 max-w-md">\n    <div class="flex justify-between items-start">\n      <h3 class="font-bold text-lg text-orange-400">\n        <i class="fas fa-rotate-left mr-2"></i>Annuler le placement\n      </h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1"><i class="fas fa-times"></i></button>\n    </div>\n\n    \x3c!-- Identité membre --\x3e\n    <div class="bg-dark-800 rounded-xl px-4 py-3 flex items-center gap-3">\n      <div class="w-10 h-10 rounded-full bg-orange-900/40 border border-orange-500/40 flex items-center justify-center flex-shrink-0">\n        <i class="fas fa-user text-orange-400"></i>\n      </div>\n      <div>\n        <div class="font-semibold text-white text-sm">${t}</div>\n        <div class="text-xs text-gray-400 font-mono">${n}</div>\n      </div>\n    </div>\n\n    \x3c!-- Avertissement --\x3e\n    <div class="bg-orange-900/20 border border-orange-500/30 rounded-xl p-4 text-sm text-orange-200 space-y-2">\n      <div class="font-semibold text-orange-300 flex items-center gap-2">\n        <i class="fas fa-exclamation-triangle text-orange-400"></i>\n        Ce qui va se passer :\n      </div>\n      <ul class="text-xs text-orange-200/80 space-y-1 ml-4 list-disc">\n        <li>Le membre est retiré de l'arbre binaire</li>\n        <li>Tous ses BV propagés sont annulés (bv_logs supprimés)</li>\n        <li>Les compteurs BV des ancêtres sont recalculés</li>\n        <li>Ses commissions VR/binaires liées sont annulées</li>\n        <li>Il retourne dans le Holding Tank de son parrain</li>\n        <li>Le parrain récupère son délai de placement (15 jours)</li>\n      </ul>\n      <div class="text-[11px] text-orange-400/70 mt-2 border-t border-orange-500/20 pt-2">\n        Cette action est <strong>irréversible</strong>. Elle n'annule pas les ordres d'achat — seul le placement binaire est réinitialisé.\n      </div>\n    </div>\n\n    \x3c!-- Raison --\x3e\n    <div>\n      <label class="form-label text-gray-300">Raison de l'annulation <span class="text-red-400">*</span></label>\n      <input id="reset-placement-reason"\n        class="form-input w-full mt-1"\n        placeholder="Ex : Erreur de placement côté parrain, slot incorrect…"\n        autofocus>\n    </div>\n\n    \x3c!-- Confirmation textuelle --\x3e\n    <div>\n      <label class="form-label text-gray-400 text-xs">\n        Tapez <span class="font-mono text-orange-300 font-bold">CONFIRMER</span> pour valider\n      </label>\n      <input id="reset-placement-confirm" class="form-input w-full mt-1 font-mono"\n        placeholder="CONFIRMER">\n    </div>\n\n    <div class="flex gap-3 pt-1">\n      <button onclick="closeModal()"\n        class="flex-1 px-4 py-2.5 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm font-medium">\n        Annuler\n      </button>\n      <button onclick="execResetPlacement('${e}','${t}','${n}')"\n        class="flex-1 px-4 py-2.5 bg-orange-600 text-white rounded-xl hover:bg-orange-500 transition text-sm font-bold flex items-center justify-center gap-2">\n        <i class="fas fa-rotate-left"></i>Réinitialiser\n      </button>\n    </div>\n  </div>`)}async function execResetPlacement(e,t,n){const a=document.getElementById("reset-placement-reason")?.value?.trim();if(!a||a.length<5)return void showToast("Veuillez saisir une raison (min 5 caractères)","error");const s=document.getElementById("reset-placement-confirm")?.value?.trim();if("CONFIRMER"!==s)return void showToast("Veuillez taper CONFIRMER pour valider","error");const r=document.querySelector('[onclick^="execResetPlacement"]');r&&(r.disabled=!0,r.innerHTML='<i class="fas fa-spinner fa-spin mr-1"></i>Traitement…');try{const s=await apiAdmin("POST",`/members/${e}/reset-placement`,{reason:a});closeModal(),showToast(`Placement annulé — ${t} (${n}) retourné en Holding Tank`,"success"),s.summary&&s.summary.length>0&&setTimeout(()=>{showToast(s.summary.join(" | "),"info",6e3)},800),"function"==typeof loadAdminMembers&&setTimeout(loadAdminMembers,500)}catch(e){showToast(e.error||e.message||"Erreur lors du reset placement","error"),r&&(r.disabled=!1,r.innerHTML='<i class="fas fa-rotate-left"></i>Réinitialiser')}}async function loadMemberVR(e){const t=document.getElementById(`member-vr-${e}`);if(t){t.innerHTML='<span class="text-gray-500 italic">Chargement…</span>';try{const n=await apiAdmin("GET",`/members/${e}/vr-history`),{vr_received:a,total_amount:s,count:r}=n;if(!r)return void(t.innerHTML='<div class="text-gray-500 text-xs">Aucune Valorisation Recommandation reçue.</div>');t.innerHTML=`\n    <div class="space-y-1.5">\n      <div class="flex items-center justify-between mb-2">\n        <span class="text-xs text-gray-400">${r} versement(s)</span>\n        <span class="text-blue-400 font-bold text-sm">${fmt$(s)} total</span>\n      </div>\n      ${a.map(e=>`\n      <div class="flex items-center justify-between text-xs bg-dark-800 rounded-lg px-3 py-2">\n        <div class="flex items-center gap-2">\n          <i class="fas fa-user text-blue-400"></i>\n          <span class="text-gray-300">${e.filleul_name} <span class="text-gray-500">(${e.filleul_uid})</span></span>\n        </div>\n        <div class="flex items-center gap-3">\n          <span class="text-blue-400 font-bold">${fmt$(e.amount)}</span>\n          <span class="text-gray-500">${e.period||fmtDate(e.created_at)}</span>\n          ${commStatusBadge(e.status)}\n        </div>\n      </div>`).join("")}\n    </div>`}catch(e){t&&(t.innerHTML=`<div class="text-red-400 text-xs">Erreur : ${e.error||e.message||"?"}</div>`)}}}async function editMember(id){try{const t=(await apiAdmin("GET",`/members/${id}`)).member;const ageTxt=t.birth_date?('<span class=\'text-xs text-teal-300 block mt-1\'><i class=\'fas fa-birthday-cake mr-1\'></i>'+Math.floor((Date.now()-new Date(t.birth_date))/(365.25*24*3600*1e3))+' ans</span>'):'';const kycOpts=['not_submitted','pending','verified','rejected'].map(s=>'<option '+(t.kyc_status===s?'selected':'')+'>'+s+'</option>').join('');showModal('<div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto"><div class="flex justify-between items-center"><h3 class="font-bold text-lg"><i class="fas fa-user-edit mr-2 text-gold-400"></i>Modifier &mdash; '+t.first_name+' '+t.last_name+'</h3><button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button></div><div class="grid grid-cols-2 gap-3"><div><label class="form-label">Prénom</label><input id="em-fn" class="form-input" value="'+t.first_name+'"></div><div><label class="form-label">Nom</label><input id="em-ln" class="form-input" value="'+t.last_name+'"></div></div><div><label class="form-label">Email</label><input id="em-email" type="email" class="form-input" value="'+t.email+'" placeholder="email@exemple.com"></div><div class="grid grid-cols-2 gap-3"><div><label class="form-label">Téléphone</label><input id="em-phone" class="form-input" value="'+(t.phone||'')+'" placeholder="+1 555 000 0000"></div><div><label class="form-label">Pays de résidence</label><input id="em-country" class="form-input" value="'+(t.country||'')+'" placeholder="France"></div></div><div><label class="form-label">KYC Status</label><select id="em-kyc" class="form-input">'+kycOpts+'</select></div><div class="bg-dark-700 rounded-xl p-4 border border-teal-500/30"><div class="text-xs text-teal-400 font-semibold uppercase tracking-wider mb-3"><i class="fas fa-id-card mr-1"></i>KYC — Données Démographiques</div><div class="grid grid-cols-2 gap-3"><div><label class="form-label">Date de naissance</label><input id="em-birth" type="date" class="form-input" value="'+(t.birth_date||'')+'">'+ageTxt+'</div><div><label class="form-label">Pays d\'origine</label><input id="em-origin" type="text" class="form-input" value="'+(t.country_of_origin||'')+'" placeholder="Ex: Sénégal, Maroc…"></div></div></div>'+renderAdminMemberPasswordControls(id)+'<div><button type="button" class="btn-primary w-full" onclick="requestMemberPasswordRecovery(\''+id+'\',this)">Envoyer un lien de réinitialisation</button><p class="text-xs text-gray-400 mt-2">Le membre choisit son mot de passe depuis l’email reçu.</p></div><div class="bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-3 text-xs text-yellow-300"><i class="fas fa-info-circle mr-1"></i>Le statut et le rang sont calculés automatiquement. Modifiez via les activations.</div><button onclick="saveMemberEdit(\''+id+'\')" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition"><i class="fas fa-save mr-2"></i>Sauvegarder</button></div>')}catch(e){showToast(e.error||'Erreur','error')}}async function saveMemberEdit(e){try{const t={first_name:document.getElementById("em-fn").value,last_name:document.getElementById("em-ln").value,email:document.getElementById("em-email")?.value?.trim()||null,phone:document.getElementById("em-phone")?.value?.trim()||null,country:document.getElementById("em-country")?.value?.trim()||null,kyc_status:document.getElementById("em-kyc").value,birth_date:document.getElementById("em-birth")?.value?.trim()||null,country_of_origin:document.getElementById("em-origin")?.value?.trim()||null};await apiAdmin("PUT",`/members/${e}`,t),closeModal(),showToast("Membre mis à jour !"),loadAdminMembers();_refreshCurrentPage()}catch(e){showToast(e.error||"Erreur","error")}}async function deleteMember(e,t){if(confirm(`Supprimer définitivement "${t}" et TOUTES ses données ?\nCette action est IRRÉVERSIBLE.`))try{await apiAdmin("DELETE",`/members/${e}`),showToast("Membre supprimé");_refreshCurrentPage(),loadAdminMembers()}catch(e){showToast(e.error||"Erreur","error")}}async function adminMarkFeePaid(e){if(confirm("Marquer les frais d'administration comme réglés pour ce membre ?"))try{await apiAdmin("POST",`/members/${e}/mark-admin-fee-paid`,{}),showToast(" Frais d'administration marqués comme réglés");_refreshCurrentPage(),closeModal(),loadAdminMembers()}catch(e){showToast(e.error||"Erreur","error")}}async function adminRenewLicense(e,t){if(confirm(`Renouveler gratuitement la licence de ${t} (+365 jours) ?`))try{const n=await apiAdmin("POST",`/members/${e}/renew-license-free`,{});showToast(` Licence de ${t} renouvelée — expire le ${fmtDate(n.expires_at)} — Rang : ${n.newRank}`),closeModal(),loadAdminMembers();_refreshCurrentPage()}catch(e){showToast(e.error||"Erreur","error")}}async function adminRecalculBonus(memberId,memberName){const period=new Date().toISOString().substring(0,7);if(!confirm('Recalcul bonus rétroactif pour '+memberName+'\nPériode : '+period+'\n\nCela recalculera rayonnement + influence selon le toggle rétroactivité.'))return;try{const r=await apiAdmin("POST","/members/"+memberId+"/recalcul-bonus",{period});showToast("Recalcul OK — Rayonnement: $"+(r.rayonnement||0).toFixed(2)+" | Influence: $"+(r.influence||0).toFixed(2),"success");console.log("[Recalcul bonus] Détails:\n"+(r.details||[]).join("\n"));}catch(e){showToast(e.error||"Erreur recalcul bonus","error")}}async function adminSuspendLicense(e,t){const n=prompt(`Raison de la suspension de la licence de ${t} :`,"Non-respect des conditions");if(null!==n)try{await apiAdmin("POST",`/members/${e}/suspend-license`,{reason:n}),showToast(`[!] Licence de ${t} suspendue`);_refreshCurrentPage(),closeModal(),loadAdminMembers()}catch(e){showToast(e.error||"Erreur","error")}}function showCreateMemberModal(){showModal('\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center"><h3 class="font-bold text-lg">Nouveau membre</h3><button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button></div>\n    <div class="grid grid-cols-2 gap-3">\n      <div><label class="form-label">Prénom *</label><input id="nm-fn" class="form-input" placeholder="Prénom"></div>\n      <div><label class="form-label">Nom *</label><input id="nm-ln" class="form-input" placeholder="Nom"></div>\n    </div>\n    <div><label class="form-label">Email *</label><input id="nm-email" type="email" class="form-input" placeholder="email@example.com"></div>\n    <div><label class="form-label">Mot de passe (défaut : Leader2026!)</label><input id="nm-pwd" type="password" class="form-input" placeholder="Minimum 8 caractères"></div>\n    <div><label class="form-label">Pays</label><input id="nm-country" class="form-input" placeholder="France"></div>\n    <button onclick="createMemberAdmin()" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">Créer le membre</button>\n  </div>')}async function createMemberAdmin(){try{const e=await apiAdmin("POST","/members",{first_name:document.getElementById("nm-fn").value,last_name:document.getElementById("nm-ln").value,email:document.getElementById("nm-email").value,password:document.getElementById("nm-pwd").value||"Leader2026!",country:document.getElementById("nm-country").value});closeModal(),showToast(`Membre créé : ${e.unique_id}`);_refreshCurrentPage(),loadAdminMembers(),loadAdminBadges()}catch(e){showToast(e.error||"Erreur de création","error")}}async function adminHoldingTank(e){e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const t=await apiAdmin("GET","/holding-tank");setBadge("admin-ht-badge",(t.members||[]).length);const n=t.sponsor_days||15,a=t.members||[],s=a.filter(e=>!e.admin_can_place&&"ROOT"!==e.sponsor_uid),r=a.filter(e=>!e.admin_can_place&&"ROOT"===e.sponsor_uid),i=a.filter(e=>e.admin_can_place);e.innerHTML=`\n    <div class="space-y-5">\n\n      \x3c!-- Bandeau explicatif du système sponsor-first --\x3e\n      <div class="bg-blue-900/20 border border-blue-500/30 rounded-xl p-4 text-sm text-blue-300 flex items-start gap-3">\n        <i class="fas fa-info-circle text-blue-400 mt-0.5 flex-shrink-0 text-base"></i>\n        <div>\n          <p class="font-semibold text-blue-200 mb-1">Système de placement — Priorité au parrain</p>\n          <p>Le parrain a <strong class="text-white">${n} jours</strong> pour placer son filleul dans l'arbre binaire.\n          L'admin peut <strong class="text-white">voir</strong> tous les membres en attente mais ne peut <strong class="text-red-400">pas placer</strong> pendant ce délai.\n          Passé ce délai, le bouton "Placer" s'active pour l'admin et le parrain reçoit une notification.</p>\n        </div>\n      </div>\n\n      \x3c!-- Section : parrainé par ROOT → admin peut placer immédiatement --\x3e\n      ${r.length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-blue-500/30 overflow-hidden">\n        <div class="px-5 py-4 border-b border-blue-500/20 flex items-center gap-3">\n          <i class="fas fa-star text-blue-400"></i>\n          <h3 class="font-semibold text-blue-300">Parrainé par ROOT — Placement admin disponible</h3>\n          <span class="bg-blue-500/20 text-blue-400 text-xs px-2.5 py-0.5 rounded-full font-bold">${r.length}</span>\n          <span class="text-xs text-gray-400 ml-2">Le parrain ROOT est le compte système, l'admin peut placer sans délai</span>\n        </div>\n        <div class="overflow-x-auto">\n          <table class="data-table">\n            <thead><tr><th>Membre</th><th>Parrain</th><th>Package</th><th>Statut</th><th>Inscrit le</th><th>Délai restant</th><th>Action admin</th></tr></thead>\n            <tbody>\n              ${r.map(e=>{const t=null!==e.days_remaining?e.days_remaining:n,a=t<=3?"text-red-400":t<=7?"text-yellow-400":"text-orange-400";return`\n                <tr>\n                  <td>\n                    <div class="font-medium">${e.first_name} ${e.last_name}</div>\n                    <div class="text-xs text-gold-400 font-mono">${e.unique_id}</div>\n                    <div class="text-xs text-gray-500">${e.email}</div>\n                  </td>\n                  <td><div class="text-sm font-medium text-blue-300">ROOT</div><div class="text-xs text-gray-500">Compte système</div></td>\n                  <td class="text-xs text-gray-300">${e.package_name||"—"}</td>\n                  <td>${statusBadge(e.member_status)}</td>\n                  <td class="text-gray-500 text-xs">${fmtDatetime(e.created_at)}</td>\n                  <td class="text-center">\n                    <span class="${a} font-bold text-sm">${Math.max(0,t)}j</span>\n                    <div class="text-[10px] text-gray-500">restant(s)</div>\n                  </td>\n                  <td>\n                    <button onclick="showPlaceModal('${e.member_id}','${e.first_name} ${e.last_name}', true)"\n                      class="bg-indigo-500 hover:bg-indigo-400 text-white font-bold px-3 py-1.5 rounded-lg transition text-xs flex items-center gap-1.5">\n                      <i class="fas fa-arrows-to-circle"></i>Placer\n                    </button>\n                  </td>\n                </tr>`}).join("")}\n            </tbody>\n          </table>\n        </div>\n      </div>`:""}\n\n      \x3c!-- Section : parrain a encore la priorité --\x3e\n      ${s.length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">\n        <div class="px-5 py-4 border-b border-dark-600 flex items-center gap-3">\n          <i class="fas fa-hourglass-half text-orange-400"></i>\n          <h3 class="font-semibold text-orange-300">En attente — Parrain responsable du placement</h3>\n          <span class="bg-orange-500/20 text-orange-400 text-xs px-2.5 py-0.5 rounded-full font-bold">${s.length}</span>\n        </div>\n        <div class="overflow-x-auto">\n          <table class="data-table">\n            <thead><tr><th>Membre</th><th>Parrain</th><th>Package</th><th>Statut</th><th>Inscrit le</th><th>Délai restant</th><th>Action admin</th></tr></thead>\n            <tbody>\n              ${s.map(e=>{const t=null!==e.days_remaining?e.days_remaining:n,a=t<=3?"text-red-400":t<=7?"text-yellow-400":"text-orange-400";return`\n                <tr class="opacity-90">\n                  <td>\n                    <div class="font-medium">${e.first_name} ${e.last_name}</div>\n                    <div class="text-xs text-gold-400 font-mono">${e.unique_id}</div>\n                    <div class="text-xs text-gray-500">${e.email}</div>\n                  </td>\n                  <td>${e.sponsor_first?`<div class="text-sm font-medium">${e.sponsor_first} ${e.sponsor_last}</div><div class="text-xs text-gold-400 font-mono">${e.sponsor_uid}</div>`:'<span class="text-gray-500 text-xs italic">Sans parrain</span>'}</td>\n                  <td class="text-xs text-gray-300">${e.package_name||"—"}</td>\n                  <td>${statusBadge(e.member_status)}</td>\n                  <td class="text-gray-500 text-xs">${fmtDatetime(e.created_at)}</td>\n                  <td class="text-center">\n                    <span class="${a} font-bold text-sm">${Math.max(0,t)}j</span>\n                    <div class="text-[10px] text-gray-500">restant(s)</div>\n                  </td>\n                  <td>\n                    <div class="flex items-center gap-1.5">\n                      <span class="bg-gray-700 text-gray-500 text-xs px-3 py-1.5 rounded-lg cursor-not-allowed select-none" title="Le parrain a encore la priorité">\n                        <i class="fas fa-lock mr-1 text-gray-600"></i>Verrouillé\n                      </span>\n                    </div>\n                  </td>\n                </tr>`}).join("")}\n            </tbody>\n          </table>\n        </div>\n      </div>`:""}\n\n      \x3c!-- Section : délai expiré → admin peut placer --\x3e\n      ${i.length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-red-500/30 overflow-hidden">\n        <div class="px-5 py-4 border-b border-red-500/20 flex items-center gap-3">\n          <i class="fas fa-clock text-red-400"></i>\n          <h3 class="font-semibold text-red-300">Délai expiré — L'admin peut maintenant placer</h3>\n          <span class="bg-red-500/20 text-red-400 text-xs px-2.5 py-0.5 rounded-full font-bold">${i.length}</span>\n        </div>\n        <div class="overflow-x-auto">\n          <table class="data-table">\n            <thead><tr><th>Membre</th><th>Parrain</th><th>Package</th><th>Statut</th><th>Inscrit le</th><th>Retard</th><th>Action admin</th></tr></thead>\n            <tbody>\n              ${i.map(e=>{const t=null!==e.days_remaining?Math.abs(e.days_remaining):0;return`\n                <tr>\n                  <td>\n                    <div class="font-medium">${e.first_name} ${e.last_name}</div>\n                    <div class="text-xs text-gold-400 font-mono">${e.unique_id}</div>\n                    <div class="text-xs text-gray-500">${e.email}</div>\n                  </td>\n                  <td>${e.sponsor_first?`<div class="text-sm font-medium">${e.sponsor_first} ${e.sponsor_last}</div><div class="text-xs text-gold-400 font-mono">${e.sponsor_uid}</div>`:'<span class="text-gray-500 text-xs italic">Sans parrain</span>'}</td>\n                  <td class="text-xs text-gray-300">${e.package_name||"—"}</td>\n                  <td>${statusBadge(e.member_status)}</td>\n                  <td class="text-gray-500 text-xs">${fmtDatetime(e.created_at)}</td>\n                  <td class="text-center">\n                    <span class="text-red-400 font-bold text-sm">+${t}j</span>\n                    <div class="text-[10px] text-red-500">de retard</div>\n                  </td>\n                  <td>\n                    <button onclick="showPlaceModal('${e.member_id}','${e.first_name} ${e.last_name}')"\n                      class="bg-red-600 hover:bg-red-500 text-white font-bold px-3 py-1.5 rounded-lg transition text-xs flex items-center gap-1.5">\n                      <i class="fas fa-arrows-to-circle"></i>Placer\n                    </button>\n                  </td>\n                </tr>`}).join("")}\n            </tbody>\n          </table>\n        </div>\n      </div>`:""}\n\n      \x3c!-- Aucun membre --\x3e\n      ${0===a.length?'\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 p-12 text-center">\n        <i class="fas fa-check-circle text-green-500 text-4xl mb-4"></i>\n        <p class="text-gray-400">Aucun membre en attente de placement</p>\n        <p class="text-xs text-gray-600 mt-1">Tous les membres sont positionnés dans l\'arbre binaire</p>\n      </div>':""}\n\n    </div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="text-red-400 p-4">Erreur: ${t.error||t.message}</p>`}}}function showPlaceModal(e,t,n=!1){showModal(`\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Placer : ${t}</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    ${n?'<div class="bg-blue-900/20 border border-blue-500/30 rounded-lg p-2.5 text-xs text-blue-300"><i class="fas fa-star mr-1"></i>Parrain ROOT — placement admin immédiat autorisé</div>':""}\n    <p class="text-sm text-gray-400">Définissez le membre parent dans l'arbre binaire et la position (Gauche / Droite).</p>\n    <div>\n      <label class="form-label">ID ou email du parent</label>\n      <input id="place-parent" class="form-input" placeholder="LDR000001 ou email@...">\n    </div>\n    <div>\n      <label class="form-label">Position</label>\n      <div class="grid grid-cols-2 gap-3">\n        <label class="flex items-center gap-3 bg-dark-700 rounded-xl p-4 cursor-pointer border border-transparent hover:border-blue-500/50 transition">\n          <input type="radio" name="place-pos" value="L" class="accent-blue-500">\n          <span><i class="fas fa-arrow-left text-blue-400 mr-2"></i>Gauche (L)</span>\n        </label>\n        <label class="flex items-center gap-3 bg-dark-700 rounded-xl p-4 cursor-pointer border border-transparent hover:border-green-500/50 transition">\n          <input type="radio" name="place-pos" value="R" class="accent-green-500">\n          <span><i class="fas fa-arrow-right text-green-400 mr-2"></i>Droite (R)</span>\n        </label>\n      </div>\n    </div>\n    <button onclick="placeMember('${e}', ${n})" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n      <i class="fas fa-check mr-2"></i>Confirmer le placement\n    </button>\n  </div>`)}async function placeMember(e,t=!1){const n=document.getElementById("place-parent").value.trim(),a=document.querySelector('input[name="place-pos"]:checked')?.value;if(n&&a)try{const s=await apiAdmin("GET",`/members?search=${encodeURIComponent(n)}&per_page=1`),r=s.members?.[0];if(!r)return void showToast("Parent introuvable","error");const i=await apiAdmin("POST","/holding-tank/place",{member_id:e,parent_id:r.id,position:a,force_place:t});closeModal(),showToast(` Placé en position ${a} sous ${r.first_name} ${r.last_name} — Rang: ${i.newRank||"none"}`),await showAdminPage("holding-tank"),loadAdminBadges()}catch(e){showToast(e.error||"Erreur","error")}else showToast("Remplissez tous les champs","error")}async function adminActivations(e){
   e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';
   try{
     const [t, aiRes, blockedRes] = await Promise.all([
@@ -1123,7 +1280,7 @@ async function viewMember(e){try{const t=await apiAdmin("GET",`/members/${e}`),n
                   <div class="text-xs text-gray-400">${o.pkg_type}</div>
                 </td>
                 <td class="text-gold-400 font-bold">${fmtBV(o.bv_value)}</td>
-                <td class="text-gold-400 font-bold">${fmt$(o.amount_usd)}</td>
+                <td class="text-gold-400 font-bold">${o.currency==='EUR' ? Number(o.amount_eur).toLocaleString('fr-FR')+' €' : fmt$(o.amount_usd)}</td>
                 <td>${o.includes_license?'<span class="text-green-400 text-xs font-medium">Oui</span>':'<span class="text-gray-500 text-xs">Non</span>'}</td>
                 <td>${o.has_proof?`<button onclick="_viewOrderProof('${o.id}')" class="text-blue-400 text-xs hover:underline hover:text-blue-300 transition"><i class="fas fa-image mr-1"></i>Voir</button>`:'<span class="text-gray-500 text-xs">—</span>'}</td>
                 <td>${o.ai_score?`<span class="text-xs ${o.ai_score>=80?'text-green-400':'text-yellow-400'}">${o.ai_score}%</span>`+
@@ -1221,7 +1378,7 @@ async function viewMember(e){try{const t=await apiAdmin("GET",`/members/${e}`),n
                 <td>
                   <div class="font-medium text-sm">${o.pkg_name}</div>
                 </td>
-                <td class="text-gold-400 font-bold">${fmt$(o.amount_usd)}</td>
+                <td class="text-gold-400 font-bold">${o.currency==='EUR' ? Number(o.amount_eur).toLocaleString('fr-FR')+' €' : fmt$(o.amount_usd)}</td>
                 <td><span class="text-xs bg-orange-500/20 text-orange-300 border border-orange-500/30 px-2 py-0.5 rounded-full font-mono">${o.payment_method}</span></td>
                 <td class="text-xs text-gray-500">${o.created_at?new Date(o.created_at).toLocaleDateString('fr-FR',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'-'}</td>
                 <td>
@@ -2208,7 +2365,163 @@ async function triggerManualBVReset(){
   }catch(e){showToast(e.error||'Erreur reset BV','error');}
 }
 
-function _cfgRender_general(el,data){const{l}=data;const m={min_personal_bv:"BV personnels minimum / mois",min_active_clients:"Clients actifs minimum / mois",holding_tank_sponsor_days:"Holding Tank — délai parrain (jours)",min_withdrawal:"Retrait minimum ($)",recommendation_pct:"Valorisation Recommandation (%)",recommendation_eligible_statuses:"VR — Statuts qualifiants sponsor (ex: Partenaire,AMI)"};el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-dark-600 p-6">  <div class="flex justify-between items-center mb-5">    <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-sliders text-gold-400"></i>Paramètres compensation</h3>    <button id="btn-save-comp" onclick="saveCompConfig(null,'btn-save-comp')" class="bg-gold-500 text-dark-900 font-bold px-5 py-2 rounded-xl hover:bg-gold-400 transition text-sm">      <i class="fas fa-save mr-2"></i>Sauvegarder    </button>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">    ${Object.entries(m).map(([k,label])=>`    <div>      <label class="form-label">${label}</label>      <input id="cfg-${k}" class="form-input" value="${l[k]||''}" placeholder="${l[k]||''}">    </div>`).join('')}  </div></div>`;}async function _cfgRender_ranks(el,data){const{t,l}=data;let _pkgs=[];try{const _pr=await apiAdmin('GET','/packages');_pkgs=(_pr.packages||[]).filter(p=>p.is_active!==0);}catch(e){}const _pkgOpts=e=>_pkgs.map(p=>`<option value="${p.name}" ${e===p.name?'selected':''}>${p.name} ($${p.price_usd})</option>`).join('');el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">  <div class="px-6 py-4 border-b border-dark-600 flex items-start justify-between gap-4">    <div>      <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-crown text-gold-400"></i>Configuration des 11 rangs</h3>      <p class="text-xs text-gray-400 mt-1">Qualification = Licence active + Package requis + BV jambe faible ≥ seuil + Directs qualifiés ≥ min</p>    </div>    <div class="flex items-center gap-3 flex-shrink-0">      <span class="text-xs text-gray-400">Mode BV global pour les rangs :</span>      <label class="flex items-center gap-2 cursor-pointer">        <input type="checkbox" id="bv-global-use-total" class="accent-gold-500 w-4 h-4" ${'false'!==l.bv_rank_global_use_total?'checked':''} onchange="saveBVGlobalMode(this.checked)">        <span class="text-xs font-medium" id="bv-global-mode-label">          ${'false'!==l.bv_rank_global_use_total?'<span class="text-gold-400">BV Total à vie (CDC par défaut)</span>':'<span class="text-blue-400">BV Mensuel</span>'}        </span>      </label>    </div>  </div>  <div class="overflow-x-auto">    <table class="data-table">      <thead><tr><th>Badge</th><th>Rang</th><th>Ordre</th><th>BV jambe min &#x2720;</th><th>Mode BV</th><th>Directs min &#x2720;</th><th>Package requis &#x2720;</th><th>Prime ($)</th><th>Plafond ($)</th><th title="Prime de Leadership mensuelle">BV/jambe mois &#x2605;</th><th title="Prime de Leadership mensuelle">Recrues/mois &#x2605;</th><th title="Prime de Leadership mensuelle">Pkg min $ &#x2605;</th><th title="Prime de Leadership mensuelle">Plancher &#x2605;</th><th>Action</th></tr></thead>      <tbody>        ${(t.ranks||[]).map(e=>`        <tr>          <td class="text-center" style="min-width:100px">            <div class="flex flex-col items-center gap-2">              <div id="badge-preview-${e.rank_name}" class="w-14 h-14 rounded-full flex items-center justify-center overflow-hidden border-2 border-dark-500 bg-dark-700 transition-all hover:border-gold-500/50 cursor-pointer" title="Badge actuel">                ${e.badge_url?`<img src="${e.badge_url}" class="w-full h-full object-cover" onerror="this.parentElement.innerHTML='<i class=\\"fas fa-image text-gray-600 text-lg\\"></i>'">`:'<i class="fas fa-image text-gray-600 text-lg"></i>'}              </div>              <div class="flex gap-1">                <label class="cursor-pointer bg-dark-600 hover:bg-dark-500 text-gray-300 hover:text-white text-[10px] px-2 py-1 rounded-lg border border-dark-500 transition" title="Uploader une image">                  <i class="fas fa-upload"></i>                  <input type="file" accept="image/*,.svg" class="hidden" onchange="uploadRankBadge('${e.rank_name}', this)">                </label>                ${e.badge_url?`<button onclick="deleteRankBadge('${e.rank_name}', this)" class="bg-red-900/30 hover:bg-red-900/60 text-red-400 text-[10px] px-2 py-1 rounded-lg border border-red-800/30 transition" title="Supprimer le badge"><i class="fas fa-trash"></i></button>`:''}              </div>              <input type="hidden" id="rc-${e.rank_name}-badge" value="${e.badge_url||''}">            </div>          </td>          <td>${rankBadge(e.rank_name)}</td>          <td class="text-gray-500 text-sm text-center">${e.rank_order}</td>          <td><input class="form-input text-xs w-28" id="rc-${e.rank_name}-bv" value="${e.min_bv_leg}"></td>          <td>            <label class="flex items-center gap-2 cursor-pointer">              <input type="checkbox" id="rc-${e.rank_name}-use-total" class="accent-gold-500 w-4 h-4" ${0!==e.bv_rank_use_total?'checked':''}>              <span class="text-xs" id="rc-${e.rank_name}-use-total-lbl">${0!==e.bv_rank_use_total?'<span class="text-gold-400 font-medium">Total</span>':'<span class="text-blue-400 font-medium">Mensuel</span>'}</span>            </label>          </td>          <td><input class="form-input text-xs w-16" id="rc-${e.rank_name}-dir" value="${e.min_directs}"></td>          <td><select id="rc-${e.rank_name}-pkg-type" class="form-input text-xs w-28">${_pkgOpts(e.required_package_type)}</select></td>          <td><input class="form-input text-xs w-24" id="rc-${e.rank_name}-prime" value="${e.monthly_prime}"></td>          <td><input class="form-input text-xs w-24" id="rc-${e.rank_name}-cap" value="${e.monthly_cap}"></td>          <td><input class="form-input text-xs w-24" id="rc-${e.rank_name}-mbv" value="${e.min_monthly_bv_leg??0}" title="BV mensuel petite jambe minimum pour recevoir la prime" placeholder="0"></td>          <td><input class="form-input text-xs w-16" id="rc-${e.rank_name}-mdir" value="${e.min_monthly_directs??0}" title="Nouvelles recrues directes minimum ce mois" placeholder="0"></td>          <td><input class="form-input text-xs w-24" id="rc-${e.rank_name}-mpkg" value="${e.min_monthly_package_value??0}" title="Valeur $ minimum du package des nouvelles recrues" placeholder="0"></td>          <td><input class="form-input text-xs w-16" id="rc-${e.rank_name}-floor" value="${e.monthly_floor_ranks??0}" title="Nombre de rangs en dessous = pas de paiement (0 = désactivé)" placeholder="0"></td>          <td><button onclick="saveRankConfig('${e.rank_name}', this)" class="bg-gold-500/20 text-gold-400 hover:bg-gold-500/30 text-xs px-3 py-1.5 rounded-lg transition border border-gold-500/30 whitespace-nowrap"><i class="fas fa-save mr-1"></i>Sauver</button></td>        </tr>`).join('')}      </tbody>    </table>  </div>  <div class="px-6 py-3 border-t border-dark-600 flex items-center justify-between">    <p class="text-xs text-gray-500"><i class="fas fa-info-circle mr-1"></i>Le mode BV par rang prévaut sur le mode global. <span class="text-gold-400 font-medium">Total à vie</span> = rang acquis définitivement. <span class="text-blue-400 font-medium">Mensuel</span> = rang recalculé chaque mois.</p>    <button onclick="recalculateAllRanks()" class="text-xs text-gray-400 hover:text-white underline flex-shrink-0 ml-4"><i class="fas fa-sync mr-1"></i>Recalculer tous les rangs</button>  </div></div>`;}function _cfgRender_bonus(el,data){const{d}=data;el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-dark-600 p-6">  <div class="flex justify-between items-center mb-5">    <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-toggle-on text-green-400"></i>Activation des bonus</h3>    <button onclick="saveBonusConfig(this)" class="bg-green-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-green-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-2 md:grid-cols-3 gap-4">    ${[['credit_croissance_enabled','Crédit Croissance','orange'],['reserve_strategique_enabled','Réserve Stratégique','purple'],['rayonnement_enabled','Bonus Rayonnement','cyan'],['influence_enabled','Bonus Influence','pink'],['fast_start_enabled','Fast Start Bonus','green'],['recommendation_enabled','Valorisation Recommandation','blue']].map(([k,label,color])=>`    <label class="flex items-center gap-3 bg-dark-700 rounded-xl p-4 cursor-pointer hover:bg-dark-600 transition border border-dark-500">      <input type="checkbox" id="bns-${k}" class="accent-${color}-500 w-4 h-4" ${'false'!==d[k]?'checked':''}>      <span class="text-sm text-${color}-300">${label}</span>    </label>`).join('')}  </div></div>`;}function _cfgRender_validation(el,data){const{l}=data;el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-dark-600 p-6">  <div class="flex justify-between items-center mb-5">    <div>      <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-calendar-check text-blue-400"></i>Validation mensuelle BV</h3>      <p class="text-xs text-gray-400 mt-1">Conditions pour qu'un membre soit éligible aux commissions mensuelles</p>    </div>    <button id="btn-save-valid" onclick="saveCompConfig(['monthly_validation_bv_min','monthly_validation_clients_min','min_personal_bv','min_active_clients'],'btn-save-valid')" class="bg-blue-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-blue-500 transition text-sm flex-shrink-0"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">    <div class="bg-dark-700 rounded-xl p-5 border border-blue-500/20">      <div class="flex items-center gap-2 mb-3"><i class="fas fa-chart-line text-blue-400"></i><span class="font-medium text-blue-300">Option A — Seuil BV mensuel personnel</span></div>      <p class="text-xs text-gray-400 mb-3">BV générés par les achats personnels du membre ce mois</p>      <label class="form-label">BV personnels minimum / mois</label>      <div class="flex items-center gap-2"><input id="cfg-min_personal_bv" class="form-input flex-1" type="number" value="${l.min_personal_bv||300}"><span class="text-xs text-gray-500">BV</span></div>    </div>    <div class="bg-dark-700 rounded-xl p-5 border border-green-500/20">      <div class="flex items-center gap-2 mb-3"><i class="fas fa-users text-green-400"></i><span class="font-medium text-green-300">Option B — Clients actifs personnels</span></div>      <p class="text-xs text-gray-400 mb-3">Nombre de clients parrainés directement par ce membre</p>      <label class="form-label">Clients actifs minimum / mois</label>      <div class="flex items-center gap-2"><input id="cfg-min_active_clients" class="form-input flex-1" type="number" value="${l.min_active_clients||1}"><span class="text-xs text-gray-500">clients</span></div>    </div>  </div>  <div class="mt-4 bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-3 text-xs text-yellow-300">    <i class="fas fa-exclamation-triangle mr-2"></i>Si le membre ne remplit <strong>ni l'option A ni l'option B</strong>, ses commissions mensuelles sont <strong>perdues définitivement</strong> pour ce mois.  </div></div>`;}async function _cfgRender_withdrawal(el,data){el.innerHTML='<div class="flex justify-center py-10"><div class="loader"></div></div>';try{const wdData=await apiAdmin('GET','/config/withdrawal');const cfg=wdData.config||{};const v=k=>cfg[k]?cfg[k].value:'';const vd=(k,d)=>{const val=v(k);return val!==''?val:d;};const JOURS=[{v:'0',l:'Dimanche'},{v:'1',l:'Lundi'},{v:'2',l:'Mardi'},{v:'3',l:'Mercredi'},{v:'4',l:'Jeudi'},{v:'5',l:'Vendredi'},{v:'6',l:'Samedi'}];const allowedDays=vd('withdrawal_allowed_days','3').split(',').map(d=>d.trim());el.innerHTML=`<div id="wd-settings-loaded"><div class="bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-6">  <div class="flex justify-between items-center">    <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-money-bill-wave text-gold-400"></i>Paramètres de retrait</h3>    <button onclick="saveWithdrawalSettings(this)" class="bg-green-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-green-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="bg-dark-700 rounded-xl p-4 flex items-center justify-between">    <div><div class="font-medium text-white">Retraits activés</div><div class="text-xs text-gray-400 mt-1">Désactiver pour suspendre tous les retraits membres immédiatement</div></div>    <label class="relative inline-flex items-center cursor-pointer">      <input type="checkbox" id="wd-cfg-enabled" class="sr-only peer" ${v('withdrawal_enabled')==='1'?'checked':''}>      <div class="w-11 h-6 bg-dark-600 rounded-full peer peer-checked:bg-gold-500 transition-all after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-full"></div>    </label>  </div>  <div>    <label class="form-label">Message affiché quand les retraits sont désactivés</label>    <input id="wd-cfg-disabled-msg" class="form-input" value="${v('withdrawal_disabled_msg')}" placeholder="Les retraits sont temporairement suspendus...">  </div>  <div>    <label class="form-label mb-2 block">Jours autorisés pour les retraits</label>    <div class="flex flex-wrap gap-3">      ${JOURS.map(j=>`      <label class="flex items-center gap-2 bg-dark-700 rounded-xl px-4 py-2 cursor-pointer hover:bg-dark-600 transition border ${allowedDays.includes(j.v)?'border-gold-500':'border-dark-600'}">        <input type="checkbox" name="wd-allowed-day" value="${j.v}" ${allowedDays.includes(j.v)?'checked':''} class="accent-gold-500" onchange="this.closest('label').className='flex items-center gap-2 bg-dark-700 rounded-xl px-4 py-2 cursor-pointer hover:bg-dark-600 transition border '+(this.checked?'border-gold-500':'border-dark-600')">        <span class="text-sm font-medium">${j.l}</span>      </label>`).join('')}    </div>    <p class="text-xs text-gray-500 mt-2"><i class="fas fa-info-circle mr-1"></i>Décocher tous pour autoriser tous les jours.</p>  </div>  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">    <div>      <label class="form-label">Montant minimum ($)</label>      <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-min" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('min_withdrawal','50')}"></div>    </div>    <div>      <label class="form-label">Montant maximum par demande ($)</label>      <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-max" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('withdrawal_max_amount','5000')}"></div>    </div>    <div>      <label class="form-label">Maximum par mois ($)</label>      <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-max-month" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('withdrawal_max_per_month','20000')}"></div>    </div>  </div>  <div class="bg-dark-700 rounded-xl p-5 space-y-4">    <div class="font-medium text-white flex items-center gap-2"><i class="fas fa-percent text-gold-400"></i>Frais de retrait</div>    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">      <div>        <label class="form-label">Type de frais</label>        <select id="wd-cfg-fee-type" class="form-input" onchange="updateWdFeePreview()">          <option value="none" ${v('withdrawal_fee_type')==='none'?'selected':''}>Aucun frais</option>          <option value="fixed" ${v('withdrawal_fee_type')==='fixed'||!v('withdrawal_fee_type')?'selected':''}>Fixe ($)</option>          <option value="percent" ${v('withdrawal_fee_type')==='percent'?'selected':''}>Pourcentage (%)</option>          <option value="both" ${v('withdrawal_fee_type')==='both'?'selected':''}>Fixe + Pourcentage</option>        </select>      </div>      <div>        <label class="form-label">Montant fixe ($)</label>        <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-fee-fixed" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('withdrawal_fee_fixed','2')}" oninput="updateWdFeePreview()"></div>      </div>      <div>        <label class="form-label">Taux (%)</label>        <div class="relative"><input id="wd-cfg-fee-pct" type="number" min="0" max="100" step="0.1" class="form-input pr-7" value="${vd('withdrawal_fee_pct','0')}" oninput="updateWdFeePreview()"><span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span></div>      </div>    </div>    <div id="wd-fee-preview" class="text-xs text-gray-400 bg-dark-600 rounded-lg px-4 py-2"><span id="wd-fee-preview-text"></span></div>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">    <div>      <label class="form-label">Délai de traitement (jours ouvrés)</label>      <input id="wd-cfg-processing-time" type="text" class="form-input" value="${vd('withdrawal_processing_time','24-48h')}" placeholder="ex: 24-48h">    </div>    <div>      <label class="form-label">KYC minimum requis (niveau)</label>      <input id="wd-cfg-kyc-min" type="number" min="0" max="5" step="1" class="form-input" value="${vd('withdrawal_kyc_min_level','1')}" placeholder="1">    </div>    <div>      <label class="form-label">Solde minimum à conserver après retrait ($)</label>      <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-min-balance" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('withdrawal_min_remaining_balance','0')}"></div>    </div>  </div></div></div>`;['wd-cfg-fee-type','wd-cfg-fee-fixed','wd-cfg-fee-pct'].forEach(id=>{const el=document.getElementById(id);if(el)el.addEventListener('change',updateWdFeePreview);if(el)el.addEventListener('input',updateWdFeePreview);});updateWdFeePreview();}catch(ferr){if(ferr._accessDenied){el.innerHTML='<div class="bg-dark-700 rounded-xl p-6 text-amber-400 flex items-center gap-3"><i class="fas fa-lock text-2xl"></i><div><div class="font-semibold">Accès restreint</div><div class="text-sm text-amber-300 mt-1">Permission <code>settings.view</code> requise pour voir les paramètres de retrait.</div></div></div>';}else{el.innerHTML=`<div class="p-4 text-red-400"><i class="fas fa-exclamation-circle mr-2"></i>Erreur chargement: ${ferr.error||ferr.message||'inconnue'}</div>`;}}}function _cfgRender_faststart(el,data){const{s}=data;const cfg=s.config||{};const v=k=>cfg[k]?cfg[k].value:'';const vd=(k,d)=>{const val=v(k);return val!==''?val:d;};const tiers=s.tiers||[];el.innerHTML=`<div class="space-y-5">  <div class="bg-dark-800 rounded-2xl border border-amber-500/20 p-6">    <div class="flex justify-between items-center mb-5">      <div>        <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-bolt text-amber-400"></i>Fast Start Bonus</h3>        <p class="text-xs text-gray-400 mt-1">Bonus versé lors des premiers achats d'un filleul direct dans un délai défini</p>      </div>      <button onclick="saveFastStartConfig(this)" class="bg-amber-500 text-dark-900 font-bold px-5 py-2 rounded-xl hover:bg-amber-400 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>    </div>    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">      <div><label class="form-label">Délai d'éligibilité (jours après inscription)</label><input id="fs-delay-days" type="number" min="1" class="form-input" value="${vd('fast_start_delay_days','30')}"></div>      <div><label class="form-label">Rang minimum bénéficiaire</label>        <select id="fs-min-rank" class="form-input">          ${['Ambassadeur','Partenaire','Manager','Captain','Leader','Mentor','Superviseur','Executive'].map(r=>`<option value="${r}" ${(vd('fast_start_min_rank','Manager'))===r?'selected':''}>${r}</option>`).join('')}        </select>      </div>    </div>    <div>      <div class="text-xs font-semibold text-gray-300 mb-3 uppercase tracking-wide">Paliers de bonus</div>      <div class="space-y-3">        ${tiers.map((t,idx)=>`        <div class="grid grid-cols-3 gap-3 bg-dark-700 rounded-xl p-4">          <div><label class="form-label text-xs">Palier ${idx+1} — Prix min package ($)</label><input class="form-input text-sm" id="fst-min-${t.id}" type="number" value="${t.min_package_price||0}"></div>          <div><label class="form-label text-xs">Bonus ($)</label><input class="form-input text-sm" id="fst-bonus-${t.id}" type="number" value="${t.bonus_amount||0}"></div>          <div><label class="form-label text-xs">Actif</label><input type="checkbox" class="accent-amber-500 w-5 h-5 mt-2" id="fst-active-${t.id}" ${t.is_active?'checked':''}></div>        </div>`).join('')}      </div>    </div>  </div></div>`;}function _cfgRender_creditcroissance(el,data){const s=data.s||{};const stats=s.stats||{total_held:0,total_available:0,total_expired:0,active_members:0};const fmtM=v=>v===undefined||v===null?'—':'$'+(+v).toLocaleString('fr-CA',{minimumFractionDigits:2,maximumFractionDigits:2});el.innerHTML=`<div class="space-y-6"><div class="grid grid-cols-2 lg:grid-cols-4 gap-4"><div class="bg-dark-800 border border-orange-500/20 rounded-2xl p-4 text-center"><div class="text-xs text-gray-400 mb-1">Retenu (held)</div><div class="text-xl font-bold text-orange-300">${fmtM(stats.total_held)}</div></div><div class="bg-dark-800 border border-green-500/20 rounded-2xl p-4 text-center"><div class="text-xs text-gray-400 mb-1">Disponible</div><div class="text-xl font-bold text-green-300">${fmtM(stats.total_available)}</div></div><div class="bg-dark-800 border border-gray-600/30 rounded-2xl p-4 text-center"><div class="text-xs text-gray-400 mb-1">Expiré</div><div class="text-xl font-bold text-gray-400">${fmtM(stats.total_expired)}</div></div><div class="bg-dark-800 border border-blue-500/20 rounded-2xl p-4 text-center"><div class="text-xs text-gray-400 mb-1">Membres actifs</div><div class="text-xl font-bold text-blue-300">${stats.active_members||0}</div></div></div><div class="bg-dark-800 rounded-2xl border border-orange-500/20 p-6 space-y-5"><div class="flex justify-between items-center"><div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-seedling text-orange-400"></i>Crédit de Croissance — Configuration</h3><p class="text-xs text-gray-400 mt-1">Paramètres du mécanisme CC et des demandes de remboursement</p></div><button onclick="saveCreditCroissanceConfig(this)" class="bg-orange-500 text-white font-bold px-5 py-2 rounded-xl hover:bg-orange-400 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button></div><div class="border-t border-dark-600 pt-4"><h4 class="text-sm font-semibold text-orange-300 mb-3 flex items-center gap-2"><i class="fas fa-cog"></i>A — Paramètres généraux du crédit</h4><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"><div><label class="form-label">Taux CC (%)</label><div class="relative"><input id="cc-pct" type="number" min="0" max="100" step="0.5" class="form-input pr-7" value="${s.pct||'20'}"><span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span></div><p class="text-xs text-gray-500 mt-1">Pourcentage des commissions retenu en CC</p></div><div><label class="form-label">Validité (mois)</label><input id="cc-validity" type="number" min="1" step="1" class="form-input" value="${s.validity_months||'3'}"><p class="text-xs text-gray-500 mt-1">Durée avant expiration du crédit CC</p></div><div><label class="form-label">Plafond ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="cc-cap" type="number" min="0" step="1" class="form-input pl-7" value="${s.cap||'5000'}"></div><p class="text-xs text-gray-500 mt-1">0 = pas de plafond</p></div><div><label class="form-label">Rang minimum</label><select id="cc-min-rank" class="form-input"><option value="Ami" ${s.min_rank==='Ami'?'selected':''}>Ami</option><option value="Boss" ${s.min_rank==='Boss'?'selected':''}>Boss</option><option value="Leader" ${(s.min_rank==='Leader'||!s.min_rank)?'selected':''}>Leader</option><option value="Senior" ${s.min_rank==='Senior'?'selected':''}>Senior</option><option value="Champion" ${s.min_rank==='Champion'?'selected':''}>Champion</option><option value="Legend" ${s.min_rank==='Legend'?'selected':''}>Legend</option></select><p class="text-xs text-gray-500 mt-1">Rang requis pour bénéficier du CC</p></div><div><label class="form-label">Retrait max / période ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="cc-max-withdrawal" type="number" min="0" step="1" class="form-input pl-7" value="${s.max_withdrawal||'0'}"></div><p class="text-xs text-gray-500 mt-1">0 = illimité</p></div><div class="flex flex-col justify-center"><label class="form-label">Statut</label><label class="flex items-center gap-3 cursor-pointer mt-2"><input id="cc-enabled" type="checkbox" class="w-5 h-5 accent-orange-500" ${s.enabled!=='false'?'checked':''}><span class="text-sm text-white font-medium">CC activé</span></label></div></div></div><div class="border-t border-dark-600 pt-4"><h4 class="text-sm font-semibold text-green-300 mb-3 flex items-center gap-2"><i class="fas fa-file-invoice-dollar"></i>B — Paramètres des demandes de remboursement</h4><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"><div><label class="form-label">Montant minimum ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="cc-wd-min" type="number" min="0" step="1" class="form-input pl-7" value="${s.withdrawal_min_amount||'10'}"></div><p class="text-xs text-gray-500 mt-1">Montant minimum par demande</p></div><div><label class="form-label">Montant maximum ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="cc-wd-max" type="number" min="0" step="1" class="form-input pl-7" value="${s.withdrawal_max_amount||'5000'}"></div><p class="text-xs text-gray-500 mt-1">Montant maximum par demande (0 = illimité)</p></div><div><label class="form-label">Description (min caractères)</label><input id="cc-wd-desc-min" type="number" min="1" step="1" class="form-input" value="${s.withdrawal_desc_min_chars||'10'}"><p class="text-xs text-gray-500 mt-1">Longueur minimale de la description</p></div><div><label class="form-label">Délai de traitement affiché</label><input id="cc-wd-processing" type="text" class="form-input" placeholder="ex: 48h, 3 jours" value="${s.withdrawal_processing_time||'48h'}"><p class="text-xs text-gray-500 mt-1">Texte affiché au membre (ex: 48h)</p></div><div><label class="form-label">Demandes en attente max</label><input id="cc-wd-max-pending" type="number" min="0" step="1" class="form-input" value="${s.withdrawal_max_pending||'1'}"><p class="text-xs text-gray-500 mt-1">0 = illimité</p></div></div></div></div></div>`;}function _cfgRender_reserve(el,data){const{i}=data;const cfg=i.config||{};const v=k=>cfg[k]?cfg[k].value:'';const vd=(k,d)=>{const val=v(k);return val!==''?val:d;};el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-violet-500/20 p-6 space-y-5">  <div class="flex justify-between items-center">    <div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-piggy-bank text-violet-400"></i>Réserve Stratégique</h3><p class="text-xs text-gray-400 mt-1">Portion des commissions mise en réserve, libérée selon conditions</p></div>    <button onclick="saveReserveConfig(this)" class="bg-violet-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-violet-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">    <div><label class="form-label">Taux retenu (%)</label><div class="relative"><input id="rs-rate" type="number" min="0" max="100" step="0.5" class="form-input pr-7" value="${vd('reserve_strategique_rate','10')}"><span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span></div></div>    <div><label class="form-label">Plafond Réserve ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="rs-cap" type="number" min="0" step="1" class="form-input pl-7" value="${vd('reserve_strategique_cap','0')}"></div><p class="text-xs text-gray-500 mt-1">0 = pas de plafond</p></div>    <div><label class="form-label">Délai de libération (jours)</label><input id="rs-release-days" type="number" min="0" step="1" class="form-input" value="${vd('reserve_strategique_release_days','180')}"></div>  </div></div>`;}function _cfgRender_influence(el,data){const{a,t}=data;el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-indigo-500/20 p-6 space-y-5">  <div class="flex justify-between items-center">    <div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-sitemap text-indigo-400"></i>Bonus d'Influence — 5 niveaux sponsors</h3><p class="text-xs text-gray-400 mt-1">% de la Prime de Leadership du filleul, versé aux sponsors remontant la chaîne</p></div>    <button onclick="saveInfluenceConfig(this)" class="bg-indigo-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-indigo-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="mb-5">    <div class="text-xs font-semibold text-gray-300 mb-3 uppercase tracking-wide">Taux par niveau</div>    <div class="grid grid-cols-5 gap-4">      ${(a.levels||t.influence||[]).map(e=>`      <div class="bg-dark-700 rounded-xl p-4 text-center">        <div class="text-xs text-gray-400 mb-2">Niveau ${e.level}</div>        <input id="inf-${e.level}" type="number" step="0.1" min="0" max="100" class="form-input text-center text-lg font-bold text-indigo-300" value="${e.percentage}">        <div class="text-xs text-gray-500 mt-1">%</div>      </div>`).join('')}    </div>  </div>  <hr class="border-dark-600">  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">    <div class="bg-dark-700 rounded-xl p-4">      <label class="block text-xs text-gray-400 mb-2">Rang minimum requis</label>      <select id="inf-min-rank" class="form-input text-sm">        ${['Manager','Captain','Leader','Mentor','Superviseur','Executive'].map(e=>`<option value="${e}" ${(a.influence_min_rank||'Leader')===e?'selected':''}>${e}</option>`).join('')}      </select>    </div>    <div class="bg-dark-700 rounded-xl p-4">      <label class="block text-xs text-gray-400 mb-3">Parrainage avec achat de package dans le mois</label>      <label class="flex items-center gap-3 cursor-pointer">        <div class="relative"><input type="checkbox" id="inf-require-parrain" class="sr-only peer" ${'false'!==(a.influence_require_parrainage_achat||'true')?'checked':''}><div class="w-11 h-6 bg-dark-500 peer-checked:bg-indigo-600 rounded-full transition-colors"></div><div class="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div></div>        <span class="text-sm text-gray-300">Requis</span>      </label>    </div>  </div></div>`;}function _cfgRender_rayonnement(el,data){const{o,c}=data;el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-cyan-500/20 p-6 space-y-5">  <div class="flex justify-between items-center">    <div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-sun text-cyan-400"></i>Bonus de Rayonnement — conditions</h3><p class="text-xs text-gray-400 mt-1">10% de la prime de leadership de chaque direct · 3 conditions cumulatives obligatoires</p></div>    <button onclick="saveRayonnementConfig(this)" class="bg-cyan-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-cyan-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">    <div class="space-y-4">      <h4 class="text-sm font-semibold text-cyan-300 border-b border-dark-600 pb-2">Paramètres généraux</h4>      <div><label class="form-label">Taux du bonus (%)</label><input id="ray-pct" type="number" min="0" max="100" step="0.5" class="form-input" value="${o.rayonnement_pct||'10'}"></div>      <div><label class="form-label">Rang minimum</label>        <select id="ray-min-rank" class="form-input">          ${['Administrator','Manager','Captain','Leader','Mentor','Superviseur','Executive','President','Director'].map(e=>`<option value="${e}" ${(o.rayonnement_min_rank||'Captain')===e?'selected':''}>${e}</option>`).join('')}        </select>      </div>    </div>    <div class="space-y-4">      <h4 class="text-sm font-semibold text-cyan-300 border-b border-dark-600 pb-2">Condition  — Package éligible</h4>      <div><label class="form-label">Prix minimum package validé ($)</label><input id="ray-min-price" type="number" min="0" step="1" class="form-input" value="${o.rayonnement_min_package_price||'1499'}"></div>      <div><label class="form-label">Catégories éligibles</label>        <div class="space-y-2 mt-1">          ${c.map(e=>{const t=(o.rayonnement_eligible_categories||'cat-synex,cat-club').split(',').map(e=>e.trim());return`<label class="flex items-center gap-3 bg-dark-700 rounded-lg px-3 py-2 cursor-pointer hover:bg-dark-600 border border-dark-500"><input type="checkbox" class="ray-cat-cb accent-cyan-500 w-4 h-4" data-cat-id="${e.id}" ${t.includes(e.id)?'checked':''}><span class="text-sm text-gray-200">${e.name}</span></label>`;}).join('')}        </div>      </div>    </div>    <div class="space-y-4">      <h4 class="text-sm font-semibold text-cyan-300 border-b border-dark-600 pb-2">Condition  — Parrainage mensuel</h4>      <label class="flex items-center gap-3 bg-dark-700 rounded-xl p-4 cursor-pointer hover:bg-dark-600 border border-dark-500">        <input type="checkbox" id="ray-require-parrain" class="accent-cyan-500 w-4 h-4" ${'false'!==(o.rayonnement_require_parrainage||'true')?'checked':''}>        <div><span class="text-sm text-cyan-300 font-medium">Exiger 1 parrainage dans le mois</span><p class="text-xs text-gray-400 mt-0.5">Au moins 1 nouveau filleul direct recruté dans le mois calendaire</p></div>      </label>    </div>    <div class="space-y-4">      <h4 class="text-sm font-semibold text-cyan-300 border-b border-dark-600 pb-2">Condition  — Volume mensuel Captain</h4>      <div><label class="form-label">BV mensuels minimum (gauche + droite + personnel)</label><input id="ray-min-bv" type="number" min="0" step="100" class="form-input" value="${o.rayonnement_min_monthly_bv||'6000'}"><p class="text-xs text-gray-500 mt-1">Défaut : 6 000 BV (seuil rang Captain).</p></div>    </div>  </div></div>`;}async function _cfgRender_licence(el,data){el.innerHTML='<div class="flex justify-center py-10"><div class="loader"></div></div>';try{const licData=await apiAdmin('GET','/config/license');const lc=licData.config||{};const lcv=k=>lc[k]?lc[k].value:'';el.innerHTML=`<div id="lic-tab-content"><div class="bg-dark-800 rounded-2xl border border-yellow-500/20 p-6 space-y-5">  <div class="flex justify-between items-center">    <div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-id-card text-yellow-400"></i>Configuration Licence</h3></div>    <button id="btn-save-lic" onclick="saveLicenseConfig()" class="bg-yellow-500 text-dark-900 font-bold px-5 py-2 rounded-xl hover:bg-yellow-400 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">    <div><label class="form-label">Prix de la licence ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="lc-price" type="number" min="1" step="0.01" class="form-input pl-7" value="${lcv('license_price')||'97'}"></div></div>    <div><label class="form-label">Durée de validité (jours)</label><input id="lc-renewal-days" type="number" min="1" class="form-input" value="${lcv('license_renewal_days')||'365'}"></div>    <div><label class="form-label">Alerte expiration (jours avant)</label><input id="lc-alert-days" type="number" min="1" class="form-input" value="${lcv('license_alert_days')||'7'}"></div>    <div><label class="form-label">Délai renouvellement anticipé (jours)</label><input id="lc-renew-early" type="number" min="1" class="form-input" value="${lcv('license_renew_early_days')||'30'}"></div>  </div>  <div class="grid grid-cols-2 md:grid-cols-4 gap-3">    ${[['lc-right-bv','Droit BV (jambe droite)'],['lc-commission','Eligible commissions'],['lc-rank','Eligible rangs'],['lc-fast-start','Eligible Fast Start'],['lc-valorisation','Valorisation Recommandation'],['lc-leadership','Prime Leadership'],['lc-influence','Bonus Influence'],['lc-rayonnement','Bonus Rayonnement'],['lc-sponsor-req','Parrain requis pour achat']].map(([id,label])=>`    <label class="flex items-center gap-2 bg-dark-700 rounded-xl p-3 cursor-pointer hover:bg-dark-600 border border-dark-500">      <input type="checkbox" id="${id}" class="accent-yellow-500 w-4 h-4" ${lcv(id.replace('lc-','license_').replace(/-/g,'_'))==='true'||lcv(id.replace('lc-','license_').replace(/-/g,'_'))===''?'checked':''}>      <span class="text-xs text-gray-200">${label}</span>    </label>`).join('')}  </div></div></div>`;}catch(e){el.innerHTML=`<p class="text-red-400 p-4"><i class="fas fa-exclamation-circle mr-2"></i>${e.error||e.message||'Erreur chargement licence'}</p>`;}}function _cfgRender_branding(el,data){el.innerHTML=`<div class="space-y-5">
+function _cfgRender_general(el,data){const{l}=data;const m={min_personal_bv:"BV personnels minimum / mois",min_active_clients:"Clients actifs minimum / mois",holding_tank_sponsor_days:"Holding Tank — délai parrain (jours)",min_withdrawal:"Retrait minimum ($)",recommendation_pct:"Valorisation Recommandation (%)",recommendation_cap_usd:"VR — Plafond par commission directe ($, 0 = illimité)",recommendation_eligible_statuses:"VR — Statuts qualifiants sponsor (ex: Partenaire,AMI)"};el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-dark-600 p-6">  <div class="flex justify-between items-center mb-5">    <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-sliders text-gold-400"></i>Paramètres compensation</h3>    <button id="btn-save-comp" onclick="saveCompConfig(null,'btn-save-comp')" class="bg-gold-500 text-dark-900 font-bold px-5 py-2 rounded-xl hover:bg-gold-400 transition text-sm">      <i class="fas fa-save mr-2"></i>Sauvegarder    </button>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">    ${Object.entries(m).map(([k,label])=>`    <div>      <label class="form-label">${label}</label>      <input id="cfg-${k}" class="form-input" ${k==='recommendation_cap_usd'?'type="number" min="0" step="0.01"':''} value="${l[k]??(k==='recommendation_cap_usd'?'0':'')}" placeholder="${k==='recommendation_cap_usd'?'0 (aucun plafond)':(l[k]||'')}">      ${k==='recommendation_cap_usd'?'<p class="text-xs text-gray-400 mt-1">Maximum pour chaque achat d’un filleul direct. Le taux reste inchangé ; les commissions déjà créées ne sont pas recalculées.</p>':''}    </div>`).join('')}  </div></div>`;}function _cfgRankShow(screen) {
+  const flow = document.getElementById('cfg-rank-flow');
+  if (!flow) return;
+  flow.querySelectorAll('[data-rank-view]').forEach(view => {
+    view.classList.toggle('hidden', view.getAttribute('data-rank-view') !== screen);
+  });
+  flow.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+}
+
+async function saveLeadershipPolicy(btn) {
+  const enabled = !!document.getElementById('leadership-monthly-enabled')?.checked;
+  const administrator_once = !!document.getElementById('leadership-administrator-once')?.checked;
+  if (enabled && !confirm('Activer les commissions Leadership pour les mois clôturés et approuvés ? Les mois en cours et les commissions déjà attribuées restent protégés.')) return;
+  if (!administrator_once && !confirm('Autoriser exceptionnellement plusieurs primes Administrator sur des mois différents ?')) return;
+  const restore = btnSaving(btn);
+  try {
+    await apiAdmin('PUT','/config/leadership',{enabled,administrator_once});
+    btnSaved(btn);
+    showToast('Règles Leadership enregistrées pour les prochaines attributions');
+  } catch(e) { restore(); showToast(e.error||'Échec de la sauvegarde','error'); }
+}
+
+async function _cfgRender_ranks(el, data) {
+  const { t, l } = data;
+  const ranks = t.ranks || [];
+  let leadershipPolicy = {enabled:false, administrator_once:true};
+  try { leadershipPolicy = await apiAdmin('GET','/config/leadership'); } catch (e) {}
+  let packages;
+  try {
+    const response = await apiAdmin('GET', '/config/rank-packages');
+    packages = response.packages || [];
+  } catch (e) {
+    el.innerHTML = '<p class="text-red-300">Impossible de charger les packages éligibles. Aucun rang ne peut être sauvegardé.</p>';
+    return;
+  }
+  const safeRankText = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  const packageChecks = rank => {
+    const selected = new Set(rank.eligible_package_ids || []);
+    return packages.map(p => `<label class="flex items-center gap-2 px-3 py-2 bg-dark-700 rounded-lg text-sm cursor-pointer">
+      <input type="checkbox" class="rank-package-choice accent-gold-500" data-rank="${safeRankText(rank.rank_name)}" value="${safeRankText(p.id)}" ${selected.has(p.id) ? 'checked' : ''}>
+      <span>${safeRankText(p.name)}${p.is_active ? '' : ' (inactif)'}</span>
+    </label>`).join('');
+  };
+  const saveButton = name => `<button onclick="saveRankConfig('${name}', this)" class="bg-gold-500/20 text-gold-400 hover:bg-gold-500/30 text-sm font-semibold px-4 py-2 rounded-lg transition border border-gold-500/30"><i class="fas fa-save mr-2"></i>Sauver ce rang</button>`;
+
+  const rankList = mode => {
+    const lifetime = mode === 'life';
+    const color = lifetime ? 'gold' : 'blue';
+    const label = lifetime ? 'À vie' : 'Mensuel';
+    return `<section data-rank-view="list-${mode}" class="hidden space-y-5">
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="button" onclick="_cfgRankShow('choice')" class="bg-dark-700 border border-dark-600 text-gray-300 hover:text-white rounded-xl px-4 py-2 text-sm"><i class="fas fa-arrow-left mr-2"></i>Rangs & Primes</button>
+        <span class="text-gray-500 text-sm">/</span><h3 class="text-lg font-bold text-${color}-400">${label}</h3>
+        <button type="button" onclick="_cfgRankShow('list-${lifetime ? 'month' : 'life'}')" class="ml-auto text-sm text-gray-400 hover:text-white underline">Voir ${lifetime ? 'Mensuel' : 'À vie'} →</button>
+      </div>
+      <p class="text-sm text-gray-400">Choisissez un rang pour ouvrir ses paramètres ${lifetime ? 'de rang' : 'mensuels'}.</p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+        ${ranks.map((rank, index) => `<button type="button" onclick="_cfgRankShow('detail-${mode}-${rank.rank_name}')" class="text-left rounded-xl bg-dark-800 border border-dark-600 hover:border-${color}-500/60 hover:bg-dark-700 p-4 transition flex items-center gap-3">
+          <span class="text-xs text-gray-500 w-6">${index + 1}.</span>
+          <span class="flex-1">${rankBadge(rank.rank_name)}</span>
+          <i class="fas fa-chevron-right text-gray-500 text-xs"></i>
+        </button>`).join('')}
+      </div>
+    </section>`;
+  };
+
+  const rankDetail = (rank, mode) => {
+    const name = rank.rank_name;
+    const lifetime = mode === 'life';
+    const color = lifetime ? 'gold' : 'blue';
+    const title = lifetime ? 'À vie' : 'Mensuel';
+    return `<section data-rank-view="detail-${mode}-${name}" class="hidden space-y-5">
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="button" onclick="_cfgRankShow('list-${mode}')" class="bg-dark-700 border border-dark-600 text-gray-300 hover:text-white rounded-xl px-4 py-2 text-sm"><i class="fas fa-arrow-left mr-2"></i>${title} : tous les rangs</button>
+        <span class="text-gray-500 text-sm">/</span>${rankBadge(name)}
+        <button type="button" onclick="_cfgRankShow('detail-${lifetime ? 'month' : 'life'}-${name}')" class="ml-auto text-sm text-gray-400 hover:text-white underline">Voir ${lifetime ? 'Mensuel' : 'À vie'} pour ce rang →</button>
+      </div>
+      <div class="bg-dark-800 border border-${color}-500/40 rounded-2xl overflow-hidden">
+        <div class="border-b border-dark-600 px-5 py-4">
+          <h3 class="font-bold text-lg text-${color}-400">${title} · ${name}</h3>
+          <p class="text-xs text-gray-400 mt-1">Rang ${rank.rank_order} sur ${ranks.length} · paramètres existants</p>
+        </div>
+        <div class="p-5 grid grid-cols-1 md:grid-cols-2 gap-5">
+          ${lifetime ? `
+            <div class="md:col-span-2 flex flex-wrap items-center gap-4">
+              <div class="flex flex-col items-center gap-2">
+                <div id="badge-preview-${name}" class="w-16 h-16 rounded-full flex items-center justify-center overflow-hidden border-2 border-dark-500 bg-dark-700" title="Badge actuel">
+                  ${rank.badge_url ? `<img src="${rank.badge_url}" class="w-full h-full object-cover" onerror="this.parentElement.innerHTML='<i class=\\"fas fa-image text-gray-600 text-lg\\"></i>'">` : '<i class="fas fa-image text-gray-600 text-lg"></i>'}
+                </div>
+                <div class="flex gap-2">
+                  <label class="cursor-pointer bg-dark-600 hover:bg-dark-500 text-gray-300 text-xs px-2 py-1 rounded-lg border border-dark-500" title="Uploader une image"><i class="fas fa-upload"></i><input type="file" accept="image/*,.svg" class="hidden" onchange="uploadRankBadge('${name}', this)"></label>
+                  ${rank.badge_url ? `<button onclick="deleteRankBadge('${name}', this)" class="bg-red-900/30 text-red-400 text-xs px-2 py-1 rounded-lg border border-red-800/30" title="Supprimer le badge"><i class="fas fa-trash"></i></button>` : ''}
+                </div>
+                <input type="hidden" id="rc-${name}-badge" value="${rank.badge_url || ''}">
+              </div>
+              <p class="text-sm text-gray-400">Badge du rang ${name}</p>
+            </div>
+            <div><label class="form-label" for="rc-${name}-bv">BV minimum sur la jambe faible</label><input class="form-input" id="rc-${name}-bv" value="${rank.min_bv_leg}"></div>
+            <div><label class="form-label" for="rc-${name}-dir">Directs qualifiés minimum</label><input class="form-input" id="rc-${name}-dir" value="${rank.min_directs}"></div>
+            <fieldset class="md:col-span-2"><legend class="form-label">Packages éligibles pour les directs de ce rang</legend>
+              <p class="text-xs text-gray-400 mb-2">Seuls les packages cochés et validés comptent. Un package plus cher non coché ne compte pas. Aucun choix = aucun direct qualifié.</p>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto">${packageChecks(rank)}</div>
+            </fieldset>
+            <div><label class="form-label">Mode du titre</label><label class="flex items-center gap-2 bg-dark-700 rounded-lg px-4 py-3"><input type="checkbox" id="rc-${name}-use-total" checked disabled class="accent-gold-500 w-4 h-4"><span class="text-sm text-gold-400 font-medium">BV cumulés à vie (fixe)</span></label></div>
+          ` : `
+            <div><label class="form-label" for="rc-${name}-prime">Prime ($)</label><input class="form-input" id="rc-${name}-prime" value="${rank.monthly_prime}"></div>
+            <div><label class="form-label" for="rc-${name}-cap">Plafond ($)</label><input class="form-input" id="rc-${name}-cap" value="${rank.monthly_cap}"></div>
+            <div><label class="form-label" for="rc-${name}-mbv">BV mensuels minimum par jambe</label><input class="form-input" id="rc-${name}-mbv" value="${rank.min_monthly_bv_leg ?? 0}" title="BV mensuel petite jambe minimum pour recevoir la prime" placeholder="0"></div>
+            <input type="hidden" id="rc-${name}-mdir" value="${rank.min_monthly_directs ?? 0}">
+            <div><label class="form-label" for="rc-${name}-floor">Plancher de rangs</label><input class="form-input" id="rc-${name}-floor" value="${rank.monthly_floor_ranks ?? 0}" title="Nombre de rangs en dessous = pas de paiement (0 = désactivé)" placeholder="0"></div>
+          `}
+        </div>
+        <div class="border-t border-dark-600 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+          <p class="text-xs text-gray-500">Sauvegarder enregistre les paramètres existants des deux branches pour ce rang.</p>
+          ${saveButton(name)}
+        </div>
+      </div>
+    </section>`;
+  };
+
+  el.innerHTML = `<div id="cfg-rank-flow" class="space-y-5">
+    <section data-rank-view="choice" class="space-y-5">
+      <div class="bg-dark-800 rounded-2xl border border-dark-600 p-5">
+        <h3 class="font-semibold text-lg text-white"><i class="fas fa-crown text-gold-400 mr-2"></i>Rangs & Primes</h3>
+        <p class="text-sm text-gray-400 mt-1">Choisissez les paramètres à consulter, puis le rang à configurer.</p>
+        <div class="mt-4 p-4 bg-dark-700 border border-dark-600 rounded-xl flex flex-wrap items-center gap-3">
+          <span class="text-xs text-gray-400">Titres :</span>
+          <span class="text-xs text-gold-400 font-medium">BV à vie · non interchangeables avec les BV mensuels</span>
+        </div>
+      </div>
+      <section class="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-3" aria-label="Règles communes Leadership">
+        <h3 class="text-white font-semibold">Règles communes aux 11 rangs</h3>
+        <label class="flex items-center gap-3 text-sm text-gray-200"><input id="leadership-monthly-enabled" type="checkbox" ${leadershipPolicy.enabled ? 'checked' : ''}>Autoriser l'ancienne clôture mensuelle (hors primes immédiates)</label>
+        <label class="flex items-center gap-3 text-sm text-gray-200"><input id="leadership-administrator-once" type="checkbox" ${leadershipPolicy.administrator_once ? 'checked' : ''}>Administrator : prime une seule fois à vie</label>
+        <p class="text-xs text-amber-300">Les primes immédiates utilisent les BV du mois et arrivent en Wallet d'attente. L'ancienne clôture reste distincte, interdite pendant le mois en cours et exige une approbation séparée.</p>
+        <p class="text-xs text-gray-400">Protections : titre sur BV à vie ; prime sur BV du mois, créée en attente dès qualification. Une hausse de rang dans ce mois remplace la prime inférieure et n'ajoute que la différence au Wallet. Le plancher (0–2 niveaux) se règle sur chaque rang.</p>
+        <button type="button" onclick="saveLeadershipPolicy(this)" class="bg-blue-500/20 border border-blue-500/40 text-blue-300 px-4 py-2 rounded-lg text-sm">Enregistrer les règles</button>
+      </section>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <button type="button" onclick="_cfgRankShow('list-life')" class="text-left bg-dark-800 border border-gold-500/40 hover:border-gold-400 rounded-2xl p-6 transition hover:bg-dark-700">
+          <i class="fas fa-infinity text-gold-400 text-xl"></i><h4 class="text-lg font-bold text-gold-300 mt-3">À vie</h4><p class="text-sm text-gray-400 mt-1">Rangs et volumes cumulés · ${ranks.length} rangs</p><span class="text-xs text-gold-400 mt-4 inline-block">Voir les rangs →</span>
+        </button>
+        <button type="button" onclick="_cfgRankShow('list-month')" class="text-left bg-dark-800 border border-blue-500/40 hover:border-blue-400 rounded-2xl p-6 transition hover:bg-dark-700">
+          <i class="fas fa-calendar-alt text-blue-400 text-xl"></i><h4 class="text-lg font-bold text-blue-300 mt-3">Mensuel</h4><p class="text-sm text-gray-400 mt-1">Qualification et primes du mois · ${ranks.length} rangs</p><span class="text-xs text-blue-400 mt-4 inline-block">Voir les rangs →</span>
+        </button>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 text-xs text-gray-500 px-1">
+        <p><i class="fas fa-info-circle mr-1"></i>Le titre seul ne paie pas : BV du mois requis. Prime en attente dès qualification ; hausse de rang = complément. Administrator une seule fois.</p>
+        <button type="button" onclick="recalculateAllRanks()" class="hover:text-white underline"><i class="fas fa-sync mr-1"></i>Recalculer tous les rangs</button>
+      </div>
+    </section>
+    ${rankList('life')}
+    ${rankList('month')}
+    ${ranks.map(rank => rankDetail(rank, 'life') + rankDetail(rank, 'month')).join('')}
+  </div>`;
+}
+function _cfgRender_bonus(el,data){const{d}=data;el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-dark-600 p-6">  <div class="flex justify-between items-center mb-5">    <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-toggle-on text-green-400"></i>Activation des bonus</h3>    <button onclick="saveBonusConfig(this)" class="bg-green-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-green-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-2 md:grid-cols-3 gap-4">    ${[['credit_croissance_enabled','Crédit Croissance','orange'],['reserve_strategique_enabled','Réserve Stratégique','purple'],['rayonnement_enabled','Bonus Rayonnement','cyan'],['influence_enabled','Bonus Influence','pink'],['fast_start_enabled','Fast Start Bonus','green'],['recommendation_enabled','Valorisation Recommandation','blue']].map(([k,label,color])=>`    <label class="flex items-center gap-3 bg-dark-700 rounded-xl p-4 cursor-pointer hover:bg-dark-600 transition border border-dark-500">      <input type="checkbox" id="bns-${k}" class="accent-${color}-500 w-4 h-4" ${'false'!==d[k]?'checked':''}>      <span class="text-sm text-${color}-300">${label}</span>    </label>`).join('')}  </div></div>`;}function _cfgRender_validation(el,data){const{l}=data;el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-dark-600 p-6">  <div class="flex justify-between items-center mb-5">    <div>      <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-calendar-check text-blue-400"></i>Validation mensuelle BV</h3>      <p class="text-xs text-gray-400 mt-1">Conditions pour qu'un membre soit éligible aux commissions mensuelles</p>    </div>    <button id="btn-save-valid" onclick="saveCompConfig(['monthly_validation_bv_min','monthly_validation_clients_min','min_personal_bv','min_active_clients'],'btn-save-valid')" class="bg-blue-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-blue-500 transition text-sm flex-shrink-0"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">    <div class="bg-dark-700 rounded-xl p-5 border border-blue-500/20">      <div class="flex items-center gap-2 mb-3"><i class="fas fa-chart-line text-blue-400"></i><span class="font-medium text-blue-300">Option A — Seuil BV mensuel personnel</span></div>      <p class="text-xs text-gray-400 mb-3">BV générés par les achats personnels du membre ce mois</p>      <label class="form-label">BV personnels minimum / mois</label>      <div class="flex items-center gap-2"><input id="cfg-min_personal_bv" class="form-input flex-1" type="number" value="${l.min_personal_bv||300}"><span class="text-xs text-gray-500">BV</span></div>    </div>    <div class="bg-dark-700 rounded-xl p-5 border border-green-500/20">      <div class="flex items-center gap-2 mb-3"><i class="fas fa-users text-green-400"></i><span class="font-medium text-green-300">Option B — Clients actifs personnels</span></div>      <p class="text-xs text-gray-400 mb-3">Nombre de clients parrainés directement par ce membre</p>      <label class="form-label">Clients actifs minimum / mois</label>      <div class="flex items-center gap-2"><input id="cfg-min_active_clients" class="form-input flex-1" type="number" value="${l.min_active_clients||1}"><span class="text-xs text-gray-500">clients</span></div>    </div>  </div>  <div class="mt-4 bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-3 text-xs text-yellow-300">    <i class="fas fa-exclamation-triangle mr-2"></i>Si le membre ne remplit <strong>ni l'option A ni l'option B</strong>, ses commissions mensuelles sont <strong>perdues définitivement</strong> pour ce mois.  </div></div>`;}async function _cfgRender_withdrawal(el,data){el.innerHTML='<div class="flex justify-center py-10"><div class="loader"></div></div>';try{const wdData=await apiAdmin('GET','/config/withdrawal');const cfg=wdData.config||{};const v=k=>cfg[k]?cfg[k].value:'';const vd=(k,d)=>{const val=v(k);return val!==''?val:d;};const JOURS=[{v:'0',l:'Dimanche'},{v:'1',l:'Lundi'},{v:'2',l:'Mardi'},{v:'3',l:'Mercredi'},{v:'4',l:'Jeudi'},{v:'5',l:'Vendredi'},{v:'6',l:'Samedi'}];const allowedDays=vd('withdrawal_allowed_days','3').split(',').map(d=>d.trim());el.innerHTML=`<div id="wd-settings-loaded"><div class="bg-dark-800 rounded-2xl border border-dark-600 p-6 space-y-6">  <div class="flex justify-between items-center">    <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-money-bill-wave text-gold-400"></i>Paramètres de retrait</h3>    <button onclick="saveWithdrawalSettings(this)" class="bg-green-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-green-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="bg-dark-700 rounded-xl p-4 flex items-center justify-between">    <div><div class="font-medium text-white">Retraits activés</div><div class="text-xs text-gray-400 mt-1">Désactiver pour suspendre tous les retraits membres immédiatement</div></div>    <label class="relative inline-flex items-center cursor-pointer">      <input type="checkbox" id="wd-cfg-enabled" class="sr-only peer" ${v('withdrawal_enabled')==='1'?'checked':''}>      <div class="w-11 h-6 bg-dark-600 rounded-full peer peer-checked:bg-gold-500 transition-all after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-full"></div>    </label>  </div>  <div>    <label class="form-label">Message affiché quand les retraits sont désactivés</label>    <input id="wd-cfg-disabled-msg" class="form-input" value="${v('withdrawal_disabled_msg')}" placeholder="Les retraits sont temporairement suspendus...">  </div>  <div>    <label class="form-label mb-2 block">Jours autorisés pour les retraits</label>    <div class="flex flex-wrap gap-3">      ${JOURS.map(j=>`      <label class="flex items-center gap-2 bg-dark-700 rounded-xl px-4 py-2 cursor-pointer hover:bg-dark-600 transition border ${allowedDays.includes(j.v)?'border-gold-500':'border-dark-600'}">        <input type="checkbox" name="wd-allowed-day" value="${j.v}" ${allowedDays.includes(j.v)?'checked':''} class="accent-gold-500" onchange="this.closest('label').className='flex items-center gap-2 bg-dark-700 rounded-xl px-4 py-2 cursor-pointer hover:bg-dark-600 transition border '+(this.checked?'border-gold-500':'border-dark-600')">        <span class="text-sm font-medium">${j.l}</span>      </label>`).join('')}    </div>    <p class="text-xs text-gray-500 mt-2"><i class="fas fa-info-circle mr-1"></i>Décocher tous pour autoriser tous les jours.</p>  </div>  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">    <div>      <label class="form-label">Montant minimum ($)</label>      <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-min" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('min_withdrawal','50')}"></div>    </div>    <div>      <label class="form-label">Montant maximum par demande ($)</label>      <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-max" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('withdrawal_max_amount','5000')}"></div>    </div>    <div>      <label class="form-label">Maximum par mois ($)</label>      <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-max-month" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('withdrawal_max_per_month','20000')}"></div>    </div>  </div>  <div class="bg-dark-700 rounded-xl p-5 space-y-4">    <div class="font-medium text-white flex items-center gap-2"><i class="fas fa-percent text-gold-400"></i>Frais de retrait</div>    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">      <div>        <label class="form-label">Type de frais</label>        <select id="wd-cfg-fee-type" class="form-input" onchange="updateWdFeePreview()">          <option value="none" ${v('withdrawal_fee_type')==='none'?'selected':''}>Aucun frais</option>          <option value="fixed" ${v('withdrawal_fee_type')==='fixed'||!v('withdrawal_fee_type')?'selected':''}>Fixe ($)</option>          <option value="percent" ${v('withdrawal_fee_type')==='percent'?'selected':''}>Pourcentage (%)</option>          <option value="both" ${v('withdrawal_fee_type')==='both'?'selected':''}>Fixe + Pourcentage</option>        </select>      </div>      <div>        <label class="form-label">Montant fixe ($)</label>        <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-fee-fixed" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('withdrawal_fee_fixed','2')}" oninput="updateWdFeePreview()"></div>      </div>      <div>        <label class="form-label">Taux (%)</label>        <div class="relative"><input id="wd-cfg-fee-pct" type="number" min="0" max="100" step="0.1" class="form-input pr-7" value="${vd('withdrawal_fee_pct','0')}" oninput="updateWdFeePreview()"><span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span></div>      </div>    </div>    <div id="wd-fee-preview" class="text-xs text-gray-400 bg-dark-600 rounded-lg px-4 py-2"><span id="wd-fee-preview-text"></span></div>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">    <div>      <label class="form-label">Délai de traitement (jours ouvrés)</label>      <input id="wd-cfg-processing-time" type="text" class="form-input" value="${vd('withdrawal_processing_time','24-48h')}" placeholder="ex: 24-48h">    </div>    <div>      <label class="form-label">KYC minimum requis (niveau)</label>      <input id="wd-cfg-kyc-min" type="number" min="0" max="5" step="1" class="form-input" value="${vd('withdrawal_kyc_min_level','1')}" placeholder="1">    </div>    <div>      <label class="form-label">Solde minimum à conserver après retrait ($)</label>      <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="wd-cfg-min-balance" type="number" min="0" step="0.01" class="form-input" style="padding-left:2rem" value="${vd('withdrawal_min_remaining_balance','0')}"></div>    </div>    <div>      <label class="form-label">Déblocage des soldes existants</label>      <input id="wd-cfg-existing-unlock" type="date" class="form-input" value="${vd('existing_member_balance_unlock_at','').substring(0,10)}">      <p class="text-xs text-gray-500 mt-1">Cette date concerne uniquement le solde photographié des membres présents lors de l'activation. Leurs nouvelles commissions restent retirables.</p>    </div>  </div></div></div>`;['wd-cfg-fee-type','wd-cfg-fee-fixed','wd-cfg-fee-pct'].forEach(id=>{const el=document.getElementById(id);if(el)el.addEventListener('change',updateWdFeePreview);if(el)el.addEventListener('input',updateWdFeePreview);});updateWdFeePreview();}catch(ferr){if(ferr._accessDenied){el.innerHTML='<div class="bg-dark-700 rounded-xl p-6 text-amber-400 flex items-center gap-3"><i class="fas fa-lock text-2xl"></i><div><div class="font-semibold">Accès restreint</div><div class="text-sm text-amber-300 mt-1">Permission <code>settings.view</code> requise pour voir les paramètres de retrait.</div></div></div>';}else{el.innerHTML=`<div class="p-4 text-red-400"><i class="fas fa-exclamation-circle mr-2"></i>Erreur chargement: ${ferr.error||ferr.message||'inconnue'}</div>`;}}}function _cfgRender_faststart(el,data){const{s}=data;const cfg=s.config||{};const v=k=>cfg[k]?cfg[k].value:'';const vd=(k,d)=>{const val=v(k);return val!==''?val:d;};const tiers=s.tiers||[];el.innerHTML=`<div class="space-y-5">  <div class="bg-dark-800 rounded-2xl border border-amber-500/20 p-6">    <div class="flex justify-between items-center mb-5">      <div>        <h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-bolt text-amber-400"></i>Fast Start Bonus</h3>        <p class="text-xs text-gray-400 mt-1">Bonus versé lors des premiers achats d'un filleul direct dans un délai défini</p>      </div>      <button onclick="saveFastStartConfig(this)" class="bg-amber-500 text-dark-900 font-bold px-5 py-2 rounded-xl hover:bg-amber-400 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>    </div>    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">      <div><label class="form-label">Délai d'éligibilité (jours après inscription)</label><input id="fs-delay-days" type="number" min="1" class="form-input" value="${vd('fast_start_delay_days','30')}"></div>      <div><label class="form-label">Rang minimum bénéficiaire</label>        <select id="fs-min-rank" class="form-input">          ${['Ambassadeur','Partenaire','Manager','Captain','Leader','Mentor','Superviseur','Executive'].map(r=>`<option value="${r}" ${(vd('fast_start_min_rank','Manager'))===r?'selected':''}>${r}</option>`).join('')}        </select>      </div>    </div>    <div>      <div class="text-xs font-semibold text-gray-300 mb-3 uppercase tracking-wide">Paliers de bonus</div>      <div class="space-y-3">        ${tiers.map((t,idx)=>`        <div class="grid grid-cols-3 gap-3 bg-dark-700 rounded-xl p-4">          <div><label class="form-label text-xs">Palier ${idx+1} — Prix min package ($)</label><input class="form-input text-sm" id="fst-min-${t.id}" type="number" value="${t.min_package_price||0}"></div>          <div><label class="form-label text-xs">Bonus ($)</label><input class="form-input text-sm" id="fst-bonus-${t.id}" type="number" value="${t.bonus_amount||0}"></div>          <div><label class="form-label text-xs">Actif</label><input type="checkbox" class="accent-amber-500 w-5 h-5 mt-2" id="fst-active-${t.id}" ${t.is_active?'checked':''}></div>        </div>`).join('')}      </div>    </div>  </div></div>`;}function _cfgRender_creditcroissance(el,data){const s=data.s||{};const stats=s.stats||{total_held:0,total_available:0,total_expired:0,active_members:0};const fmtM=v=>v===undefined||v===null?'—':'$'+(+v).toLocaleString('fr-CA',{minimumFractionDigits:2,maximumFractionDigits:2});el.innerHTML=`<div class="space-y-6"><div class="grid grid-cols-2 lg:grid-cols-4 gap-4"><div class="bg-dark-800 border border-orange-500/20 rounded-2xl p-4 text-center"><div class="text-xs text-gray-400 mb-1">Retenu (held)</div><div class="text-xl font-bold text-orange-300">${fmtM(stats.total_held)}</div></div><div class="bg-dark-800 border border-green-500/20 rounded-2xl p-4 text-center"><div class="text-xs text-gray-400 mb-1">Disponible</div><div class="text-xl font-bold text-green-300">${fmtM(stats.total_available)}</div></div><div class="bg-dark-800 border border-gray-600/30 rounded-2xl p-4 text-center"><div class="text-xs text-gray-400 mb-1">Expiré</div><div class="text-xl font-bold text-gray-400">${fmtM(stats.total_expired)}</div></div><div class="bg-dark-800 border border-blue-500/20 rounded-2xl p-4 text-center"><div class="text-xs text-gray-400 mb-1">Membres actifs</div><div class="text-xl font-bold text-blue-300">${stats.active_members||0}</div></div></div><div class="bg-dark-800 rounded-2xl border border-orange-500/20 p-6 space-y-5"><div class="flex justify-between items-center"><div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-seedling text-orange-400"></i>Crédit de Croissance — Configuration</h3><p class="text-xs text-gray-400 mt-1">Paramètres du mécanisme CC et des demandes de remboursement</p></div><button onclick="saveCreditCroissanceConfig(this)" class="bg-orange-500 text-white font-bold px-5 py-2 rounded-xl hover:bg-orange-400 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button></div><div class="border-t border-dark-600 pt-4"><h4 class="text-sm font-semibold text-orange-300 mb-3 flex items-center gap-2"><i class="fas fa-cog"></i>A — Paramètres généraux du crédit</h4><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"><div><label class="form-label">Taux CC (%)</label><div class="relative"><input id="cc-pct" type="number" min="0" max="100" step="0.5" class="form-input pr-7" value="${s.pct||'20'}"><span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span></div><p class="text-xs text-gray-500 mt-1">Pourcentage des commissions retenu en CC</p></div><div><label class="form-label">Validité (mois)</label><input id="cc-validity" type="number" min="1" step="1" class="form-input" value="${s.validity_months||'3'}"><p class="text-xs text-gray-500 mt-1">Durée avant expiration du crédit CC</p></div><div><label class="form-label">Plafond ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="cc-cap" type="number" min="0" step="1" class="form-input pl-7" value="${s.cap||'5000'}"></div><p class="text-xs text-gray-500 mt-1">0 = pas de plafond</p></div><div><label class="form-label">Rang minimum</label><select id="cc-min-rank" class="form-input"><option value="Ami" ${s.min_rank==='Ami'?'selected':''}>Ami</option><option value="Boss" ${s.min_rank==='Boss'?'selected':''}>Boss</option><option value="Leader" ${(s.min_rank==='Leader'||!s.min_rank)?'selected':''}>Leader</option><option value="Senior" ${s.min_rank==='Senior'?'selected':''}>Senior</option><option value="Champion" ${s.min_rank==='Champion'?'selected':''}>Champion</option><option value="Legend" ${s.min_rank==='Legend'?'selected':''}>Legend</option></select><p class="text-xs text-gray-500 mt-1">Rang requis pour bénéficier du CC</p></div><div><label class="form-label">Retrait max / période ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="cc-max-withdrawal" type="number" min="0" step="1" class="form-input pl-7" value="${s.max_withdrawal||'0'}"></div><p class="text-xs text-gray-500 mt-1">0 = illimité</p></div><div class="flex flex-col justify-center"><label class="form-label">Statut</label><label class="flex items-center gap-3 cursor-pointer mt-2"><input id="cc-enabled" type="checkbox" class="w-5 h-5 accent-orange-500" ${s.enabled!=='false'?'checked':''}><span class="text-sm text-white font-medium">CC activé</span></label></div></div></div><div class="border-t border-dark-600 pt-4"><h4 class="text-sm font-semibold text-green-300 mb-3 flex items-center gap-2"><i class="fas fa-file-invoice-dollar"></i>B — Paramètres des demandes de remboursement</h4><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"><div><label class="form-label">Montant minimum ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="cc-wd-min" type="number" min="0" step="1" class="form-input pl-7" value="${s.withdrawal_min_amount||'10'}"></div><p class="text-xs text-gray-500 mt-1">Montant minimum par demande</p></div><div><label class="form-label">Montant maximum ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="cc-wd-max" type="number" min="0" step="1" class="form-input pl-7" value="${s.withdrawal_max_amount||'5000'}"></div><p class="text-xs text-gray-500 mt-1">Montant maximum par demande (0 = illimité)</p></div><div><label class="form-label">Description (min caractères)</label><input id="cc-wd-desc-min" type="number" min="1" step="1" class="form-input" value="${s.withdrawal_desc_min_chars||'10'}"><p class="text-xs text-gray-500 mt-1">Longueur minimale de la description</p></div><div><label class="form-label">Délai de traitement affiché</label><input id="cc-wd-processing" type="text" class="form-input" placeholder="ex: 48h, 3 jours" value="${s.withdrawal_processing_time||'48h'}"><p class="text-xs text-gray-500 mt-1">Texte affiché au membre (ex: 48h)</p></div><div><label class="form-label">Demandes en attente max</label><input id="cc-wd-max-pending" type="number" min="0" step="1" class="form-input" value="${s.withdrawal_max_pending||'1'}"><p class="text-xs text-gray-500 mt-1">0 = illimité</p></div></div></div></div></div>`;}function _cfgRender_reserve(el,data){const{i}=data;const cfg=i.config||{};const v=k=>cfg[k]?cfg[k].value:'';const vd=(k,d)=>{const val=v(k);return val!==''?val:d;};el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-violet-500/20 p-6 space-y-5">  <div class="flex justify-between items-center">    <div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-piggy-bank text-violet-400"></i>Réserve Stratégique</h3><p class="text-xs text-gray-400 mt-1">Portion des commissions mise en réserve, libérée selon conditions</p></div>    <button onclick="saveReserveConfig(this)" class="bg-violet-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-violet-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">    <div><label class="form-label">Taux retenu (%)</label><div class="relative"><input id="rs-rate" type="number" min="0" max="100" step="0.5" class="form-input pr-7" value="${vd('reserve_strategique_rate','10')}"><span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">%</span></div></div>    <div><label class="form-label">Plafond Réserve ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="rs-cap" type="number" min="0" step="1" class="form-input pl-7" value="${vd('reserve_strategique_cap','0')}"></div><p class="text-xs text-gray-500 mt-1">0 = pas de plafond</p></div>    <div><label class="form-label">Délai de libération (jours)</label><input id="rs-release-days" type="number" min="0" step="1" class="form-input" value="${vd('reserve_strategique_release_days','180')}"></div>  </div></div>`;}function _cfgRender_influence(el,data){const{a,t}=data;el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-indigo-500/20 p-6 space-y-5">  <div class="flex justify-between items-center">    <div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-sitemap text-indigo-400"></i>Bonus d'Influence — 5 niveaux sponsors</h3><p class="text-xs text-gray-400 mt-1">% de la Prime de Leadership du filleul, versé aux sponsors remontant la chaîne</p></div>    <button onclick="saveInfluenceConfig(this)" class="bg-indigo-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-indigo-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="mb-5">    <div class="text-xs font-semibold text-gray-300 mb-3 uppercase tracking-wide">Taux par niveau</div>    <div class="grid grid-cols-5 gap-4">      ${(a.levels||t.influence||[]).map(e=>`      <div class="bg-dark-700 rounded-xl p-4 text-center">        <div class="text-xs text-gray-400 mb-2">Niveau ${e.level}</div>        <input id="inf-${e.level}" type="number" step="0.1" min="0" max="100" class="form-input text-center text-lg font-bold text-indigo-300" value="${e.percentage}">        <div class="text-xs text-gray-500 mt-1">%</div>      </div>`).join('')}    </div>  </div>  <hr class="border-dark-600">  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">    <div class="bg-dark-700 rounded-xl p-4">      <label class="block text-xs text-gray-400 mb-2">Rang minimum requis</label>      <select id="inf-min-rank" class="form-input text-sm">        ${['Manager','Captain','Leader','Mentor','Superviseur','Executive'].map(e=>`<option value="${e}" ${(a.influence_min_rank||'Leader')===e?'selected':''}>${e}</option>`).join('')}      </select>    </div>    <div class="bg-dark-700 rounded-xl p-4">      <label class="block text-xs text-gray-400 mb-3">Parrainage avec achat de package dans le mois</label>      <label class="flex items-center gap-3 cursor-pointer">        <div class="relative"><input type="checkbox" id="inf-require-parrain" class="sr-only peer" ${'false'!==(a.influence_require_parrainage_achat||'true')?'checked':''}><div class="w-11 h-6 bg-dark-500 peer-checked:bg-indigo-600 rounded-full transition-colors"></div><div class="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div></div>        <span class="text-sm text-gray-300">Requis</span>      </label>    </div>  </div></div>`;}function _cfgRender_rayonnement(el,data){const{o,c}=data;el.innerHTML=`<div class="bg-dark-800 rounded-2xl border border-cyan-500/20 p-6 space-y-5">  <div class="flex justify-between items-center">    <div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-sun text-cyan-400"></i>Bonus de Rayonnement — conditions</h3><p class="text-xs text-gray-400 mt-1">Pour les futures clôtures : 10 % de chaque commission Leadership réellement attribuée à un direct (y compris en attente), crédités dans le Wallet d’attente. Un titre seul ne donne pas droit au bonus.</p></div>    <button onclick="saveRayonnementConfig(this)" class="bg-cyan-600 text-white font-bold px-5 py-2 rounded-xl hover:bg-cyan-500 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-6">    <div class="space-y-4">      <h4 class="text-sm font-semibold text-cyan-300 border-b border-dark-600 pb-2">Paramètres généraux</h4>      <div><label class="form-label">Taux du bonus (%)</label><input id="ray-pct" type="number" min="0" max="100" step="0.5" class="form-input" value="${o.rayonnement_pct||'10'}"></div>      <div><label class="form-label">Rang minimum</label>        <select id="ray-min-rank" class="form-input">          ${['Captain','Leader','Mentor','Superviseur','Executive','President','Director','Boss','Visionary'].map(e=>`<option value="${e}" ${(o.rayonnement_min_rank||'Captain')===e?'selected':''}>${e}</option>`).join('')}        </select>      </div>    </div>    <div class="space-y-4">      <h4 class="text-sm font-semibold text-cyan-300 border-b border-dark-600 pb-2">Conditions du Rayonnement de la période</h4>      <p class="text-sm text-gray-300">Package personnel LEADER validé et non expiré à la fin du mois, sans niveau LEADER imposé.</p>      <p class="text-sm text-gray-300">Au moins un client personnel direct inscrit dans le mois, avec une commande validée avant la fin du mois.</p>      <p class="text-xs text-gray-500">Les anciens réglages catégories SYNEX/CLUB, prix et BV restent enregistrés pour les recalculs historiques ; ils ne s’appliquent pas aux nouveaux bonus calculés à partir des commissions Leadership réellement attribuées dans le mois.</p>    </div>  </div></div>`;}async function _cfgRender_licence(el,data){el.innerHTML='<div class="flex justify-center py-10"><div class="loader"></div></div>';try{const licData=await apiAdmin('GET','/config/license');const lc=licData.config||{};const lcv=k=>lc[k]?lc[k].value:'';el.innerHTML=`<div id="lic-tab-content"><div class="bg-dark-800 rounded-2xl border border-yellow-500/20 p-6 space-y-5">  <div class="flex justify-between items-center">    <div><h3 class="font-semibold text-lg flex items-center gap-2"><i class="fas fa-id-card text-yellow-400"></i>Configuration Licence</h3></div>    <button id="btn-save-lic" onclick="saveLicenseConfig()" class="bg-yellow-500 text-dark-900 font-bold px-5 py-2 rounded-xl hover:bg-yellow-400 transition text-sm"><i class="fas fa-save mr-2"></i>Sauvegarder</button>  </div>  <div class="grid grid-cols-1 md:grid-cols-2 gap-4">    <div><label class="form-label">Prix de la licence ($)</label><div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span><input id="lc-price" type="number" min="1" step="0.01" class="form-input pl-7" value="${lcv('license_price')||'97'}"></div></div>    <div><label class="form-label">Durée de validité (jours)</label><input id="lc-renewal-days" type="number" min="1" class="form-input" value="${lcv('license_renewal_days')||'365'}"></div>    <div><label class="form-label">Alerte expiration (jours avant)</label><input id="lc-alert-days" type="number" min="1" class="form-input" value="${lcv('license_alert_days')||'7'}"></div>    <div><label class="form-label">Délai renouvellement anticipé (jours)</label><input id="lc-renew-early" type="number" min="1" class="form-input" value="${lcv('license_renew_early_days')||'30'}"></div>  </div>  <div class="grid grid-cols-2 md:grid-cols-4 gap-3">    ${[['lc-right-bv','Droit BV (jambe droite)'],['lc-commission','Eligible commissions'],['lc-rank','Eligible rangs'],['lc-fast-start','Eligible Fast Start'],['lc-valorisation','Valorisation Recommandation'],['lc-leadership','Prime Leadership'],['lc-influence','Bonus Influence'],['lc-rayonnement','Bonus Rayonnement'],['lc-sponsor-req','Parrain requis pour achat']].map(([id,label])=>`    <label class="flex items-center gap-2 bg-dark-700 rounded-xl p-3 cursor-pointer hover:bg-dark-600 border border-dark-500">      <input type="checkbox" id="${id}" class="accent-yellow-500 w-4 h-4" ${lcv(id.replace('lc-','license_').replace(/-/g,'_'))==='true'||lcv(id.replace('lc-','license_').replace(/-/g,'_'))===''?'checked':''}>      <span class="text-xs text-gray-200">${label}</span>    </label>`).join('')}  </div></div></div>`;}catch(e){el.innerHTML=`<p class="text-red-400 p-4"><i class="fas fa-exclamation-circle mr-2"></i>${e.error||e.message||'Erreur chargement licence'}</p>`;}}function _cfgRender_branding(el,data){el.innerHTML=`<div class="space-y-5">
 
       <!-- Section 1 : Logo + Couleurs PDF -->
       <div class="bg-dark-800 rounded-2xl border border-gold-500/30 p-6">
@@ -2477,6 +2790,7 @@ async function saveWithdrawalSettings(btn){
       withdrawal_kyc_min_level:        document.getElementById('wd-cfg-kyc-min')?.value||'1',
       withdrawal_processing_time:      document.getElementById('wd-cfg-processing-time')?.value?.trim()||'24-48h',
       withdrawal_min_remaining_balance:document.getElementById('wd-cfg-min-balance')?.value||'0',
+      existing_member_balance_unlock_at:document.getElementById('wd-cfg-existing-unlock')?.value||'',
     };
     await apiAdmin('PUT','/config/withdrawal',updates);
     showToast('Paramètres de retrait sauvegardés ✓','success');
@@ -2487,7 +2801,7 @@ async function saveWithdrawalSettings(btn){
   finally{btn.disabled=false;btn.innerHTML=orig;}
 }
 
-async function saveAdminFeeConfig(){const e=document.getElementById("admin-fee-amount"),t=document.querySelector('input[name="admin-fee-active"]:checked'),n=document.querySelector('input[name="admin-fee-mode"]:checked');if(!e||!t||!n)return void showToast("Section non chargée","error");const a=parseFloat(e.value);if(isNaN(a)||a<0)showToast("Montant invalide","error");else try{await apiAdmin("PUT","/config/admin-fee",{admin_fee_amount:a,admin_fee_active:"true"===t.value,admin_fee_mode:n.value}),showToast("Frais d'administration mis à jour"),loadAdminFeeSection()}catch(e){showToast(e.error||"Erreur","error")}}async function saveCompConfig(e,t){const n={};if("string"==typeof e)try{e=JSON.parse(e)}catch{e=[]}e&&e.length?e.forEach(e=>{const t=document.getElementById(`cfg-${e}`);t&&(n[e]=t.value)}):document.querySelectorAll('[id^="cfg-"]').forEach(e=>{const t=e.id.replace("cfg-","");n[t]=e.value});let a="string"==typeof t?document.getElementById(t):t;a&&"BUTTON"===a.tagName||(a=null);const s=btnSaving(a);try{await apiAdmin("PUT","/config/compensation",n),btnSaved(a),showToast(" Paramètres compensation sauvegardés !"),setTimeout(async()=>{const e=document.getElementById("admin-page-content");e&&await adminConfig(e)},1400)}catch(e){s(),showToast(e.error||"Erreur lors de la sauvegarde","error")}}async function saveBonusConfig(e){const t={};["credit_croissance_enabled","reserve_strategique_enabled","rayonnement_enabled","influence_enabled","fast_start_enabled","recommendation_enabled"].forEach(e=>{const n=document.getElementById(`bns-${e}`);n&&(t[e]=n.checked?"true":"false")});const n=btnSaving(e);try{await apiAdmin("PUT","/config/bonus",t),btnSaved(e),showToast(" Configuration bonus sauvegardée !")}catch(e){n(),showToast(e.error||"Erreur","error")}}async function saveRayonnementConfig(e){const t=[...document.querySelectorAll(".ray-cat-cb:checked")].map(e=>e.dataset.catId).join(","),n={rayonnement_pct:document.getElementById("ray-pct")?.value||"10",rayonnement_min_rank:document.getElementById("ray-min-rank")?.value||"Captain",rayonnement_min_package_price:document.getElementById("ray-min-price")?.value||"1499",rayonnement_eligible_categories:t,rayonnement_require_parrainage:document.getElementById("ray-require-parrain")?.checked?"true":"false",rayonnement_min_monthly_bv:document.getElementById("ray-min-bv")?.value||"6000"},a=btnSaving(e);try{await apiAdmin("PUT","/config/rayonnement",n),btnSaved(e),showToast("Conditions Rayonnement sauvegardées !")}catch(e){a(),showToast(e.error||"Erreur lors de la sauvegarde","error")}}async function saveRankConfig(e,t){const n=document.getElementById(`rc-${e}-use-total`)?.checked?1:0,a=document.getElementById(`rc-${e}-use-total-lbl`);a&&(a.innerHTML=n?'<span class="text-gold-400 font-medium">Total</span>':'<span class="text-blue-400 font-medium">Mensuel</span>');const s=document.getElementById(`rc-${e}-badge`)?.value||null,r=btnSaving(t);try{await apiAdmin("PUT",`/config/rank/${e}`,{min_bv_leg:parseFloat(document.getElementById(`rc-${e}-bv`).value),min_directs:parseInt(document.getElementById(`rc-${e}-dir`).value),monthly_prime:parseFloat(document.getElementById(`rc-${e}-prime`).value),monthly_cap:parseFloat(document.getElementById(`rc-${e}-cap`).value),bv_rank_use_total:n,badge_url:s||void 0,min_monthly_bv_leg:parseFloat(document.getElementById(`rc-${e}-mbv`)?.value||'0')||0,min_monthly_directs:parseInt(document.getElementById(`rc-${e}-mdir`)?.value||'0')||0,min_monthly_package_value:parseFloat(document.getElementById(`rc-${e}-mpkg`)?.value||'0')||0,monthly_floor_ranks:parseInt(document.getElementById(`rc-${e}-floor`)?.value||'0')||0,required_package_type:document.getElementById(`rc-${e}-pkg-type`)?.value||'Production'}),btnSaved(t),showToast(`Rang ${e} sauvegardé`)}catch(e){r(),showToast(e.error||"Erreur","error")}}async function uploadRankBadge(e,t){const n=t.files?.[0];if(!n)return;if(!["image/svg+xml","image/png","image/jpeg","image/webp","image/gif"].includes(n.type))return showToast("Format non supporté — SVG, PNG, JPEG, WEBP acceptés","error"),void(t.value="");if(n.size>524288)return showToast("Fichier trop lourd — max 500 Ko","error"),void(t.value="");const a=await new Promise((e,t)=>{const a=new FileReader;a.onload=t=>e(t.target.result),a.onerror=()=>t(new Error("Lecture fichier impossible")),a.readAsDataURL(n)}),s=document.getElementById(`rc-${e}-badge`);s&&(s.value=a);const r=document.getElementById(`badge-preview-${e}`);r&&(r.innerHTML=`<img src="${a}" class="w-full h-full object-cover" style="border-radius:inherit">`,r.classList.add("border-gold-500/60"),r.classList.remove("border-dark-500"));try{await apiAdmin("PUT",`/config/rank/${e}`,{badge_url:a}),showToast(`Badge ${e} uploadé`);const t=r?.nextElementSibling;if(t&&!t.querySelector("[data-delete-badge]")){const n=document.createElement("button");n.setAttribute("data-delete-badge","1"),n.onclick=()=>deleteRankBadge(e,n),n.className="bg-red-900/30 hover:bg-red-900/60 text-red-400 text-[10px] px-2 py-1 rounded-lg border border-red-800/30 transition",n.title="Supprimer le badge",n.innerHTML='<i class="fas fa-trash"></i>',t.appendChild(n)}}catch(e){showToast(e.error||"Erreur lors de la sauvegarde du badge","error"),r&&(r.innerHTML='<i class="fas fa-image text-gray-600 text-lg"></i>'),s&&(s.value="")}t.value=""}async function deleteRankBadge(e,t){if(!confirm(`Supprimer le badge du rang "${e}" ?`))return;const n=t?.innerHTML;t&&(t.disabled=!0,t.innerHTML='<i class="fas fa-spinner fa-spin"></i>');try{await apiAdmin("DELETE",`/config/rank/${e}/badge`);const n=document.getElementById(`rc-${e}-badge`);n&&(n.value="");const a=document.getElementById(`badge-preview-${e}`);a&&(a.innerHTML='<i class="fas fa-image text-gray-600 text-lg"></i>',a.classList.remove("border-gold-500/60"),a.classList.add("border-dark-500")),t&&t.remove(),showToast(`Badge ${e} supprimé`)}catch(e){t&&(t.disabled=!1,t.innerHTML=n),showToast(e.error||"Erreur suppression badge","error")}}async function saveBVGlobalMode(e){const t=document.getElementById("bv-global-mode-label");t&&(t.innerHTML=e?'<span class="text-gold-400">BV Total à vie (CDC par défaut)</span>':'<span class="text-blue-400">BV Mensuel</span>');try{await apiAdmin("PUT","/config/compensation",{bv_rank_global_use_total:e?"true":"false"}),showToast(e?"OK Mode BV Total à vie activé pour tous les rangs":"OK Mode BV Mensuel activé pour tous les rangs")}catch(e){showToast(e.error||"Erreur","error")}}async function saveInfluenceConfig(e){const t={levels:[1,2,3,4,5].map(e=>({level:e,percentage:parseFloat(document.getElementById(`inf-${e}`)?.value||0)})),influence_min_rank:document.getElementById("inf-min-rank")?.value||"Leader",influence_min_filleul_rank:document.getElementById("inf-min-filleul-rank")?.value||"Manager",influence_require_parrainage_achat:document.getElementById("inf-require-parrain")?.checked?"true":"false",influence_min_monthly_bv_ratio:document.getElementById("inf-require-bv")?.checked?"true":"false",retroactivite_intra_mois_enabled:document.getElementById("inf-retroactivite")?.checked?"true":"false"},n=btnSaving(e);try{await apiAdmin("PUT","/config/influence",t),btnSaved(e),showToast("Bonus Influence sauvegardé !")}catch(e){n(),showToast(e.error||"Erreur","error")}}async function saveFastStartConfig(e){const t=((await apiAdmin("GET","/config/fast-start")).paliers||[]).map(e=>({bv_threshold:e.bv_threshold,bonus_amount:parseFloat(document.getElementById(`fs-${e.bv_threshold}`)?.value||e.bonus_amount)})),n=document.getElementById("fs-days")?.value,a=document.getElementById("fs-enabled")?.checked?"true":"false",s=btnSaving(e);try{await apiAdmin("PUT","/config/fast-start",{paliers:t,days:parseInt(n||"30"),enabled:a}),btnSaved(e),showToast("Fast Start sauvegardé !")}catch(e){s(),showToast(e.error||"Erreur","error")}}async function saveCCConfig(e){const t=document.getElementById("cc-pct")?.value,n=document.getElementById("cc-validity")?.value,a=document.getElementById("cc-min-rank")?.value,s=document.getElementById("cc-enabled")?.checked?"true":"false";if(!t||!n||!a)return showToast("Veuillez remplir tous les champs","error");const r=btnSaving(e);try{await apiAdmin("PUT","/config/credit-croissance",{pct:parseFloat(t),validity_months:parseInt(n),min_rank:a,enabled:s}),btnSaved(e),showToast("Crédit de Croissance sauvegardé !")}catch(e){r(),showToast(e.error||"Erreur","error")}}async function saveRSConfig(e){const t=document.getElementById("rs-pct")?.value,n=document.getElementById("rs-min-rank")?.value,a=document.getElementById("rs-enabled")?.checked?"true":"false",s=document.getElementById("rs-abond-mentor")?.value,r=document.getElementById("rs-abond-exec")?.value,i=btnSaving(e);try{await apiAdmin("PUT","/config/reserve-strategique",{pct:parseFloat(t||"10"),min_rank:n,enabled:a,abondement_mentor_pct:parseFloat(s||"10"),abondement_exec_pct:parseFloat(r||"20")}),btnSaved(e),showToast("Réserve Stratégique sauvegardée !")}catch(e){i(),showToast(e.error||"Erreur","error")}}async function recalculateAllRanks(){if(confirm("Recalculer les rangs de TOUS les membres avec licence active ?"))try{const e=await apiAdmin("POST","/ranks/force-recalc",{}),t=(e.rankChanges||[]).map(e=>`${e.uniqueId}: ${e.oldRank} → ${e.newRank}`).join("\n");showToast(`${e.processed} membres traités — ${e.rankChanges?.length||0} rang(s) mis à jour`),t&&setTimeout(()=>showToast(t,"success",6e3),500),loadAdminBadges()}catch(e){showToast(e.error||"Erreur","error")}}async function runOrchestrator(){try{const e=await apiAdmin("POST","/orchestrate",{});showToast(`Orchestrateur exécuté — BV: ${e.bvResult?.processed||0} traités, Paiements: ${e.dailyPaid||0}`)}catch(e){showToast(e.error||"Erreur","error")}}async function resetMonthlyBVBtn(){if(confirm("Remettre à ZÉRO tous les BV mensuels ?\n[!] Effectuer uniquement le 1er du mois après calcul des commissions."))try{await apiAdmin("POST","/reset-monthly-bv",{}),showToast("BV mensuels remis à zéro")}catch(e){showToast(e.error||"Erreur","error")}}async function checkExpiredLicenses(){try{showToast(`Vérification terminée — ${(await apiAdmin("POST","/licenses/check-expired",{})).expired||0} licence(s) expirée(s)`)}catch(e){showToast(e.error||"Erreur","error")}}async function adminReports(e){
+async function saveAdminFeeConfig(){const e=document.getElementById("admin-fee-amount"),t=document.querySelector('input[name="admin-fee-active"]:checked'),n=document.querySelector('input[name="admin-fee-mode"]:checked');if(!e||!t||!n)return void showToast("Section non chargée","error");const a=parseFloat(e.value);if(isNaN(a)||a<0)showToast("Montant invalide","error");else try{await apiAdmin("PUT","/config/admin-fee",{admin_fee_amount:a,admin_fee_active:"true"===t.value,admin_fee_mode:n.value}),showToast("Frais d'administration mis à jour"),loadAdminFeeSection()}catch(e){showToast(e.error||"Erreur","error")}}async function saveCompConfig(e,t){const n={};if("string"==typeof e)try{e=JSON.parse(e)}catch{e=[]}e&&e.length?e.forEach(e=>{const t=document.getElementById(`cfg-${e}`);t&&(n[e]=t.value)}):document.querySelectorAll('[id^="cfg-"]').forEach(e=>{const t=e.id.replace("cfg-","");n[t]=e.value});if(Object.prototype.hasOwnProperty.call(n,'recommendation_cap_usd')&&!/^\d+(?:\.\d{1,2})?$/.test(n.recommendation_cap_usd.trim()))return showToast('Plafond VR : montant positif, 2 décimales maximum (0 = illimité)','error');let a="string"==typeof t?document.getElementById(t):t;a&&"BUTTON"===a.tagName||(a=null);const s=btnSaving(a);try{await apiAdmin("PUT","/config/compensation",n),btnSaved(a),showToast(" Paramètres compensation sauvegardés !"),setTimeout(async()=>{const e=document.getElementById("admin-page-content");e&&await adminConfig(e)},1400)}catch(e){s(),showToast(e.error||"Erreur lors de la sauvegarde","error")}}async function saveBonusConfig(e){const t={};["credit_croissance_enabled","reserve_strategique_enabled","rayonnement_enabled","influence_enabled","fast_start_enabled","recommendation_enabled"].forEach(e=>{const n=document.getElementById(`bns-${e}`);n&&(t[e]=n.checked?"true":"false")});const n=btnSaving(e);try{await apiAdmin("PUT","/config/bonus",t),btnSaved(e),showToast(" Configuration bonus sauvegardée !")}catch(e){n(),showToast(e.error||"Erreur","error")}}async function saveRayonnementConfig(e){const pct=Number(document.getElementById('ray-pct')?.value),rank=document.getElementById('ray-min-rank')?.value;if(!Number.isFinite(pct)||pct<0||pct>100)return showToast('Taux entre 0 et 100 % requis','error');const restore=btnSaving(e);try{await apiAdmin('PUT','/config/rayonnement',{rayonnement_pct:String(pct),rayonnement_min_rank:rank||'Captain'});btnSaved(e);showToast('Paramètres Rayonnement sauvegardés !')}catch(err){restore();showToast(err.error||'Erreur lors de la sauvegarde','error')}}async function saveRankConfig(e,t){const n=document.getElementById(`rc-${e}-use-total`)?.checked?1:0,a=document.getElementById(`rc-${e}-use-total-lbl`);a&&(a.innerHTML=n?'<span class="text-gold-400 font-medium">Total</span>':'<span class="text-blue-400 font-medium">Mensuel</span>');const s=document.getElementById(`rc-${e}-badge`)?.value||null,r=btnSaving(t);try{await apiAdmin("PUT",`/config/rank/${e}`,{min_bv_leg:parseFloat(document.getElementById(`rc-${e}-bv`).value),min_directs:parseInt(document.getElementById(`rc-${e}-dir`).value),monthly_prime:parseFloat(document.getElementById(`rc-${e}-prime`).value),monthly_cap:parseFloat(document.getElementById(`rc-${e}-cap`).value),bv_rank_use_total:n,badge_url:s||void 0,min_monthly_bv_leg:parseFloat(document.getElementById(`rc-${e}-mbv`)?.value||'0')||0,min_monthly_directs:parseInt(document.getElementById(`rc-${e}-mdir`)?.value||'0')||0,monthly_floor_ranks:parseInt(document.getElementById(`rc-${e}-floor`)?.value||'0')||0,eligible_package_ids:[...document.querySelectorAll('.rank-package-choice:checked')].filter(p=>p.dataset.rank===e).map(p=>p.value)}),btnSaved(t),showToast(`Rang ${e} sauvegardé`)}catch(e){r(),showToast(e.error||"Erreur","error")}}async function uploadRankBadge(e,t){const n=t.files?.[0];if(!n)return;if(!["image/svg+xml","image/png","image/jpeg","image/webp","image/gif"].includes(n.type))return showToast("Format non supporté — SVG, PNG, JPEG, WEBP acceptés","error"),void(t.value="");if(n.size>524288)return showToast("Fichier trop lourd — max 500 Ko","error"),void(t.value="");const a=await new Promise((e,t)=>{const a=new FileReader;a.onload=t=>e(t.target.result),a.onerror=()=>t(new Error("Lecture fichier impossible")),a.readAsDataURL(n)}),s=document.getElementById(`rc-${e}-badge`);s&&(s.value=a);const r=document.getElementById(`badge-preview-${e}`);r&&(r.innerHTML=`<img src="${a}" class="w-full h-full object-cover" style="border-radius:inherit">`,r.classList.add("border-gold-500/60"),r.classList.remove("border-dark-500"));try{await apiAdmin("PUT",`/config/rank/${e}`,{badge_url:a}),showToast(`Badge ${e} uploadé`);const t=r?.nextElementSibling;if(t&&!t.querySelector("[data-delete-badge]")){const n=document.createElement("button");n.setAttribute("data-delete-badge","1"),n.onclick=()=>deleteRankBadge(e,n),n.className="bg-red-900/30 hover:bg-red-900/60 text-red-400 text-[10px] px-2 py-1 rounded-lg border border-red-800/30 transition",n.title="Supprimer le badge",n.innerHTML='<i class="fas fa-trash"></i>',t.appendChild(n)}}catch(e){showToast(e.error||"Erreur lors de la sauvegarde du badge","error"),r&&(r.innerHTML='<i class="fas fa-image text-gray-600 text-lg"></i>'),s&&(s.value="")}t.value=""}async function deleteRankBadge(e,t){if(!confirm(`Supprimer le badge du rang "${e}" ?`))return;const n=t?.innerHTML;t&&(t.disabled=!0,t.innerHTML='<i class="fas fa-spinner fa-spin"></i>');try{await apiAdmin("DELETE",`/config/rank/${e}/badge`);const n=document.getElementById(`rc-${e}-badge`);n&&(n.value="");const a=document.getElementById(`badge-preview-${e}`);a&&(a.innerHTML='<i class="fas fa-image text-gray-600 text-lg"></i>',a.classList.remove("border-gold-500/60"),a.classList.add("border-dark-500")),t&&t.remove(),showToast(`Badge ${e} supprimé`)}catch(e){t&&(t.disabled=!1,t.innerHTML=n),showToast(e.error||"Erreur suppression badge","error")}}async function saveBVGlobalMode(e){const t=document.getElementById("bv-global-mode-label");t&&(t.innerHTML=e?'<span class="text-gold-400">BV Total à vie (CDC par défaut)</span>':'<span class="text-blue-400">BV Mensuel</span>');try{await apiAdmin("PUT","/config/compensation",{bv_rank_global_use_total:e?"true":"false"}),showToast(e?"OK Mode BV Total à vie activé pour tous les rangs":"OK Mode BV Mensuel activé pour tous les rangs")}catch(e){showToast(e.error||"Erreur","error")}}async function saveInfluenceConfig(e){const t={levels:[1,2,3,4,5].map(e=>({level:e,percentage:parseFloat(document.getElementById(`inf-${e}`)?.value||0)})),influence_min_rank:document.getElementById("inf-min-rank")?.value||"Leader",influence_min_filleul_rank:document.getElementById("inf-min-filleul-rank")?.value||"Manager",influence_require_parrainage_achat:document.getElementById("inf-require-parrain")?.checked?"true":"false",influence_min_monthly_bv_ratio:document.getElementById("inf-require-bv")?.checked?"true":"false",retroactivite_intra_mois_enabled:document.getElementById("inf-retroactivite")?.checked?"true":"false"},n=btnSaving(e);try{await apiAdmin("PUT","/config/influence",t),btnSaved(e),showToast("Bonus Influence sauvegardé !")}catch(e){n(),showToast(e.error||"Erreur","error")}}async function saveFastStartConfig(e){const t=((await apiAdmin("GET","/config/fast-start")).paliers||[]).map(e=>({bv_threshold:e.bv_threshold,bonus_amount:parseFloat(document.getElementById(`fs-${e.bv_threshold}`)?.value||e.bonus_amount)})),n=document.getElementById("fs-days")?.value,a=document.getElementById("fs-enabled")?.checked?"true":"false",s=btnSaving(e);try{await apiAdmin("PUT","/config/fast-start",{paliers:t,days:parseInt(n||"30"),enabled:a}),btnSaved(e),showToast("Fast Start sauvegardé !")}catch(e){s(),showToast(e.error||"Erreur","error")}}async function saveCCConfig(e){const t=document.getElementById("cc-pct")?.value,n=document.getElementById("cc-validity")?.value,a=document.getElementById("cc-min-rank")?.value,s=document.getElementById("cc-enabled")?.checked?"true":"false";if(!t||!n||!a)return showToast("Veuillez remplir tous les champs","error");const r=btnSaving(e);try{await apiAdmin("PUT","/config/credit-croissance",{pct:parseFloat(t),validity_months:parseInt(n),min_rank:a,enabled:s}),btnSaved(e),showToast("Crédit de Croissance sauvegardé !")}catch(e){r(),showToast(e.error||"Erreur","error")}}async function saveRSConfig(e){const t=document.getElementById("rs-pct")?.value,n=document.getElementById("rs-min-rank")?.value,a=document.getElementById("rs-enabled")?.checked?"true":"false",s=document.getElementById("rs-abond-mentor")?.value,r=document.getElementById("rs-abond-exec")?.value,i=btnSaving(e);try{await apiAdmin("PUT","/config/reserve-strategique",{pct:parseFloat(t||"10"),min_rank:n,enabled:a,abondement_mentor_pct:parseFloat(s||"10"),abondement_exec_pct:parseFloat(r||"20")}),btnSaved(e),showToast("Réserve Stratégique sauvegardée !")}catch(e){i(),showToast(e.error||"Erreur","error")}}async function recalculateAllRanks(){if(confirm("Recalculer les rangs de TOUS les membres avec licence active ?"))try{const e=await apiAdmin("POST","/ranks/force-recalc",{}),t=(e.rankChanges||[]).map(e=>`${e.uniqueId}: ${e.oldRank} → ${e.newRank}`).join("\n");showToast(`${e.processed} membres traités — ${e.rankChanges?.length||0} rang(s) mis à jour`),t&&setTimeout(()=>showToast(t,"success",6e3),500),loadAdminBadges()}catch(e){showToast(e.error||"Erreur","error")}}async function runOrchestrator(){try{const e=await apiAdmin("POST","/orchestrate",{});showToast(`Orchestrateur exécuté — BV: ${e.bvResult?.processed||0} traités, Paiements: ${e.dailyPaid||0}`)}catch(e){showToast(e.error||"Erreur","error")}}async function resetMonthlyBVBtn(){if(confirm("Remettre à ZÉRO tous les BV mensuels ?\n[!] Effectuer uniquement le 1er du mois après calcul des commissions."))try{await apiAdmin("POST","/reset-monthly-bv",{}),showToast("BV mensuels remis à zéro")}catch(e){showToast(e.error||"Erreur","error")}}async function checkExpiredLicenses(){try{showToast(`Vérification terminée — ${(await apiAdmin("POST","/licenses/check-expired",{})).expired||0} licence(s) expirée(s)`)}catch(e){showToast(e.error||"Erreur","error")}}async function adminReports(e){
 // Config des rapports : id → {label, icon, color, desc, periods}
 const REPORTS=[
 {id:'executive-summary',label:'Executive Summary',icon:'fa-chart-pie',color:'gold',desc:'Vue consolidée : réseau, finances, alertes',periods:['week','month','year']},
@@ -2517,8 +2831,10 @@ const REPORTS=[
 {id:'members-monthly',label:'Membres par Mois',icon:'fa-calendar-users',color:'indigo',desc:'Nombre et liste des membres mois par mois',periods:['month','year']},
 {id:'demographics',label:'Démographie',icon:'fa-earth-americas',color:'teal',desc:'Âge moyen, pays d\'origine, groupes d\'âge',periods:[]},
 {id:'geo-countries',label:'Répartition Géographique',icon:'fa-globe',color:'teal',desc:'Membres par pays, statuts, licences actives',periods:[]},
+{id:'member-bv-journal',label:'Journal BV par Membre',icon:'fa-book-open',color:'cyan',desc:'Downline G/D, BV apportés, membres transférés inclus',periods:['month','year'],memberPicker:true},
+{id:'member-commissions',label:'Commissions par Membre',icon:'fa-coins',color:'yellow',desc:'Toutes les commissions reçues, par source et période',periods:['month','year'],memberPicker:true},
 ];
-const PERIOD_LABELS={day:'Jour',week:'Semaine',month:'Mois',year:'Année'};
+const PERIOD_LABELS={all:'Tout',day:'Jour',week:'Semaine',month:'Mois',year:'Année'};
 let _currentReport=null;
 let _currentPeriod='month';
 let _currentReportData=null;
@@ -2529,7 +2845,7 @@ e.innerHTML=`
   <div class="w-72 flex-shrink-0 bg-dark-800 border-r border-dark-600 overflow-y-auto rounded-l-2xl">
     <div class="p-4 border-b border-dark-600">
       <h3 class="font-bold text-white text-sm uppercase tracking-wider">
-        <i class="fas fa-chart-pie mr-2 text-gold-400"></i>27 Rapports
+        <i class="fas fa-chart-pie mr-2 text-gold-400"></i>29 Rapports
       </h3>
     </div>
     <div class="p-2 space-y-0.5">
@@ -2546,9 +2862,13 @@ e.innerHTML=`
   </div>
   <!-- Zone principale -->
   <div class="flex-1 flex flex-col overflow-hidden bg-dark-900 rounded-r-2xl border border-l-0 border-dark-600">
-    <!-- Toolbar -->
+    <!-- Toolbar ligne 1 : période + exports -->
     <div class="flex items-center gap-3 px-5 py-3 border-b border-dark-600 bg-dark-800 flex-shrink-0">
       <div id="rep-period-btns" class="flex gap-1">
+        <button id="rep-pbtn-all" onclick="window._setPeriod('all')"
+          class="px-3 py-1.5 rounded-lg text-xs font-medium transition border bg-dark-700 text-gray-400 border-dark-500 hover:border-dark-400">
+          Tout
+        </button>
         ${['day','week','month','year'].map(p=>`
         <button id="rep-pbtn-${p}" onclick="window._setPeriod('${p}')"
           class="px-3 py-1.5 rounded-lg text-xs font-medium transition border ${p==='month'?'bg-gold-500 text-dark-900 border-gold-500':'bg-dark-700 text-gray-400 border-dark-500 hover:border-dark-400'}">
@@ -2558,7 +2878,8 @@ e.innerHTML=`
       <input id="rep-date-input" type="month" value="${new Date().toISOString().substring(0,7)}"
         class="form-input text-sm w-36" onchange="window._setDate(this.value)">
       <div class="flex-1"></div>
-      <div id="rep-export-group" class="hidden flex gap-2"><button onclick="window._exportPDF()" id="rep-pdf-btn"
+      <div id="rep-export-group" class="hidden flex gap-2">
+        <button onclick="window._exportPDF()" id="rep-pdf-btn"
           class="bg-red-600 hover:bg-red-500 text-white font-bold px-3 py-2 rounded-xl text-sm transition">
           <i class="fas fa-file-pdf mr-1"></i>PDF
         </button>
@@ -2575,6 +2896,49 @@ e.innerHTML=`
         class="bg-dark-700 hover:bg-dark-600 text-gray-300 px-3 py-2 rounded-xl text-sm transition border border-dark-500">
         <i class="fas fa-rotate-right"></i>
       </button>
+    </div>
+    <!-- Toolbar ligne 2 : sélecteur membre (uniquement rapports par membre) -->
+    <div id="rep-member-bar" class="hidden flex-shrink-0 border-b border-cyan-500/30 bg-cyan-950/30 px-5 py-3">
+      <div class="flex items-center gap-4 flex-wrap">
+        <div class="flex items-center gap-2 text-cyan-400 font-semibold text-sm">
+          <i class="fas fa-user-search"></i>
+          <span>Sélectionner un membre :</span>
+        </div>
+        <!-- Champ de recherche principal -->
+        <div class="relative flex-1 min-w-[280px] max-w-lg">
+          <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none"></i>
+          <input id="rep-member-search" type="text"
+            placeholder="Nom, prénom, email ou ID unique…"
+            class="w-full bg-dark-700 border border-dark-500 focus:border-cyan-500 text-white placeholder-gray-500 rounded-xl pl-9 pr-4 py-2.5 text-sm outline-none transition"
+            oninput="window._memberPickerSearch(this.value)"
+            onfocus="window._memberPickerOpen()"
+            autocomplete="off">
+          <div id="rep-member-dropdown"
+            class="hidden absolute top-full left-0 mt-1 w-full min-w-[340px] bg-dark-700 border border-dark-500 rounded-xl shadow-2xl z-50 max-h-72 overflow-y-auto">
+          </div>
+        </div>
+        <!-- Badge membre sélectionné -->
+        <div id="rep-member-selected" class="hidden items-center gap-2 bg-cyan-900/40 border border-cyan-500/50 rounded-xl px-3 py-2">
+          <i class="fas fa-user-circle text-cyan-400"></i>
+          <span id="rep-member-selected-name" class="text-sm text-cyan-200 font-semibold max-w-[200px] truncate"></span>
+          <button onclick="window._memberPickerClear()"
+            class="ml-1 w-5 h-5 rounded-full bg-red-900/50 hover:bg-red-600 text-red-400 hover:text-white flex items-center justify-center transition">
+            <i class="fas fa-times text-[10px]"></i>
+          </button>
+        </div>
+        <!-- Filtre jambe (Journal BV uniquement) -->
+        <div id="rep-side-filter" class="hidden items-center gap-2">
+          <span class="text-xs text-gray-400 whitespace-nowrap">Filtrer jambe :</span>
+          <div class="flex gap-1">
+            <button onclick="window._setSide('all')" id="rep-side-all"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium border bg-cyan-600 text-white border-cyan-500">Tout</button>
+            <button onclick="window._setSide('left')" id="rep-side-left"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium border bg-dark-700 text-gray-400 border-dark-500 hover:border-blue-500 hover:text-blue-400 transition">Gauche</button>
+            <button onclick="window._setSide('right')" id="rep-side-right"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium border bg-dark-700 text-gray-400 border-dark-500 hover:border-purple-500 hover:text-purple-400 transition">Droite</button>
+          </div>
+        </div>
+      </div>
     </div>
     <!-- Contenu rapport -->
     <div id="rep-content" class="flex-1 overflow-y-auto p-6">
@@ -2594,7 +2958,7 @@ e.innerHTML=`
 // ── Helpers UI ────────────────────────────────────────────────────────
 window._setPeriod=function(p){
   _currentPeriod=p;
-  ['day','week','month','year'].forEach(x=>{
+  ['all','day','week','month','year'].forEach(x=>{
     const b=document.getElementById(`rep-pbtn-${x}`);
     if(!b)return;
     if(x===p){b.className='px-3 py-1.5 rounded-lg text-xs font-medium transition border bg-gold-500 text-dark-900 border-gold-500';}
@@ -2603,9 +2967,12 @@ window._setPeriod=function(p){
   // Adapter le sélecteur de date selon la période
   const di=document.getElementById('rep-date-input');
   if(di){
-    if(p==='day'){di.type='date';di.value=new Date().toISOString().substring(0,10);}
-    else if(p==='year'){di.type='number';di.value=new Date().getFullYear();}
-    else{di.type='month';di.value=new Date().toISOString().substring(0,7);}
+    if(p==='all'){di.style.display='none';}
+    else{di.style.display='';
+      if(p==='day'){di.type='date';di.value=new Date().toISOString().substring(0,10);}
+      else if(p==='year'){di.type='number';di.value=new Date().getFullYear();}
+      else{di.type='month';di.value=new Date().toISOString().substring(0,7);}
+    }
     _currentDate=di.value;
   }
   if(_currentReport)window._loadReport(_currentReport);
@@ -2617,6 +2984,81 @@ window._loadMonthlyMembers=function(month){
   _currentDate=month||new Date().toISOString().substring(0,7);
   window._loadReport('members-monthly');
 };
+
+// ── Sélecteur membre (rapports Journal BV & Commissions) ──────────────
+let _memberPickerList=[];
+let _selectedMemberId=null;
+let _selectedMemberName=null;
+
+window._memberPickerSearch=async function(query){
+  if(query.length<2){document.getElementById('rep-member-dropdown').classList.add('hidden');return;}
+  try{
+    const dd=document.getElementById('rep-member-dropdown');
+    dd.innerHTML='<div class="px-3 py-2 text-xs text-gray-500"><i class="fas fa-spinner fa-spin mr-1"></i>Recherche…</div>';
+    dd.classList.remove('hidden');
+    const data=await apiAdmin('GET',`/members/list-full?search=${encodeURIComponent(query)}`);
+    const list=data.members||[];
+    if(list.length===0){
+      dd.innerHTML='<div class="px-3 py-2 text-xs text-gray-500">Aucun membre trouvé</div>';
+      return;
+    }
+    dd.innerHTML=list.map(m=>`
+      <div class="px-3 py-2 hover:bg-dark-600 cursor-pointer flex items-center gap-2 transition"
+        onclick="window._memberPickerSelect('${m.id}','${(m.first_name||'')+' '+(m.last_name||'')}','${m.unique_id||''}')">
+        <div class="w-6 h-6 rounded-full bg-cyan-900/50 flex items-center justify-center flex-shrink-0">
+          <i class="fas fa-user text-cyan-400 text-[10px]"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="text-xs font-medium text-white truncate">${(m.first_name||'')+' '+(m.last_name||'')}</div>
+          <div class="text-[10px] text-gray-500">${m.unique_id||''} · ${m.email||''}</div>
+        </div>
+        <span class="ml-auto text-[10px] px-1.5 py-0.5 rounded ${m.member_status==='active'?'bg-green-900/40 text-green-400':'bg-gray-700 text-gray-500'}">${m.member_status||'—'}</span>
+      </div>
+    `).join('');
+  }catch(e){console.warn('memberPickerSearch error',e);}
+};
+window._memberPickerOpen=function(){
+  const val=document.getElementById('rep-member-search')?.value||'';
+  if(val.length>=2)window._memberPickerSearch(val);
+};
+window._memberPickerSelect=function(id,name,uniqueId){
+  _selectedMemberId=id;
+  _selectedMemberName=name.trim()||uniqueId;
+  document.getElementById('rep-member-search').value=_selectedMemberName;
+  document.getElementById('rep-member-dropdown').classList.add('hidden');
+  const sel=document.getElementById('rep-member-selected');
+  if(sel){sel.classList.remove('hidden');sel.classList.add('flex');}
+  document.getElementById('rep-member-selected-name').textContent=_selectedMemberName;
+  window._loadReport(_currentReport);
+};
+window._memberPickerClear=function(){
+  _selectedMemberId=null;_selectedMemberName=null;
+  document.getElementById('rep-member-search').value='';
+  const sel=document.getElementById('rep-member-selected');
+  if(sel){sel.classList.add('hidden');sel.classList.remove('flex');}
+  const rc=document.getElementById('rep-content');
+  if(rc)rc.innerHTML='<div class="flex flex-col items-center justify-center h-full gap-3 text-center"><i class="fas fa-user-search text-4xl text-gray-600"></i><div class="text-gray-400 font-medium">Sélectionnez un membre</div><div class="text-gray-600 text-sm">Utilisez la barre de recherche ci-dessus pour trouver un membre</div></div>';
+};
+// Filtre jambe
+window._currentSide='all';
+window._setSide=function(side){
+  window._currentSide=side;
+  ['all','left','right'].forEach(s=>{
+    const btn=document.getElementById('rep-side-'+s);
+    if(!btn)return;
+    if(s===side){btn.className='px-3 py-1.5 rounded-lg text-xs font-medium border bg-cyan-600 text-white border-cyan-500';}
+    else if(s==='left'){btn.className='px-3 py-1.5 rounded-lg text-xs font-medium border bg-dark-700 text-gray-400 border-dark-500 hover:border-blue-500 hover:text-blue-400 transition';}
+    else{btn.className='px-3 py-1.5 rounded-lg text-xs font-medium border bg-dark-700 text-gray-400 border-dark-500 hover:border-purple-500 hover:text-purple-400 transition';}
+  });
+  if(_currentReport)window._loadReport(_currentReport);
+};
+// Fermer dropdown si clic ailleurs
+document.addEventListener('click',function(e){
+  if(!e.target.closest('#rep-member-search')&&!e.target.closest('#rep-member-dropdown')){
+    const dd=document.getElementById('rep-member-dropdown');
+    if(dd)dd.classList.add('hidden');
+  }
+});
 
 // ── Chargement rapport ────────────────────────────────────────────────
 window._loadReport=async function(reportId){
@@ -2635,27 +3077,60 @@ window._loadReport=async function(reportId){
   if(exportGroup)exportGroup.classList.remove('hidden');
   const pdfBtn=document.getElementById('rep-pdf-btn');
   if(pdfBtn)pdfBtn.classList.remove('hidden');
+
+  // Afficher/masquer barre membre et filtre jambe
+  const memberBar=document.getElementById('rep-member-bar');
+  const sideFilter=document.getElementById('rep-side-filter');
+  if(memberBar){
+    if(cfg&&cfg.memberPicker){memberBar.classList.remove('hidden');memberBar.classList.add('flex');}
+    else{memberBar.classList.add('hidden');memberBar.classList.remove('flex');}
+  }
+  if(sideFilter){
+    if(reportId==='member-bv-journal'){sideFilter.classList.remove('hidden');sideFilter.classList.add('flex');}
+    else{sideFilter.classList.add('hidden');sideFilter.classList.remove('flex');}
+  }
+
   // Filtrer les boutons de période disponibles
   if(cfg){
-    ['day','week','month','year'].forEach(p=>{
+    ['all','day','week','month','year'].forEach(p=>{
       const b=document.getElementById(`rep-pbtn-${p}`);
       if(b){
-        if(cfg.periods.length===0||cfg.periods.includes(p)){b.disabled=false;b.style.opacity='1';}
+        if(p==='all'){b.disabled=false;b.style.opacity='1';}
+        else if(cfg.periods.length===0||cfg.periods.includes(p)){b.disabled=false;b.style.opacity='1';}
         else{b.disabled=true;b.style.opacity='0.3';}
       }
     });
-    if(cfg.periods.length>0&&!cfg.periods.includes(_currentPeriod)){
+    if(cfg.periods.length>0&&_currentPeriod!=='all'&&!cfg.periods.includes(_currentPeriod)){
       window._setPeriod(cfg.periods[0]);return;
     }
   }
   const rc=document.getElementById('rep-content');
   if(!rc)return;
+
+  // Rapports par membre : nécessitent un membre sélectionné
+  if(cfg&&cfg.memberPicker){
+    if(!_selectedMemberId){
+      rc.innerHTML='<div class="flex flex-col items-center justify-center h-full gap-3 text-center"><i class="fas fa-user-search text-4xl text-gray-600"></i><div class="text-gray-400 font-medium">Sélectionnez un membre</div><div class="text-gray-600 text-sm">Utilisez la barre de recherche ci-dessus pour trouver un membre</div></div>';
+      return;
+    }
+  }
+
   rc.innerHTML='<div class="flex justify-center py-20"><div class="loader"></div></div>';
   try{
     const params=new URLSearchParams({period:_currentPeriod,date:_currentDate});
     let data;
     if(reportId==='geo-countries'){
       data=await apiAdmin('GET','/members/by-country');
+    } else if(reportId==='member-bv-journal'){
+      const side=window._currentSide||'all';
+      const q=new URLSearchParams({member_id:_selectedMemberId,side});
+      if(_currentPeriod!=='all'&&_currentDate&&_currentDate.length===7)q.set('period',_currentDate);
+      data=await apiAdmin('GET',`/reports/member-bv-journal?${q}`);
+    } else if(reportId==='member-commissions'){
+      const p=_currentDate&&_currentDate.length===7?_currentDate:null;
+      const q=new URLSearchParams({member_id:_selectedMemberId});
+      if(p){q.set('period_from',p);q.set('period_to',p);}
+      data=await apiAdmin('GET',`/reports/member-commissions?${q}`);
     } else {
       data=await apiAdmin('GET',`/reports/${reportId}?${params}`);
     }
@@ -4630,7 +5105,14 @@ window._renderReport=function(id,d,cfg){
 
   // ── DréaMiles ───────────────────────────────────────────────
   else if(id==='dreamiles'){
+    parts.push('<section class="bg-dark-800 rounded-xl border border-cyan-500/30 p-4 mb-4"><h3 class="font-semibold">Nouveaux membres — DreamMiles</h3><p class="text-sm text-gray-400 mt-1">Programme décimal distinct ; les soldes historiques ci-dessous restent inchangés.</p><div class="flex flex-wrap gap-3 mt-3"><button class="btn-primary" onclick="showAdminPage(\'dreamiles-store\')"><i class="fas fa-store mr-2"></i>Boutique DreamMiles</button><button class="btn-primary" onclick="showDreamilesAcquisitionSettings()">Taux d’acquisition et historique</button></div></section>');
     const s=d.stock||{}, p=d.period_activity||{};
+    const sync=d.luxia_sync||{}, sc=Object.fromEntries((sync.counts||[]).map(r=>[r.status,Number(r.count)||0]));
+    parts.push(`<div class="rounded-xl border ${sync.delivery_enabled?'border-green-600/40 bg-green-900/10':'border-amber-600/40 bg-amber-900/10'} p-4 mb-4">
+      <div class="text-sm font-semibold text-white mb-1">Synchronisation Luxia : ${sync.delivery_enabled?'envoi actif':'envois suspendus (sécurité)'}</div>
+      <div class="text-xs text-gray-300">En attente : ${sc.pending||0} · En cours : ${sc.processing||0} · Confirmés : ${sc.confirmed||0} · À retenter : ${sc.retry||0} · À examiner : ${sc.needs_review||0}</div>
+      <div class="text-xs text-gray-500 mt-1">Les mouvements historiques ne sont pas renvoyés automatiquement. Un solde local ne prouve pas la confirmation Luxia.</div>
+    </div>`);
     parts.push(`<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
       ${kpiCard('DréaMiles disponibles',Number(s.available||0).toLocaleString(),`${s.members} détenteurs`,'cyan')}
       ${kpiCard('Total gagné (all-time)',Number(s.total_earned||0).toLocaleString(),'cumulé','yellow')}
@@ -4854,10 +5336,319 @@ window._renderReport=function(id,d,cfg){
     });
     parts.push(section('Membres par pays',tbl(['Pays','Total (%)','AMI','Partenaire','Client','Membre','Licences actives','Derni\u00e8re inscription'],tblRows,'Aucune donn\u00e9e g\u00e9ographique')));
   }
+
+  // ── Journal BV par Membre ─────────────────────────────────────────────
+  else if(id==='member-bv-journal'){
+    const pv=d.pivot||{};
+    const sm=d.summary||{};
+    const dl=d.downline||[];
+    const logs=d.bv_logs||[];
+    const sideLabel={'all':'Toute la downline','left':'Jambe Gauche','right':'Jambe Droite'}[d.side||'all']||d.side;
+
+    // En-tête membre pivot
+    parts.push(`<div class="bg-cyan-900/20 border border-cyan-500/30 rounded-xl p-4 mb-2 flex flex-wrap gap-4 items-center">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-full bg-cyan-800/50 flex items-center justify-center"><i class="fas fa-user-tie text-cyan-400"></i></div>
+        <div>
+          <div class="font-bold text-white">${pv.name||'—'}</div>
+          <div class="text-xs text-gray-400">${pv.unique_id||''} · ${pv.email||''}</div>
+        </div>
+      </div>
+      <div class="flex gap-4 flex-wrap ml-auto">
+        <div class="text-center"><div class="text-xs text-gray-500">BV Gauche total</div><div class="text-lg font-bold text-cyan-400">${fmtBV?fmtBV(pv.left_bv_total):pv.left_bv_total||0}</div></div>
+        <div class="text-center"><div class="text-xs text-gray-500">BV Droite total</div><div class="text-lg font-bold text-cyan-400">${fmtBV?fmtBV(pv.right_bv_total):pv.right_bv_total||0}</div></div>
+        <div class="text-center"><div class="text-xs text-gray-500">BV personnel</div><div class="text-lg font-bold text-yellow-400">${fmtBV?fmtBV(pv.personal_bv):pv.personal_bv||0}</div></div>
+      </div>
+    </div>`);
+
+    // KPIs
+    parts.push(`<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+      ${kpiCard('Membres downline',sm.total_downline||0,sideLabel,'cyan')}
+      ${kpiCard('Jambe Gauche',sm.left_count||0,'membres','blue')}
+      ${kpiCard('Jambe Droite',sm.right_count||0,'membres','purple')}
+      ${kpiCard('Transférés',sm.transferred_count||0,'membres déplacés dans l\'arbre','orange')}
+    </div>`);
+
+    // Tableau downline avec colonnes sélectionnables
+    const ALL_DL_COLS=[
+      {id:'name',label:'Membre',always:true},
+      {id:'side',label:'Jambe'},
+      {id:'depth',label:'Profondeur'},
+      {id:'status',label:'Statut'},
+      {id:'rank',label:'Rang'},
+      {id:'package',label:'Package'},
+      {id:'bv',label:'BV Apporté'},
+      {id:'logs',label:'Nbre logs'},
+      {id:'periods',label:'Périodes actives'},
+      {id:'since',label:'Membre depuis'},
+      {id:'transferred',label:'Transféré'},
+    ];
+    const colCheckboxes=ALL_DL_COLS.map(c=>
+      `<label class="flex items-center gap-1 text-xs text-gray-400 cursor-pointer whitespace-nowrap">
+        <input type="checkbox" class="rep-bvj-col" value="${c.id}" ${c.always||c.id==='side'||c.id==='bv'||c.id==='depth'||c.id==='status'||c.id==='package'||c.id==='since'?'checked':''} onchange="window._refreshBVJTable()" style="accent-color:#06b6d4">
+        ${c.label}
+      </label>`
+    ).join('');
+
+    parts.push(`<div class="bg-dark-800 rounded-xl border border-dark-600 overflow-hidden mb-4">
+      <div class="px-4 py-3 border-b border-dark-600 flex flex-wrap items-center gap-3">
+        <h4 class="font-semibold text-sm text-gray-300 mr-2">Colonnes affichées :</h4>
+        ${colCheckboxes}
+      </div>
+      <div id="bvj-table-wrap" class="p-4">
+        ${(function(){
+          const rows=dl.map(m=>{
+            const tfBadge=m.was_transferred?'<span class="inline-flex items-center gap-0.5 text-[10px] bg-orange-900/40 text-orange-400 px-1.5 py-0.5 rounded"><i class="fas fa-arrows-rotate text-[9px]"></i> Transféré</span>':'<span class="text-gray-600 text-xs">—</span>';
+            return `<tr data-transferred="${m.was_transferred?1:0}">
+              <td class="font-medium text-white text-sm" data-col="name">
+                <div>${m.name}</div>
+                <div class="text-[10px] text-gray-500">${m.unique_id||''}</div>
+              </td>
+              <td data-col="side"><span class="inline-block px-2 py-0.5 rounded text-xs font-medium ${m.side==='left'?'bg-blue-900/40 text-blue-400':'bg-purple-900/40 text-purple-400'}">${m.side==='left'?'Gauche':'Droite'}</span></td>
+              <td data-col="depth" class="text-gray-400 text-xs">${m.depth}</td>
+              <td data-col="status"><span class="text-xs px-1.5 py-0.5 rounded ${m.member_status==='active'?'bg-green-900/40 text-green-400':'bg-gray-700 text-gray-500'}">${m.member_status||'—'}</span></td>
+              <td data-col="rank" class="text-xs text-gray-300">${m.current_rank||'—'}</td>
+              <td data-col="package" class="text-xs text-gray-300">${m.package_name||'—'}</td>
+              <td data-col="bv"><span class="font-bold text-cyan-400">${m.bv_contributed||0}</span></td>
+              <td data-col="logs" class="text-gray-500 text-xs">${m.bv_logs_count||0}</td>
+              <td data-col="periods" class="text-[11px] text-gray-400">${m.bv_periods||'—'}</td>
+              <td data-col="since" class="text-xs text-gray-500">${m.member_since?fmtDate(m.member_since):'—'}</td>
+              <td data-col="transferred">${tfBadge}</td>
+            </tr>`;
+          });
+          return tbl(['Membre','Jambe','Prof.','Statut','Rang','Package','BV Apporté','Logs','Périodes','Depuis','Transféré'],rows,'Aucun membre dans la downline');
+        })()}
+      </div>
+    </div>`);
+
+    // Tableau logs BV détaillés
+    if(logs.length>0){
+      const logRows=logs.slice(0,200).map(l=>`<tr>
+        <td class="text-xs text-gray-500">${l.created_at?fmtDatetime(l.created_at):'—'}</td>
+        <td class="text-xs text-gray-300">${l.source_unique_id||'—'}</td>
+        <td class="text-sm text-white">${l.source_name||'—'}</td>
+        <td class="text-xs text-gray-400">${l.period||'—'}</td>
+        <td><span class="text-xs px-1.5 py-0.5 rounded bg-dark-600 text-gray-300">${l.bv_type||'—'}</span></td>
+        <td class="font-bold text-cyan-400">${l.bv_amount||0}</td>
+      </tr>`);
+      parts.push(section(`Détail des ${logs.length>200?'200 derniers logs (sur '+logs.length+')':logs.length+' logs BV'}`,
+        tbl(['Date','ID unique','Membre source','Période','Type','BV'],logRows,'Aucun log')));
+    } else {
+      parts.push(section('Logs BV','<div class="text-gray-600 text-sm text-center py-4">Aucun log BV pour cette période / sélection</div>'));
+    }
+  }
+
+  // ── Commissions par Membre ────────────────────────────────────────────
+  else if(id==='member-commissions'){
+    const mb=d.member||{};
+    const sm=d.summary||{};
+    const comms=d.commissions||[];
+    const byType=d.by_type||[];
+    const trend=d.period_trend||[];
+
+    // En-tête membre
+    parts.push(`<div class="bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-4 mb-2 flex flex-wrap gap-4 items-center">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-full bg-yellow-800/50 flex items-center justify-center"><i class="fas fa-user-tie text-yellow-400"></i></div>
+        <div>
+          <div class="font-bold text-white">${mb.name||'—'}</div>
+          <div class="text-xs text-gray-400">${mb.unique_id||''} · ${mb.email||''} · Rang : <span class="text-gold-400">${mb.current_rank||'—'}</span></div>
+        </div>
+      </div>
+      <div class="flex gap-4 flex-wrap ml-auto">
+        <div class="text-center"><div class="text-xs text-gray-500">Total commissions</div><div class="text-lg font-bold text-yellow-400">${fmt$?fmt$(sm.total_amount):sm.total_amount||0}</div></div>
+        <div class="text-center"><div class="text-xs text-gray-500">Payées</div><div class="text-lg font-bold text-green-400">${fmt$?fmt$(sm.total_paid):sm.total_paid||0}</div></div>
+        <div class="text-center"><div class="text-xs text-gray-500">En attente</div><div class="text-lg font-bold text-orange-400">${fmt$?fmt$(sm.total_pending):sm.total_pending||0}</div></div>
+      </div>
+    </div>`);
+
+    // KPIs
+    parts.push(`<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+      ${kpiCard('Nb commissions',sm.total_commissions||0,d.period_from?'période filtrée':'all-time','yellow')}
+      ${kpiCard('Montant total',fmt$?fmt$(sm.total_amount):sm.total_amount||0,'toutes commissions','green')}
+      ${kpiCard('Payées',fmt$?fmt$(sm.total_paid):sm.total_paid||0,'statut paid','teal')}
+      ${kpiCard('En attente',fmt$?fmt$(sm.total_pending):sm.total_pending||0,'statut pending','orange')}
+    </div>`);
+
+    // Répartition par type
+    if(byType.length){
+      const maxBT=Math.max(...byType.map(t=>t.total||0));
+      parts.push(section('Répartition par type de commission',
+        `<div class="space-y-2">${byType.map(t=>`<div class="flex items-center gap-3">
+          <div class="text-xs text-gray-300 w-40 truncate">${t.type}</div>
+          ${bar(t.total,maxBT,'yellow')}
+          <span class="text-yellow-400 font-bold text-sm w-20 text-right">${fmt$?fmt$(t.total):t.total}</span>
+          <span class="text-gray-500 text-xs">(${t.count})</span>
+        </div>`).join('')}</div>`
+      ));
+    }
+
+    // Tendance par période
+    if(trend.length>1){
+      parts.push(section('Évolution par période',
+        `<div class="overflow-x-auto"><div class="flex gap-2 items-end min-w-0 py-2">
+          ${(function(){const maxT=Math.max(...trend.map(t=>t.total||0));return trend.map(t=>{
+            const pct=maxT>0?Math.max(8,Math.round((t.total/maxT)*100)):8;
+            return `<div class="flex flex-col items-center gap-1 min-w-[50px]">
+              <div class="text-xs text-yellow-400 font-bold">${fmt$?fmt$(t.total):t.total}</div>
+              <div class="w-10 bg-yellow-400/50 rounded-t" style="height:${pct}px;min-height:8px"></div>
+              <div class="text-[10px] text-gray-500">${t.period}</div>
+            </div>`;
+          }).join('');}())}
+        </div></div>`
+      ));
+    }
+
+    // Tableau commissions avec sélection colonnes
+    const ALL_COMM_COLS=[
+      {id:'date',label:'Date',on:true},
+      {id:'type',label:'Type',on:true},
+      {id:'amount',label:'Montant',on:true},
+      {id:'period',label:'Période',on:true},
+      {id:'status',label:'Statut',on:true},
+      {id:'source',label:'Membre source',on:true},
+      {id:'rank',label:'Rang au moment',on:false},
+      {id:'paid_at',label:'Payée le',on:false},
+      {id:'description',label:'Description',on:false},
+      {id:'ref',label:'Réf. commande',on:false},
+    ];
+    const commColCkbx=ALL_COMM_COLS.map(c=>
+      `<label class="flex items-center gap-1 text-xs text-gray-400 cursor-pointer whitespace-nowrap">
+        <input type="checkbox" class="rep-comm-col" value="${c.id}" ${c.on?'checked':''} onchange="window._refreshCommTable()" style="accent-color:#eab308">
+        ${c.label}
+      </label>`
+    ).join('');
+
+    const commRows=comms.slice(0,500).map(c=>{
+      const statusBadge=c.status==='paid'
+        ?'<span class="text-xs bg-green-900/40 text-green-400 px-1.5 py-0.5 rounded">Payée</span>'
+        :'<span class="text-xs bg-orange-900/40 text-orange-400 px-1.5 py-0.5 rounded">En attente</span>';
+      return `<tr>
+        <td data-col="date" class="text-xs text-gray-400">${c.created_at?fmtDatetime(c.created_at):'—'}</td>
+        <td data-col="type"><span class="text-xs bg-dark-600 text-gray-300 px-1.5 py-0.5 rounded">${c.type||'—'}</span></td>
+        <td data-col="amount" class="font-bold text-yellow-400">${fmt$?fmt$(c.amount):c.amount||0}</td>
+        <td data-col="period" class="text-xs text-gray-400">${c.period||'—'}</td>
+        <td data-col="status">${statusBadge}</td>
+        <td data-col="source">
+          <div class="text-sm text-white">${c.source_name||'—'}</div>
+          <div class="text-[10px] text-gray-500">${c.source_unique_id||''}</div>
+        </td>
+        <td data-col="rank" class="text-xs text-gray-400">${c.rank_at_time||'—'}</td>
+        <td data-col="paid_at" class="text-xs text-gray-500">${c.paid_at?fmtDate(c.paid_at):'—'}</td>
+        <td data-col="description" class="text-xs text-gray-400 max-w-xs truncate">${c.description||'—'}</td>
+        <td data-col="ref" class="text-xs text-gray-600 font-mono">${c.reference_order_id||'—'}</td>
+      </tr>`;
+    });
+
+    parts.push(`<div class="bg-dark-800 rounded-xl border border-dark-600 overflow-hidden">
+      <div class="px-4 py-3 border-b border-dark-600 flex flex-wrap items-center gap-3">
+        <h4 class="font-semibold text-sm text-gray-300 mr-2">Colonnes affichées :</h4>
+        ${commColCkbx}
+      </div>
+      <div id="comm-table-wrap" class="p-4">
+        ${tbl(['Date','Type','Montant','Période','Statut','Membre source','Rang','Payée le','Description','Réf.'],commRows,'Aucune commission pour ce membre')}
+      </div>
+    </div>`);
+  }
 return`<div class="space-y-5">${parts.join('')}</div>`;
 };
 }
-const _pkgCache=new Map,_catCache=new Map;let _currentCatId=null;async function adminPackages(e){_currentCatId=null,e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const[t,n]=await Promise.all([apiAdmin("GET","/package-categories"),apiAdmin("GET","/packages/enriched")]),a=t.categories||[],s=n.packages||[];_pkgCache.clear(),_catCache.clear();for(const e of s)_pkgCache.set(e.id,e);for(const e of a)_catCache.set(e.id,e);const r={},i={};for(const e of s){const t=e.category_id||"_none";r[t]=(r[t]||0)+1,e.is_active&&(i[t]=(i[t]||0)+1)}const l=[{bg:"from-gold-600/25 to-gold-500/10",border:"border-gold-500/30",icon:"fas fa-crown",iconClr:"text-gold-400",badge:"bg-gold-500/20 text-gold-300"},{bg:"from-blue-600/25 to-blue-500/10",border:"border-blue-500/30",icon:"fas fa-graduation-cap",iconClr:"text-blue-400",badge:"bg-blue-500/20 text-blue-300"},{bg:"from-purple-600/25 to-purple-500/10",border:"border-purple-500/30",icon:"fas fa-gem",iconClr:"text-purple-400",badge:"bg-purple-500/20 text-purple-300"},{bg:"from-emerald-600/25 to-emerald-500/10",border:"border-emerald-500/30",icon:"fas fa-chart-line",iconClr:"text-emerald-400",badge:"bg-emerald-500/20 text-emerald-300"}],d=(e,t)=>{const n=l[t%l.length],a=r[e.id]||0,s=i[e.id]||0,d=e.icon||"",o=e.tag||"";return`\n      <div onclick="adminPackagesCategory('${e.id}')"\n        class="group relative bg-gradient-to-br ${n.bg} border ${n.border} rounded-2xl p-6 cursor-pointer\n               hover:scale-[1.02] hover:shadow-xl hover:shadow-black/30 transition-all duration-200 overflow-hidden">\n\n        \x3c!-- Fond décoratif --\x3e\n        <div class="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200\n                    bg-gradient-to-br from-white/[0.03] to-transparent pointer-events-none"></div>\n\n        \x3c!-- En-tête carte --\x3e\n        <div class="flex items-start justify-between mb-5">\n          <div class="flex items-center gap-3">\n            <div class="w-12 h-12 rounded-xl bg-dark-900/60 border ${n.border} flex items-center justify-center text-2xl shrink-0">\n              ${d||`<i class="${n.icon} ${n.iconClr}"></i>`}\n            </div>\n            <div>\n              <h3 class="font-bold text-white text-base leading-tight">${e.name}</h3>\n              ${o?`<span class="text-xs ${n.badge} px-2 py-0.5 rounded-full mt-1 inline-block">${o}</span>`:""}\n            </div>\n          </div>\n          \x3c!-- Bouton modifier catégorie (arrête la propagation) --\x3e\n          <div class="flex gap-1 opacity-0 group-hover:opacity-100 transition shrink-0">\n            <button onclick="event.stopPropagation();showEditCategoryModal('${e.id}','${encodeURIComponent(e.name)}','${encodeURIComponent(e.description||"")}','${encodeURIComponent(e.icon||"")}','${encodeURIComponent(e.tag||"")}')"\n            class="w-8 h-8 rounded-lg bg-dark-900/50 border border-dark-500 flex items-center justify-center\n                   text-gray-500 hover:text-white hover:border-gray-400 transition shrink-0" title="Modifier">\n              <i class="fas fa-cog text-xs"></i>\n            </button>\n            <button onclick="event.stopPropagation();deleteCategory('${e.id}','${encodeURIComponent(e.name)}')"\n              class="w-8 h-8 rounded-lg bg-red-900/40 border border-red-500/40 flex items-center justify-center\n                     text-red-400 hover:text-red-300 hover:bg-red-900/60 transition shrink-0" title="Supprimer">\n              <i class="fas fa-trash text-xs"></i>\n            </button>\n          </div>\n        </div>\n\n        \x3c!-- Description --\x3e\n        ${e.description?`<p class="text-xs text-gray-400 mb-4 line-clamp-2">${e.description}</p>`:""}\n\n        \x3c!-- Stats --\x3e\n        <div class="flex items-center gap-4 mb-5">\n          <div class="text-center">\n            <div class="text-2xl font-bold text-white">${a}</div>\n            <div class="text-xs text-gray-500">package${1!==a?"s":""}</div>\n          </div>\n          <div class="w-px h-8 bg-dark-600"></div>\n          <div class="text-center">\n            <div class="text-2xl font-bold text-green-400">${s}</div>\n            <div class="text-xs text-gray-500">actif${1!==s?"s":""}</div>\n          </div>\n          ${a>s?`\n          <div class="text-center">\n            <div class="text-2xl font-bold text-red-400">${a-s}</div>\n            <div class="text-xs text-gray-500">inactif${a-s!==1?"s":""}</div>\n          </div>`:""}\n        </div>\n\n        \x3c!-- CTA --\x3e\n        <div class="flex items-center justify-between">\n          <span class="text-xs text-gray-500 group-hover:text-gray-400 transition">\n            Cliquer pour gérer les packages\n          </span>\n          <div class="flex items-center gap-1.5 text-xs font-medium ${n.iconClr}">\n            Voir <i class="fas fa-arrow-right text-xs group-hover:translate-x-1 transition-transform"></i>\n          </div>\n        </div>\n      </div>`};e.innerHTML=`\n    <div class="space-y-6">\n\n      \x3c!-- Barre d'actions --\x3e\n      <div class="flex items-center justify-between flex-wrap gap-3">\n        <div>\n          <h2 class="text-lg font-bold text-white">Catalogue de packages</h2>\n          <p class="text-sm text-gray-400 mt-0.5">Cliquez sur une catégorie pour gérer ses packages.</p>\n        </div>\n        <div class="flex gap-3">\n          <button onclick="showAddCategoryModal()"\n            class="bg-dark-700 text-gray-300 border border-dark-500 font-medium px-4 py-2.5 rounded-xl text-sm hover:bg-dark-600 transition">\n            <i class="fas fa-folder-plus mr-2"></i>Nouvelle catégorie\n          </button>\n          <button onclick="showAdminPage('payment-gateway')"\n            class="bg-gold-500/20 text-gold-400 border border-gold-500/30 px-4 py-2.5 rounded-xl text-sm hover:bg-gold-500/30 transition">\n            <i class="fas fa-credit-card mr-2"></i>Passerelles de paiement\n          </button>\n        </div>\n      </div>\n\n      \x3c!-- Grille des catégories --\x3e\n      ${a.length>0?`\n      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">\n        ${a.map((e,t)=>d(e,t)).join("")}\n      </div>`:'\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 p-14 text-center">\n        <i class="fas fa-layer-group text-gray-600 text-5xl mb-4"></i>\n        <p class="text-gray-400 font-semibold text-lg">Aucune catégorie configurée</p>\n        <p class="text-gray-500 text-sm mt-2 mb-6">Créez d\'abord une catégorie (ex : SYNEX, Club, Luxia, EZRA)<br>puis ajoutez vos packages à l\'intérieur.</p>\n        <button onclick="showAddCategoryModal()"\n          class="bg-gold-500 text-dark-900 font-bold px-6 py-3 rounded-xl text-sm hover:bg-gold-400 transition">\n          <i class="fas fa-plus mr-2"></i>Créer la première catégorie\n        </button>\n      </div>'}\n\n    </div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="text-red-400 p-4">Erreur : ${t.error||t.message}</p>`}}}async function adminPackagesCategory(e){_currentCatId=e;const t=document.getElementById("admin-page-content");if(t){t.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const[n,a]=await Promise.all([apiAdmin("GET","/package-categories"),apiAdmin("GET","/packages/enriched")]),s=n.categories||[],r=a.packages||[];_pkgCache.clear(),_catCache.clear();for(const e of r)_pkgCache.set(e.id,e);for(const e of s)_catCache.set(e.id,e);const i=_catCache.get(e)||{name:"—",id:e},l=r.filter(t=>t.category_id===e).sort((e,t)=>(e.display_order||0)-(t.display_order||0)),d=e=>{const t="subscription"===e.payment_mode,n=t?`<span class="text-gold-400 font-bold">${e.currency||"USD"} ${Number(e.price_usd).toLocaleString("en-US")}<span class="text-xs text-gray-400 font-normal">/mois</span></span>`:`<span class="text-gold-400 font-bold">${e.currency||"USD"} ${Number(e.price_usd).toLocaleString("en-US")}</span>`,a=t?`<span class="text-blue-300">${fmtBV(e.bv_per_payment||e.bv_value)}/mois</span>`:`<span class="text-blue-300 font-medium">${fmtBV(e.bv_value)}</span>`,s=e.dreamiles_per_payment>0?`<span class="text-yellow-400 text-xs">${Number(e.dreamiles_per_payment).toLocaleString()} DRM</span>`:'<span class="text-gray-600 text-xs">—</span>';return`\n      <tr>\n        <td>\n          <div class="font-medium text-white">${e.name}</div>\n          <div class="text-xs text-gray-500 font-mono">${e.slug}</div>\n          ${t?'<span class="text-xs bg-purple-500/20 text-purple-300 px-1.5 py-0.5 rounded-full">Abonnement</span>':'<span class="text-xs bg-gold-500/10 text-gold-500 px-1.5 py-0.5 rounded-full">Unique</span>'}\n        </td>\n        <td>${n}</td>\n        <td>${a}</td>\n        <td>${s}</td>\n        <td class="text-xs text-gray-400 max-w-xs truncate">${e.description||"—"}</td>\n        <td>\n          <span class="${e.is_active?"bg-green-500/20 text-green-400":"bg-red-500/20 text-red-400"} text-xs px-2 py-0.5 rounded-full">\n            ${e.is_active?"Actif":"Inactif"}\n          </span>\n        </td>\n        <td>\n          <div class="flex gap-2">\n            <button onclick="showEditPackageModal('${e.id}')"\n              class="text-xs bg-blue-600 text-white border border-blue-400/60 px-3 py-1.5 rounded-lg hover:bg-blue-500 transition">\n              <i class="fas fa-edit mr-1"></i>Modifier\n            </button>\n            <button onclick="togglePackageStatus('${e.id}', ${e.is_active})"\n              class="text-xs ${e.is_active?"bg-orange-600/20 text-orange-400 border-orange-500/30":"bg-green-600/20 text-green-400 border-green-500/30"} border px-3 py-1.5 rounded-lg hover:opacity-80 transition">\n              <i class="fas ${e.is_active?"fa-eye-slash":"fa-eye"} mr-1"></i>${e.is_active?"D\u00e9sactiver":"Activer"}\n            </button>\n            <button onclick="deletePackagePermanently('${e.id}')"\n              class="text-xs bg-red-900/30 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg hover:bg-red-900/50 transition" title="Supprimer définitivement">\n              <i class="fas fa-trash mr-1"></i>Supprimer\n            </button>\n          </div>\n        </td>\n      </tr>`};t.innerHTML=`\n    <div class="space-y-5">\n\n      \x3c!-- Fil d'Ariane + actions --\x3e\n      <div class="flex items-center justify-between flex-wrap gap-3">\n        <div class="flex items-center gap-3">\n          <button onclick="showAdminPage('packages')"\n            class="flex items-center gap-2 text-gray-400 hover:text-white transition text-sm group">\n            <div class="w-8 h-8 rounded-lg bg-dark-700 border border-dark-500 flex items-center justify-center\n                        group-hover:bg-dark-600 transition">\n              <i class="fas fa-arrow-left text-xs"></i>\n            </div>\n            Catégories\n          </button>\n          <i class="fas fa-chevron-right text-gray-600 text-xs"></i>\n          <span class="font-bold text-white">${i.name}</span>\n          <span class="text-xs bg-dark-700 text-gray-400 border border-dark-600 px-2.5 py-1 rounded-full">\n            ${l.length} package${1!==l.length?"s":""}\n          </span>\n        </div>\n        <div class="flex gap-2">\n          <button onclick="showEditCategoryModal('${i.id}','${encodeURIComponent(i.name)}','${encodeURIComponent(i.description||"")}','${encodeURIComponent(i.icon||"")}','${encodeURIComponent(i.tag||"")}')"\n            class="text-xs bg-dark-700 text-gray-400 border border-dark-500 px-3 py-2 rounded-xl hover:bg-dark-600 transition">\n            <i class="fas fa-cog mr-1.5"></i>Modifier la catégorie\n          </button>\n          <button onclick="deleteCategory('${i.id}','${encodeURIComponent(i.name)}')"\n            class="text-xs bg-red-900/30 text-red-400 border border-red-500/30 px-3 py-2 rounded-xl hover:bg-red-900/50 transition">\n            <i class="fas fa-trash mr-1.5"></i>Supprimer la catégorie\n          </button>\n          <button onclick="showAddPackageModal('${i.id}','${encodeURIComponent(i.name)}')"\n            class="text-xs bg-gold-500 text-dark-900 font-bold px-4 py-2 rounded-xl hover:bg-gold-400 transition">\n            <i class="fas fa-plus mr-1.5"></i>Ajouter un package\n          </button>\n        </div>\n      </div>\n\n      \x3c!-- Description catégorie (si présente) --\x3e\n      ${i.description?`\n      <div class="bg-dark-800/60 border border-dark-600 rounded-xl px-5 py-3 flex items-center gap-3">\n        <span class="text-2xl">${i.icon && i.icon.startsWith("fa-") ? "<i class=\"fas "+i.icon+"\"></i>" : (i.icon||"")}</span>\n        <div>\n          <p class="text-sm text-gray-300">${i.description}</p>\n          ${i.tag?`<span class="text-xs text-gold-400">${i.tag}</span>`:""}\n        </div>\n      </div>`:""}\n\n      \x3c!-- Tableau des packages --\x3e\n      ${l.length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">\n        <table class="data-table">\n          <thead><tr>\n            <th>Package</th><th>Prix</th><th>BV</th><th>Dreamiles</th><th>Description</th><th>Statut</th><th>Actions</th>\n          </tr></thead>\n          <tbody>${l.map(d).join("")}</tbody>\n        </table>\n      </div>`:`\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 p-14 text-center">\n        <i class="fas fa-box-open text-gray-600 text-5xl mb-4"></i>\n        <p class="text-gray-400 font-semibold">Aucun package dans cette catégorie</p>\n        <p class="text-gray-500 text-sm mt-2 mb-6">Ajoutez le premier package pour ${i.name}.</p>\n        <button onclick="showAddPackageModal('${i.id}','${encodeURIComponent(i.name)}')"\n          class="bg-gold-500 text-dark-900 font-bold px-6 py-3 rounded-xl text-sm hover:bg-gold-400 transition">\n          <i class="fas fa-plus mr-2"></i>Ajouter le premier package\n        </button>\n      </div>`}\n\n    </div>`}catch(e){if(!e._accessDenied){t.innerHTML=`<p class="text-red-400 p-4">Erreur : ${e.error||e.message}</p>`}}}}async function deleteCategory(catId, catNameEncoded){const catName=decodeURIComponent(catNameEncoded);if(!confirm('Supprimer la catégorie "'+catName+'" ?\n\nCette action est irréversible.\nSupprimez d\'abord tous les packages de cette catégorie.'))return;try{await apiAdmin("DELETE",`/package-categories/${catId}`);showToast(`Catégorie "${catName}" supprimée`,"success");showAdminPage("packages");}catch(err){showToast(err.error||"Erreur lors de la suppression","error");}}function showAddCategoryModal(){showModal('\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Nouvelle categorie</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <div>\n      <label class="form-label">Nom de la categorie *</label>\n      <input id="cat-name" class="form-input" placeholder="Ex: Synex, Ezra, Luxia...">\n    </div>\n    <div>\n      <label class="form-label">Icone (emoji)</label>\n      <input id="cat-icon" class="form-input" placeholder="">\n      <p class="text-xs text-gray-500 mt-1">Affichée sur la carte categorie côté membre.</p>\n    </div>\n    <div>\n      <label class="form-label">Description visible par les membres</label>\n      <input id="cat-desc" class="form-input" placeholder="Ex: Packages d\'investissement et de developpement reseau.">\n    </div>\n    <div>\n      <label class="form-label">Badge / Type de paiement</label>\n      <input id="cat-tag" class="form-input" placeholder="Ex: Paiement unique, Abonnement mensuel">\n      <p class="text-xs text-gray-500 mt-1">Badge affiché sur la carte (ex : Paiement unique / Abonnement mensuel).</p>\n    </div>\n    <div class="flex gap-3 pt-2">\n      <button onclick="closeModal()" class="flex-1 py-3 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm">Annuler</button>\n      <button onclick="createCategory()" class="flex-1 py-3 bg-gold-500 text-dark-900 font-bold rounded-xl hover:bg-gold-400 transition text-sm">\n        <i class="fas fa-plus mr-2"></i>Creer\n      </button>\n    </div>\n  </div>')}function showEditCategoryModal(e,t,n,a,s){const r=decodeURIComponent(t),i=decodeURIComponent(n||"");showModal(`\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Modifier la categorie</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <div>\n      <label class="form-label">Nom *</label>\n      <input id="ecat-name" class="form-input" value="${r}">\n    </div>\n    <div>\n      <label class="form-label">Icone (emoji)</label>\n      <input id="ecat-icon" class="form-input" value="${decodeURIComponent(a||"")}" placeholder="">\n    </div>\n    <div>\n      <label class="form-label">Description visible membres</label>\n      <input id="ecat-desc" class="form-input" value="${i}" placeholder="Description affichee sur la carte categorie...">\n    </div>\n    <div>\n      <label class="form-label">Badge / Type de paiement</label>\n      <input id="ecat-tag" class="form-input" value="${decodeURIComponent(s||"")}" placeholder="Ex: Paiement unique, Abonnement mensuel">\n    </div>\n    <div class="flex gap-3 pt-2">\n      <button onclick="closeModal()" class="flex-1 py-3 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm">Annuler</button>\n      <button onclick="updateCategory('${e}')" class="flex-1 py-3 bg-gold-500 text-dark-900 font-bold rounded-xl hover:bg-gold-400 transition text-sm">\n        <i class="fas fa-save mr-2"></i>Sauvegarder\n      </button>\n    </div>\n  </div>`)}async function createCategory(){const e=document.getElementById("cat-name").value.trim(),t=document.getElementById("cat-desc").value.trim(),n=document.getElementById("cat-icon")?.value.trim()||null,a=document.getElementById("cat-tag")?.value.trim()||null;if(e)try{await apiAdmin("POST","/package-categories",{name:e,description:t||null,icon:n,tag:a}),closeModal(),showToast(`Catégorie "${e}" créée`),showAdminPage("packages")}catch(e){showToast(e.error||"Erreur","error")}else showToast("Le nom est obligatoire","error")}async function updateCategory(e){const t=document.getElementById("ecat-name").value.trim(),n=document.getElementById("ecat-desc").value.trim(),a=document.getElementById("ecat-icon")?.value.trim()||null,s=document.getElementById("ecat-tag")?.value.trim()||null;if(t)try{await apiAdmin("PUT",`/package-categories/${e}`,{name:t,description:n||null,icon:a,tag:s}),closeModal(),showToast("Catégorie mise à jour"),_currentCatId===e?adminPackagesCategory(e):showAdminPage("packages")}catch(e){showToast(e.error||"Erreur","error")}else showToast("Le nom est obligatoire","error")}function toggleDreamilesField(e){const t=document.getElementById(`${e}-payment-mode`)?.value||"one_time",n=document.getElementById(`${e}-bv-monthly-wrap`),a=document.getElementById(`${e}-dreamiles-wrap`),pm=document.getElementById(`${e}-price-monthly-wrap`);const isSub="subscription"===t;n&&(n.style.opacity=isSub?"1":"0.4");a&&(a.style.opacity="1");if(pm){pm.style.display=isSub?"":"none"}}
+
+// ── Gestion colonnes tableau Journal BV ───────────────────────────────
+window._refreshBVJTable=function(){
+  const checked=new Set(Array.from(document.querySelectorAll('.rep-bvj-col:checked')).map(c=>c.value));
+  const COL_ORDER=['name','side','depth','status','rank','package','bv','logs','periods','since','transferred'];
+  const wrap=document.getElementById('bvj-table-wrap');
+  if(!wrap)return;
+  // Masquer/afficher les colonnes par index (th utilise nth-child)
+  COL_ORDER.forEach(function(col,i){
+    const idx=i+1;
+    wrap.querySelectorAll('thead tr th:nth-child('+idx+'), tbody tr td:nth-child('+idx+')').forEach(function(el){
+      el.style.display=checked.has(col)?'':'none';
+    });
+  });
+};
+// ── Gestion colonnes tableau Commissions ──────────────────────────────
+window._refreshCommTable=function(){
+  const checked=new Set(Array.from(document.querySelectorAll('.rep-comm-col:checked')).map(c=>c.value));
+  const COL_ORDER=['date','type','amount','period','status','source','rank','paid_at','description','ref'];
+  const wrap=document.getElementById('comm-table-wrap');
+  if(!wrap)return;
+  COL_ORDER.forEach(function(col,i){
+    const idx=i+1;
+    wrap.querySelectorAll('thead tr th:nth-child('+idx+'), tbody tr td:nth-child('+idx+')').forEach(function(el){
+      el.style.display=checked.has(col)?'':'none';
+    });
+  });
+  // Appliquer l'état initial après rendu
+};
+// Appliquer l'état des colonnes après chaque rendu
+const _origRenderReport=window._renderReport;
+window._renderReport=function(id,d,cfg){
+  const html=_origRenderReport(id,d,cfg);
+  setTimeout(function(){
+    if(id==='member-bv-journal')window._refreshBVJTable();
+    if(id==='member-commissions')window._refreshCommTable();
+  },50);
+  return html;
+};
+async function showDreamilesAcquisitionSettings() {
+  try {
+    const data = await apiAdmin('GET', '/dreamiles/acquisition');
+    showModal('<section class="p-6 space-y-4"><h3 class="text-lg font-bold">DreamMiles — nouveaux membres</h3><button type="button" class="btn-primary" onclick="closeModal();showAdminPage(\'dreamiles-store\')"><i class="fas fa-store mr-2"></i>Configurer les achats en DreamMiles</button><p id="dm-acquisition-summary" class="text-sm text-gray-400"></p><form id="dm-acquisition-form" class="space-y-3"><label class="block">Package<select id="dm-acquisition-package" class="form-input w-full"></select></label><label class="block">DreamMiles par dollar<input id="dm-acquisition-rate" type="number" min="0" max="1000" step="0.001" required class="form-input w-full"></label><label class="block">Application à partir de (heure locale)<input id="dm-acquisition-date" type="datetime-local" required class="form-input w-full"></label><label class="block">Motif<input id="dm-acquisition-reason" minlength="5" maxlength="500" required class="form-input w-full"></label><button type="submit" class="btn-primary">Programmer le nouveau taux</button><p id="dm-acquisition-message" class="text-sm"></p></form><p class="text-xs text-gray-400">Aucun changement rétroactif. Calcul exact en centièmes ; arrondi au centième le plus proche si nécessaire. Les anciens membres gardent leurs règles.</p><h4 class="font-semibold">Historique des taux</h4><div id="dm-acquisition-history" class="max-h-64 overflow-auto text-sm"></div></section>');
+    document.getElementById('dm-acquisition-summary').textContent = 'Inscrits à partir du ' + data.policy.cohort_started_at + ' — ' + (data.stock.balance_minor / 100).toLocaleString('fr-FR', {minimumFractionDigits:2,maximumFractionDigits:2}) + ' DM acquis dans ce programme.';
+    const select = document.getElementById('dm-acquisition-package'), seen = new Set();
+    for (const r of data.rates) {
+      if (!seen.has(r.package_id)) {
+        seen.add(r.package_id); const o = document.createElement('option'); o.value = r.package_id; o.textContent = r.package_name; select.appendChild(o);
+      }
+      const line = document.createElement('p'); line.className = 'py-1 border-b border-dark-600';
+      line.textContent = r.package_name + ' : ' + (r.rate_milli / 1000) + ' DM/$ — ' + r.effective_at + ' — ' + r.reason;
+      document.getElementById('dm-acquisition-history').appendChild(line);
+    }
+    const fillRate = () => {
+      const rate = data.rates.find(r => r.package_id === select.value && Date.parse(r.effective_at) <= Date.now());
+      document.getElementById('dm-acquisition-rate').value = rate ? rate.rate_milli / 1000 : '';
+    };
+    select.onchange = fillRate; fillRate();
+    const future = new Date(Date.now() + 5 * 60000);
+    document.getElementById('dm-acquisition-date').value = new Date(future.getTime() - future.getTimezoneOffset() * 60000).toISOString().slice(0,16);
+    document.getElementById('dm-acquisition-form').onsubmit = async event => {
+      event.preventDefault(); const button = event.currentTarget.querySelector('button'); button.disabled = true;
+      try {
+        await apiAdmin('POST', '/dreamiles/acquisition/rates', {package_id:select.value, dreamiles_per_usd:document.getElementById('dm-acquisition-rate').value,
+          effective_at:new Date(document.getElementById('dm-acquisition-date').value).toISOString(), reason:document.getElementById('dm-acquisition-reason').value});
+        showToast('Nouveau taux programmé, historique conservé'); await showDreamilesAcquisitionSettings();
+      } catch (error) { document.getElementById('dm-acquisition-message').textContent = error.error || error.message || 'Enregistrement impossible'; button.disabled = false; }
+    };
+  } catch (error) { showToast(error.error || 'Configuration DreamMiles indisponible', 'error'); }
+}
+async function adminDreamilesStorePage(container){
+  container.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';
+  try{
+    const data=await apiAdmin('GET','/dreamiles/store');
+    const rows=(data.items||[]).map((item,index)=>{
+      const rate=Number(item.offer?.rate_per_usd||item.default_rate_per_usd||10);
+      const cost=Math.max(0,Number(item.reference_price||0)*rate).toFixed(2);
+      const checked=item.offer?.enabled?'checked':'';
+      return `<tr class="border-b border-dark-600" data-store-index="${index}"><td class="py-2 pr-2"><label class="relative inline-flex items-center cursor-pointer"><input type="checkbox" class="sr-only peer dm-store-enabled" ${checked}><span class="w-10 h-5 bg-gray-600 peer-focus:outline-none rounded-full peer peer-checked:bg-yellow-500 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></span></label></td><td class="py-2 pr-3 text-sm text-white">${item.title}<div class="text-xs text-gray-500">${item.target_type==='license'?'Licence Finstrategia':item.target_id} · ${Number(item.reference_price||0).toLocaleString('fr-FR')} USD</div></td><td class="py-2 pr-3"><input class="form-input dm-store-rate w-24" type="number" min="0.001" step="0.001" value="${rate}"><div class="text-[10px] text-gray-500 mt-1">DM pour 1 USD</div></td><td class="py-2 text-yellow-400 font-semibold"><span class="dm-store-cost" data-reference-price="${Number(item.reference_price||0)}">${Number(cost).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})}</span> <span class="text-xs">DM</span></td></tr>`;
+    }).join('');
+    const purchaseRows=(data.purchases||[]).map(p=>`<tr class="border-b border-dark-600 text-sm"><td class="py-2 pr-2">${p.unique_id||''}<div class="text-xs text-gray-500">${p.first_name||''} ${p.last_name||''}</div></td><td class="py-2 pr-2">${p.title}</td><td class="py-2 pr-2 text-yellow-400">${Number(p.cost||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} DM</td><td class="py-2 pr-2">${p.status}</td><td class="py-2">${p.status==='needs_review'?`<button class="text-xs btn-primary" onclick="retryDreamilesStorePurchase('${p.id}')">Retraiter</button>`:''}</td></tr>`).join('');
+    container.innerHTML=`<section class="space-y-6 max-w-6xl"><div><h2 class="text-xl font-bold">Boutique DreamMiles</h2><p class="text-sm text-gray-400 mt-1">Seuls les produits actuellement actifs et vendus aux membres sont listés. Pour chaque produit, choisissez s’il est achetable en DreamMiles et définissez son propre taux : 1 USD = X DM.</p><form id="dm-store-form" class="space-y-4"><div class="max-h-[55vh] overflow-auto"><table class="w-full"><thead><tr class="text-xs text-gray-400 text-left"><th>Activé</th><th>Produit vendu</th><th>Taux propre</th><th>Coût calculé</th></tr></thead><tbody>${rows}</tbody></table></div><button class="btn-primary" type="submit">Enregistrer la boutique</button><p id="dm-store-message" class="text-sm"></p></form><div><h4 class="font-semibold mb-2">Derniers achats DreamMiles</h4><div class="max-h-56 overflow-auto"><table class="w-full"><thead><tr class="text-xs text-gray-400 text-left"><th>Membre</th><th>Produit</th><th>Coût</th><th>Statut</th><th></th></tr></thead><tbody>${purchaseRows||'<tr><td colspan="5" class="py-3 text-gray-500">Aucun achat</td></tr>'}</tbody></table></div></div></section>`;
+    container.querySelectorAll('[data-store-index]').forEach(row=>{const input=row.querySelector('.dm-store-rate'),cell=row.querySelector('.dm-store-cost');input.addEventListener('input',()=>{const value=Number(cell.dataset.referencePrice||0)*Number(input.value||0);cell.textContent=value.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});});});
+    container.querySelector('#dm-store-form').onsubmit=async event=>{
+      event.preventDefault();const button=event.currentTarget.querySelector('button[type=submit]');button.disabled=true;
+      try{
+        const offers=[...container.querySelectorAll('[data-store-index]')].map(row=>{const item=data.items[Number(row.dataset.storeIndex)];return {target_type:item.target_type,target_id:item.target_id,title:item.title,rate_per_usd:row.querySelector('.dm-store-rate').value,enabled:row.querySelector('.dm-store-enabled').checked};});
+        await apiAdmin('PUT','/dreamiles/store',{offers});
+        showToast('Boutique DreamMiles enregistrée');await adminDreamilesStorePage(container);
+      }catch(error){container.querySelector('#dm-store-message').textContent=error.error||error.message||'Enregistrement impossible';button.disabled=false;}
+    };
+  }catch(error){container.innerHTML='<p class="text-red-400">'+(error.error||'Boutique DreamMiles indisponible')+'</p>';}
+}
+function showDreamilesStoreSettings(){return showAdminPage('dreamiles-store')}
+async function retryDreamilesStorePurchase(id){try{await apiAdmin('POST','/dreamiles/store/purchases/'+encodeURIComponent(id)+'/retry',{});showToast('Activation retraitée');await showAdminPage('dreamiles-store');}catch(error){showToast(error.error||'Retraitement impossible','error');}}
+const _pkgCache=new Map,_catCache=new Map;let _currentCatId=null;async function adminPackages(e){_currentCatId=null,e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const[t,n]=await Promise.all([apiAdmin("GET","/package-categories"),apiAdmin("GET","/packages/enriched")]),a=t.categories||[],s=n.packages||[];_pkgCache.clear(),_catCache.clear();for(const e of s)_pkgCache.set(e.id,e);for(const e of a)_catCache.set(e.id,e);const r={},i={};for(const e of s){const t=e.category_id||"_none";r[t]=(r[t]||0)+1,e.is_active&&(i[t]=(i[t]||0)+1)}const l=[{bg:"from-gold-600/25 to-gold-500/10",border:"border-gold-500/30",icon:"fas fa-crown",iconClr:"text-gold-400",badge:"bg-gold-500/20 text-gold-300"},{bg:"from-blue-600/25 to-blue-500/10",border:"border-blue-500/30",icon:"fas fa-graduation-cap",iconClr:"text-blue-400",badge:"bg-blue-500/20 text-blue-300"},{bg:"from-purple-600/25 to-purple-500/10",border:"border-purple-500/30",icon:"fas fa-gem",iconClr:"text-purple-400",badge:"bg-purple-500/20 text-purple-300"},{bg:"from-emerald-600/25 to-emerald-500/10",border:"border-emerald-500/30",icon:"fas fa-chart-line",iconClr:"text-emerald-400",badge:"bg-emerald-500/20 text-emerald-300"}],d=(e,t)=>{const n=l[t%l.length],a=r[e.id]||0,s=i[e.id]||0,d=e.icon||"",o=e.tag||"";return`\n      <div onclick="adminPackagesCategory('${e.id}')"\n        class="group relative bg-gradient-to-br ${n.bg} border ${n.border} rounded-2xl p-6 cursor-pointer\n               hover:scale-[1.02] hover:shadow-xl hover:shadow-black/30 transition-all duration-200 overflow-hidden">\n\n        \x3c!-- Fond décoratif --\x3e\n        <div class="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200\n                    bg-gradient-to-br from-white/[0.03] to-transparent pointer-events-none"></div>\n\n        \x3c!-- En-tête carte --\x3e\n        <div class="flex items-start justify-between mb-5">\n          <div class="flex items-center gap-3">\n            <div class="w-12 h-12 rounded-xl bg-dark-900/60 border ${n.border} flex items-center justify-center text-2xl shrink-0">\n              ${d||`<i class="${n.icon} ${n.iconClr}"></i>`}\n            </div>\n            <div>\n              <h3 class="font-bold text-white text-base leading-tight">${e.name}</h3>\n              ${o?`<span class="text-xs ${n.badge} px-2 py-0.5 rounded-full mt-1 inline-block">${o}</span>`:""}\n            </div>\n          </div>\n          \x3c!-- Bouton modifier catégorie (arrête la propagation) --\x3e\n          <div class="flex gap-1 opacity-0 group-hover:opacity-100 transition shrink-0">\n            <button onclick="event.stopPropagation();showEditCategoryModal('${e.id}','${encodeURIComponent(e.name)}','${encodeURIComponent(e.description||"")}','${encodeURIComponent(e.icon||"")}','${encodeURIComponent(e.tag||"")}')"\n            class="w-8 h-8 rounded-lg bg-dark-900/50 border border-dark-500 flex items-center justify-center\n                   text-gray-500 hover:text-white hover:border-gray-400 transition shrink-0" title="Modifier">\n              <i class="fas fa-cog text-xs"></i>\n            </button>\n            <button onclick="event.stopPropagation();deleteCategory('${e.id}','${encodeURIComponent(e.name)}')"\n              class="w-8 h-8 rounded-lg bg-red-900/40 border border-red-500/40 flex items-center justify-center\n                     text-red-400 hover:text-red-300 hover:bg-red-900/60 transition shrink-0" title="Supprimer">\n              <i class="fas fa-trash text-xs"></i>\n            </button>\n          </div>\n        </div>\n\n        \x3c!-- Description --\x3e\n        ${e.description?`<p class="text-xs text-gray-400 mb-4 line-clamp-2">${e.description}</p>`:""}\n\n        \x3c!-- Stats --\x3e\n        <div class="flex items-center gap-4 mb-5">\n          <div class="text-center">\n            <div class="text-2xl font-bold text-white">${a}</div>\n            <div class="text-xs text-gray-500">package${1!==a?"s":""}</div>\n          </div>\n          <div class="w-px h-8 bg-dark-600"></div>\n          <div class="text-center">\n            <div class="text-2xl font-bold text-green-400">${s}</div>\n            <div class="text-xs text-gray-500">actif${1!==s?"s":""}</div>\n          </div>\n          ${a>s?`\n          <div class="text-center">\n            <div class="text-2xl font-bold text-red-400">${a-s}</div>\n            <div class="text-xs text-gray-500">inactif${a-s!==1?"s":""}</div>\n          </div>`:""}\n        </div>\n\n        \x3c!-- CTA --\x3e\n        <div class="flex items-center justify-between">\n          <span class="text-xs text-gray-500 group-hover:text-gray-400 transition">\n            Cliquer pour gérer les packages\n          </span>\n          <div class="flex items-center gap-1.5 text-xs font-medium ${n.iconClr}">\n            Voir <i class="fas fa-arrow-right text-xs group-hover:translate-x-1 transition-transform"></i>\n          </div>\n        </div>\n      </div>`};e.innerHTML=`\n    <div class="space-y-6">\n\n      \x3c!-- Barre d'actions --\x3e\n      <div class="flex items-center justify-between flex-wrap gap-3">\n        <div>\n          <h2 class="text-lg font-bold text-white">Catalogue de packages</h2>\n          <p class="text-sm text-gray-400 mt-0.5">Cliquez sur une catégorie pour gérer ses packages.</p>\n        </div>\n        <div class="flex gap-3 flex-wrap">\n          <button onclick="showAdminPackageGrant()" class="bg-gold-500 text-dark-900 font-bold px-4 py-2.5 rounded-xl text-sm"><i class="fas fa-user-plus mr-2"></i>Attribuer à un membre</button>\n          <button onclick="showAdminPackageGrantHistory()" class="bg-dark-700 text-gray-300 border border-dark-500 px-4 py-2.5 rounded-xl text-sm"><i class="fas fa-history mr-2"></i>Historique des attributions</button>\n          <button onclick="showAddCategoryModal()"\n            class="bg-dark-700 text-gray-300 border border-dark-500 font-medium px-4 py-2.5 rounded-xl text-sm hover:bg-dark-600 transition">\n            <i class="fas fa-folder-plus mr-2"></i>Nouvelle catégorie\n          </button>\n          <button onclick="showAdminPage('payment-gateway')"\n            class="bg-gold-500/20 text-gold-400 border border-gold-500/30 px-4 py-2.5 rounded-xl text-sm hover:bg-gold-500/30 transition">\n            <i class="fas fa-credit-card mr-2"></i>Passerelles de paiement\n          </button>\n        </div>\n      </div>\n\n      \x3c!-- Grille des catégories --\x3e\n      ${a.length>0?`\n      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">\n        ${a.map((e,t)=>d(e,t)).join("")}\n      </div>`:'\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 p-14 text-center">\n        <i class="fas fa-layer-group text-gray-600 text-5xl mb-4"></i>\n        <p class="text-gray-400 font-semibold text-lg">Aucune catégorie configurée</p>\n        <p class="text-gray-500 text-sm mt-2 mb-6">Créez d\'abord une catégorie (ex : SYNEX, Club, Luxia, EZRA)<br>puis ajoutez vos packages à l\'intérieur.</p>\n        <button onclick="showAddCategoryModal()"\n          class="bg-gold-500 text-dark-900 font-bold px-6 py-3 rounded-xl text-sm hover:bg-gold-400 transition">\n          <i class="fas fa-plus mr-2"></i>Créer la première catégorie\n        </button>\n      </div>'}\n\n    </div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="text-red-400 p-4">Erreur : ${t.error||t.message}</p>`}}}async function adminPackagesCategory(e){_currentCatId=e;const t=document.getElementById("admin-page-content");if(t){t.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const[n,a]=await Promise.all([apiAdmin("GET","/package-categories"),apiAdmin("GET","/packages/enriched")]),s=n.categories||[],r=a.packages||[];_pkgCache.clear(),_catCache.clear();for(const e of r)_pkgCache.set(e.id,e);for(const e of s)_catCache.set(e.id,e);const i=_catCache.get(e)||{name:"—",id:e},l=r.filter(t=>t.category_id===e).sort((e,t)=>(e.display_order||0)-(t.display_order||0)),d=e=>{const t="subscription"===e.payment_mode,n=t?`<span class="text-gold-400 font-bold">${e.currency||"USD"} ${Number(e.currency==='EUR'?e.price_eur:e.price_usd).toLocaleString("en-US")}<span class="text-xs text-gray-400 font-normal">/mois</span></span>`:`<span class="text-gold-400 font-bold">${e.currency||"USD"} ${Number(e.currency==='EUR'?e.price_eur:e.price_usd).toLocaleString("en-US")}</span>`,a=t?`<span class="text-blue-300">${fmtBV(e.bv_per_payment||e.bv_value)}/mois</span>`:`<span class="text-blue-300 font-medium">${fmtBV(e.bv_value)}</span>`,s=e.dreamiles_per_payment>0?`<span class="text-yellow-400 text-xs">${Number(e.dreamiles_per_payment).toLocaleString()} DRM</span>`:'<span class="text-gray-600 text-xs">—</span>';return`\n      <tr>\n        <td>\n          <div class="font-medium text-white">${e.name}</div>\n          <div class="text-xs text-gray-500 font-mono">${e.slug}</div>\n          ${t?'<span class="text-xs bg-purple-500/20 text-purple-300 px-1.5 py-0.5 rounded-full">Abonnement</span>':'<span class="text-xs bg-gold-500/10 text-gold-500 px-1.5 py-0.5 rounded-full">Unique</span>'}\n        </td>\n        <td>${n}</td>\n        <td>${a}</td>\n        <td>${s}</td>\n        <td class="text-xs text-gray-400 max-w-xs truncate">${e.description||"—"}</td>\n        <td>\n          <span class="${e.is_active?"bg-green-500/20 text-green-400":"bg-red-500/20 text-red-400"} text-xs px-2 py-0.5 rounded-full">\n            ${e.is_active?"Actif":"Inactif"}\n          </span>\n        </td>\n        <td>\n          <div class="flex gap-2">\n            <button onclick="showAdminPackageGrant('${e.id}')" class="text-xs bg-gold-500 text-dark-900 font-bold px-3 py-1.5 rounded-lg">Attribuer à un membre</button>\n            <button onclick="showEditPackageModal('${e.id}')"\n              class="text-xs bg-blue-600 text-white border border-blue-400/60 px-3 py-1.5 rounded-lg hover:bg-blue-500 transition">\n              <i class="fas fa-edit mr-1"></i>${String(e.id).startsWith("pkg-wbc-")?"Consulter":"Modifier"}\n            </button>\n            <button onclick="togglePackageStatus('${e.id}', ${e.is_active})"\n              class="text-xs ${e.is_active?"bg-orange-600/20 text-orange-400 border-orange-500/30":"bg-green-600/20 text-green-400 border-green-500/30"} border px-3 py-1.5 rounded-lg hover:opacity-80 transition">\n              <i class="fas ${e.is_active?"fa-eye-slash":"fa-eye"} mr-1"></i>${e.is_active?"D\u00e9sactiver":"Activer"}\n            </button>\n            <button onclick="deletePackagePermanently('${e.id}')"\n              class="text-xs bg-red-900/30 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-lg hover:bg-red-900/50 transition" title="Supprimer définitivement">\n              <i class="fas fa-trash mr-1"></i>Supprimer\n            </button>\n          </div>\n        </td>\n      </tr>`};t.innerHTML=`\n    <div class="space-y-5">\n\n      \x3c!-- Fil d'Ariane + actions --\x3e\n      <div class="flex items-center justify-between flex-wrap gap-3">\n        <div class="flex items-center gap-3">\n          <button onclick="showAdminPage('packages')"\n            class="flex items-center gap-2 text-gray-400 hover:text-white transition text-sm group">\n            <div class="w-8 h-8 rounded-lg bg-dark-700 border border-dark-500 flex items-center justify-center\n                        group-hover:bg-dark-600 transition">\n              <i class="fas fa-arrow-left text-xs"></i>\n            </div>\n            Catégories\n          </button>\n          <i class="fas fa-chevron-right text-gray-600 text-xs"></i>\n          <span class="font-bold text-white">${i.name}</span>\n          <span class="text-xs bg-dark-700 text-gray-400 border border-dark-600 px-2.5 py-1 rounded-full">\n            ${l.length} package${1!==l.length?"s":""}\n          </span>\n        </div>\n        <div class="flex gap-2">\n          <button onclick="showEditCategoryModal('${i.id}','${encodeURIComponent(i.name)}','${encodeURIComponent(i.description||"")}','${encodeURIComponent(i.icon||"")}','${encodeURIComponent(i.tag||"")}')"\n            class="text-xs bg-dark-700 text-gray-400 border border-dark-500 px-3 py-2 rounded-xl hover:bg-dark-600 transition">\n            <i class="fas fa-cog mr-1.5"></i>Modifier la catégorie\n          </button>\n          <button onclick="deleteCategory('${i.id}','${encodeURIComponent(i.name)}')"\n            class="text-xs bg-red-900/30 text-red-400 border border-red-500/30 px-3 py-2 rounded-xl hover:bg-red-900/50 transition">\n            <i class="fas fa-trash mr-1.5"></i>Supprimer la catégorie\n          </button>\n          <button onclick="showAddPackageModal('${i.id}','${encodeURIComponent(i.name)}')"\n            class="text-xs bg-gold-500 text-dark-900 font-bold px-4 py-2 rounded-xl hover:bg-gold-400 transition">\n            <i class="fas fa-plus mr-1.5"></i>Ajouter un package\n          </button>\n        </div>\n      </div>\n\n      \x3c!-- Description catégorie (si présente) --\x3e\n      ${i.description?`\n      <div class="bg-dark-800/60 border border-dark-600 rounded-xl px-5 py-3 flex items-center gap-3">\n        <span class="text-2xl">${i.icon && i.icon.startsWith("fa-") ? "<i class=\"fas "+i.icon+"\"></i>" : (i.icon||"")}</span>\n        <div>\n          <p class="text-sm text-gray-300">${i.description}</p>\n          ${i.tag?`<span class="text-xs text-gold-400">${i.tag}</span>`:""}\n        </div>\n      </div>`:""}\n\n      \x3c!-- Tableau des packages --\x3e\n      ${l.length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">\n        <table class="data-table">\n          <thead><tr>\n            <th>Package</th><th>Prix</th><th>BV</th><th>Dreamiles</th><th>Description</th><th>Statut</th><th>Actions</th>\n          </tr></thead>\n          <tbody>${l.map(d).join("")}</tbody>\n        </table>\n      </div>`:`\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 p-14 text-center">\n        <i class="fas fa-box-open text-gray-600 text-5xl mb-4"></i>\n        <p class="text-gray-400 font-semibold">Aucun package dans cette catégorie</p>\n        <p class="text-gray-500 text-sm mt-2 mb-6">Ajoutez le premier package pour ${i.name}.</p>\n        <button onclick="showAddPackageModal('${i.id}','${encodeURIComponent(i.name)}')"\n          class="bg-gold-500 text-dark-900 font-bold px-6 py-3 rounded-xl text-sm hover:bg-gold-400 transition">\n          <i class="fas fa-plus mr-2"></i>Ajouter le premier package\n        </button>\n      </div>`}\n\n    </div>`}catch(e){if(!e._accessDenied){t.innerHTML=`<p class="text-red-400 p-4">Erreur : ${e.error||e.message}</p>`}}}}async function deleteCategory(catId, catNameEncoded){const catName=decodeURIComponent(catNameEncoded);if(!confirm('Supprimer la catégorie "'+catName+'" ?\n\nCette action est irréversible.\nSupprimez d\'abord tous les packages de cette catégorie.'))return;try{await apiAdmin("DELETE",`/package-categories/${catId}`);showToast(`Catégorie "${catName}" supprimée`,"success");showAdminPage("packages");}catch(err){showToast(err.error||"Erreur lors de la suppression","error");}}function showAddCategoryModal(){showModal('\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Nouvelle categorie</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <div>\n      <label class="form-label">Nom de la categorie *</label>\n      <input id="cat-name" class="form-input" placeholder="Ex: Synex, Ezra, Luxia...">\n    </div>\n    <div>\n      <label class="form-label">Icone (emoji)</label>\n      <input id="cat-icon" class="form-input" placeholder="">\n      <p class="text-xs text-gray-500 mt-1">Affichée sur la carte categorie côté membre.</p>\n    </div>\n    <div>\n      <label class="form-label">Description visible par les membres</label>\n      <input id="cat-desc" class="form-input" placeholder="Ex: Packages d\'investissement et de developpement reseau.">\n    </div>\n    <div>\n      <label class="form-label">Badge / Type de paiement</label>\n      <input id="cat-tag" class="form-input" placeholder="Ex: Paiement unique, Abonnement mensuel">\n      <p class="text-xs text-gray-500 mt-1">Badge affiché sur la carte (ex : Paiement unique / Abonnement mensuel).</p>\n    </div>\n    <div class="flex gap-3 pt-2">\n      <button onclick="closeModal()" class="flex-1 py-3 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm">Annuler</button>\n      <button onclick="createCategory()" class="flex-1 py-3 bg-gold-500 text-dark-900 font-bold rounded-xl hover:bg-gold-400 transition text-sm">\n        <i class="fas fa-plus mr-2"></i>Creer\n      </button>\n    </div>\n  </div>')}function showEditCategoryModal(e,t,n,a,s){const r=decodeURIComponent(t),i=decodeURIComponent(n||"");showModal(`\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Modifier la categorie</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <div>\n      <label class="form-label">Nom *</label>\n      <input id="ecat-name" class="form-input" value="${r}">\n    </div>\n    <div>\n      <label class="form-label">Icone (emoji)</label>\n      <input id="ecat-icon" class="form-input" value="${decodeURIComponent(a||"")}" placeholder="">\n    </div>\n    <div>\n      <label class="form-label">Description visible membres</label>\n      <input id="ecat-desc" class="form-input" value="${i}" placeholder="Description affichee sur la carte categorie...">\n    </div>\n    <div>\n      <label class="form-label">Badge / Type de paiement</label>\n      <input id="ecat-tag" class="form-input" value="${decodeURIComponent(s||"")}" placeholder="Ex: Paiement unique, Abonnement mensuel">\n    </div>\n    <div class="flex gap-3 pt-2">\n      <button onclick="closeModal()" class="flex-1 py-3 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm">Annuler</button>\n      <button onclick="updateCategory('${e}')" class="flex-1 py-3 bg-gold-500 text-dark-900 font-bold rounded-xl hover:bg-gold-400 transition text-sm">\n        <i class="fas fa-save mr-2"></i>Sauvegarder\n      </button>\n    </div>\n  </div>`)}async function createCategory(){const e=document.getElementById("cat-name").value.trim(),t=document.getElementById("cat-desc").value.trim(),n=document.getElementById("cat-icon")?.value.trim()||null,a=document.getElementById("cat-tag")?.value.trim()||null;if(e)try{await apiAdmin("POST","/package-categories",{name:e,description:t||null,icon:n,tag:a}),closeModal(),showToast(`Catégorie "${e}" créée`),showAdminPage("packages")}catch(e){showToast(e.error||"Erreur","error")}else showToast("Le nom est obligatoire","error")}async function updateCategory(e){const t=document.getElementById("ecat-name").value.trim(),n=document.getElementById("ecat-desc").value.trim(),a=document.getElementById("ecat-icon")?.value.trim()||null,s=document.getElementById("ecat-tag")?.value.trim()||null;if(t)try{await apiAdmin("PUT",`/package-categories/${e}`,{name:t,description:n||null,icon:a,tag:s}),closeModal(),showToast("Catégorie mise à jour"),_currentCatId===e?adminPackagesCategory(e):showAdminPage("packages")}catch(e){showToast(e.error||"Erreur","error")}else showToast("Le nom est obligatoire","error")}function toggleDreamilesField(e){const t=document.getElementById(`${e}-payment-mode`)?.value||"one_time",n=document.getElementById(`${e}-bv-monthly-wrap`),a=document.getElementById(`${e}-dreamiles-wrap`),pm=document.getElementById(`${e}-price-monthly-wrap`);const isSub="subscription"===t;n&&(n.style.opacity=isSub?"1":"0.4");a&&(a.style.opacity="1");if(pm){pm.style.display=isSub?"":"none"}}
 // ── Helper : normaliser features JSON → texte éditable (supporte format array simple + objet multi-sections)
 function _pkgFeaturesToText(featuresStr) {
   if (!featuresStr) return '';
@@ -4904,7 +5695,7 @@ function _pkgTextToFeatures(text) {
   return JSON.stringify(obj);
 }
 
-function showAddPackageModal(e,t){const n=e?decodeURIComponent(t):"";showModal(`\n  <div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto">\n    <div class="flex justify-between items-center">\n      <div>\n        <h3 class="font-bold text-lg">Nouveau package</h3>\n        ${n?`<p class="text-xs text-gold-400">Categorie : ${n}</p>`:""}\n      </div>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Nom du package *</label>\n        <input id="pkg-name" class="form-input" placeholder="Ex: Position, Developpement, Pinacle...">\n      </div>\n      <div>\n        <label class="form-label">Prix (USD) *</label>\n        <input id="pkg-price" type="number" step="0.01" min="1" class="form-input" placeholder="600.00">\n      </div>\n      <div>\n        <label class="form-label">Valeur en BV *</label>\n        <input id="pkg-bv" type="number" step="1" min="0" class="form-input" placeholder="1000">\n      </div>\n      <div>\n        <label class="form-label">Commission directe (%)</label>\n        <input id="pkg-rate" type="number" step="0.1" min="0" max="100" class="form-input" placeholder="5">\n      </div>\n      <div>\n        <label class="form-label">Ordre d'affichage</label>\n        <input id="pkg-order" type="number" step="1" min="0" class="form-input" placeholder="10">\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Description courte</label>\n        <input id="pkg-desc" class="form-input" placeholder="Description affichee aux membres">\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Avantages / Features</label>\n        <div class="text-xs text-gray-500 mb-1"><i class="fas fa-info-circle mr-1"></i>Un avantage par ligne. Pour des sections SYNEX, utilisez <code class="bg-dark-600 px-1 rounded">## NOM SECTION</code></div>\n        <textarea id="pkg-features" class="form-input font-mono text-xs" rows="8" placeholder="## S'ÉDUQUER&#10;Accès formation complète&#10;## CRÉER&#10;Outils business&#10;---&#10;Ou liste simple (un par ligne) :&#10;Accès plateforme illimitée&#10;Support prioritaire"></textarea>\n      </div>\n      \x3c!-- Mode de paiement --\x3e\n      <div class="col-span-2">\n        <label class="form-label">Mode de paiement</label>\n        <select id="pkg-payment-mode" class="form-input" onchange="toggleDreamilesField('pkg')">\n          <option value="one_time">Paiement unique</option>\n          <option value="subscription">Abonnement mensuel</option>\n        </select>\n      </div>\n      \x3c!-- BV par paiement mensuel (abonnement) --\x3e\n      <div id="pkg-bv-monthly-wrap">\n        <label class="form-label">BV par paiement mensuel</label>\n        <input id="pkg-bv-monthly" type="number" step="1" min="0" class="form-input" placeholder="0">\n      </div>\n      \x3c!-- Dreamiles par paiement (optionnel) --\x3e\n      <div id="pkg-dreamiles-wrap">\n        <label class="form-label">Dreamiles par paiement <span class="text-yellow-400">(Luxia)</span></label>\n        <input id="pkg-dreamiles" type="number" step="1" min="0" class="form-input" placeholder="0 = aucun">\n        <p class="text-xs text-gray-500 mt-1">1 paiement = N Dreamiles crédités. Laisser 0 si pas de Dreamiles.</p>\n      </div>\n      <div>\n        <label class="form-label">Durée de vie</label>\n        <div class="flex gap-2">\n          <input id="pkg-duration-val" type="number" step="1" min="0" class="form-input flex-1" placeholder="Vide = défaut global">\n          <select id="pkg-duration-unit" class="form-input w-32">\n            <option value="days">Jours</option>\n            <option value="months">Mois</option>\n            <option value="years" selected>Années</option>\n          </select>\n        </div>\n        <p class="text-xs text-gray-500 mt-1">Laisser vide = durée par défaut globale. 0 = pas d'expiration individuelle.</p>\n      </div>\n      <div class="col-span-2 flex items-center gap-3">\n        <input type="checkbox" id="pkg-active" checked class="accent-gold-500 w-4 h-4">\n        <label for="pkg-active" class="text-sm text-gray-300 cursor-pointer">Package actif (visible aux membres)</label>\n      </div>\n    </div>\n\n    <div class="bg-blue-900/20 border border-blue-500/30 rounded-xl p-3 text-xs text-blue-300">\n      <i class="fas fa-info-circle mr-1"></i>\n      La licence Finstrategia est un produit distinct — elle peut etre ajoutee en option au moment du paiement, pas incluse dans le package.\n    </div>\n\n    <button onclick="createPackage('${e||""}')" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n      <i class="fas fa-plus mr-2"></i>Creer le package\n    </button>\n  </div>`),setTimeout(()=>toggleDreamilesField("pkg"),50)}function showEditPackageModal(e){const t=_pkgCache.get(e)||{};let n="";try{n=_pkgFeaturesToText(t.features||"")}catch{}showModal(`\n  <div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Modifier : ${t.name}</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Nom du package</label>\n        <input id="epkg-name" class="form-input" value="${t.name||""}">\n      </div>\n      <div>\n        <label class="form-label">Prix (USD) — souscription initiale</label>\n        <input id="epkg-price" type="number" step="0.01" min="1" class="form-input" value="${t.price_usd||""}">\n      </div>\n      <div id="epkg-price-monthly-wrap">\n        <label class="form-label">Prix mensuel (renouvellement)</label>\n        <input id="epkg-price-monthly" type="number" step="0.01" min="0" class="form-input" value="${t.price_monthly||0}">\n        <p class="text-xs text-gray-500 mt-1">Montant prélevé chaque mois. 0 = identique au prix initial.</p>\n      </div>\n      <div>\n        <label class="form-label">Valeur en BV</label>\n        <input id="epkg-bv" type="number" step="1" min="0" class="form-input" value="${t.bv_value||""}">\n      </div>\n      <div>\n        <label class="form-label">Commission directe (%)</label>\n        <input id="epkg-rate" type="number" step="0.1" min="0" max="100" class="form-input" value="${t.direct_commission_rate||""}">\n      </div>\n      <div>\n        <label class="form-label">Ordre d'affichage</label>\n        <input id="epkg-order" type="number" step="1" min="0" class="form-input" value="${t.display_order||"0"}">\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <input id="epkg-desc" class="form-input" value="${t.description||""}">\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Avantages / Features</label>\n        <div class="text-xs text-gray-500 mb-1"><i class="fas fa-info-circle mr-1"></i>Un avantage par ligne. Pour des sections, commencez par <code class="bg-dark-600 px-1 rounded">## NOM SECTION</code></div>\n        <textarea id="epkg-features" class="form-input font-mono text-xs" rows="8" placeholder="Un avantage par ligne\n## Section SYNEX\nAvantage 1\nAvantage 2">${n}</textarea>\n      </div>\n      \x3c!-- Mode de paiement --\x3e\n      <div class="col-span-2">\n        <label class="form-label">Mode de paiement</label>\n        <select id="epkg-payment-mode" class="form-input" onchange="toggleDreamilesField('epkg')">\n          <option value="one_time" ${"one_time"===(t.payment_mode||"one_time")?"selected":""}>Paiement unique</option>\n          <option value="subscription" ${"subscription"===t.payment_mode?"selected":""}>Abonnement mensuel</option>\n        </select>\n      </div>\n      \x3c!-- BV par paiement mensuel --\x3e\n      <div id="epkg-bv-monthly-wrap">\n        <label class="form-label">BV par paiement mensuel</label>\n        <input id="epkg-bv-monthly" type="number" step="1" min="0" class="form-input" value="${t.bv_per_payment||0}">\n      </div>\n      \x3c!-- Dreamiles par paiement --\x3e\n      <div id="epkg-dreamiles-wrap">\n        <label class="form-label">Dreamiles par paiement <span class="text-yellow-400">(Luxia)</span></label>\n        <input id="epkg-dreamiles" type="number" step="1" min="0" class="form-input" value="${t.dreamiles_per_payment||0}">\n        <p class="text-xs text-gray-500 mt-1">0 = pas de Dreamiles. 1 paiement = N Dreamiles credités.</p>\n      </div>\n      <div>\n        <label class="form-label">Durée de vie</label>\n        <div class="flex gap-2">\n          <input id="epkg-duration-val" type="number" step="1" min="0" class="form-input flex-1" value="${t.duration_value??''}" placeholder="Vide = défaut global">\n          <select id="epkg-duration-unit" class="form-input w-32">\n            <option value="days" ${t.duration_unit==='days'?'selected':''}>Jours</option>\n            <option value="months" ${t.duration_unit==='months'?'selected':''}>Mois</option>\n            <option value="years" ${(!t.duration_unit||t.duration_unit==='years')?'selected':''}>Années</option>\n          </select>\n        </div>\n        <p class="text-xs text-gray-500 mt-1">Laisser vide = durée par défaut globale. 0 = pas d'expiration individuelle.</p>\n      </div>\n      <div class="col-span-2 flex items-center gap-3">\n        <input type="checkbox" id="epkg-active" ${t.is_active?"checked":""} class="accent-gold-500 w-4 h-4">\n        <label for="epkg-active" class="text-sm text-gray-300 cursor-pointer">Package actif</label>\n      </div>\n    </div>\n\n    <div class="flex gap-3">\n      <button onclick="closeModal()" class="flex-1 py-3 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm">Annuler</button>\n      <button onclick="updatePackage('${e}')" style="background:#F59E0B;color:#111827;" class="flex-1 py-3 font-bold rounded-xl transition text-sm hover:opacity-90">\n        <i class="fas fa-save mr-2"></i>Sauvegarder\n      </button>\n    </div>\n  </div>`),setTimeout(()=>toggleDreamilesField("epkg"),50)}async function createPackage(e){const t=document.getElementById("pkg-name").value.trim(),n=parseFloat(document.getElementById("pkg-price").value),a=parseFloat(document.getElementById("pkg-bv").value),s=document.getElementById("pkg-desc").value.trim(),r=parseFloat(document.getElementById("pkg-rate").value)||5,i=parseInt(document.getElementById("pkg-order").value)||0,l=document.getElementById("pkg-features").value,d=document.getElementById("pkg-active").checked;if(!t||isNaN(n)||isNaN(a))return void showToast("Nom, prix et BV sont obligatoires","error");const o=_pkgTextToFeatures(l),c=document.getElementById("pkg-payment-mode")?.value||"one_time",m=parseFloat(document.getElementById("pkg-bv-monthly")?.value)||0,u=parseInt(document.getElementById("pkg-dreamiles")?.value)||0;try{await apiAdmin("POST","/packages/enriched",{name:t,price_usd:n,bv_value:a,description:s||null,features:o,is_active:d,category_id:e||null,direct_commission_rate:r,display_order:i,type:"Production",includes_license:0,payment_mode:c,bv_per_payment:m,dreamiles_per_payment:u,duration_value:(()=>{const v=document.getElementById("pkg-duration-val")?.value;return(v===undefined||v==='')?null:(parseInt(v)||null);})(),duration_unit:document.getElementById("pkg-duration-unit")?.value||'years'}),closeModal(),showToast(`Package "${t}" créé`),e?adminPackagesCategory(e):showAdminPage("packages")}catch(e){showToast(e.error||"Erreur lors de la création","error")}}async function updatePackage(e){const t=document.getElementById("epkg-name").value.trim(),n=parseFloat(document.getElementById("epkg-price").value),a=parseFloat(document.getElementById("epkg-bv").value),s=document.getElementById("epkg-desc").value.trim(),r=parseFloat(document.getElementById("epkg-rate").value),i=parseInt(document.getElementById("epkg-order").value),l=document.getElementById("epkg-features").value,d=document.getElementById("epkg-active").checked,o=document.getElementById("epkg-payment-mode")?.value||"one_time",pm=parseFloat(document.getElementById("epkg-price-monthly")?.value)||0,c=parseFloat(document.getElementById("epkg-bv-monthly")?.value)||0,m=parseInt(document.getElementById("epkg-dreamiles")?.value)||0,_durVal=(() => { const v = document.getElementById("epkg-duration-val")?.value; return (v===undefined||v==='')?null:(parseInt(v)||null); })(),_durUnit=document.getElementById("epkg-duration-unit")?.value||'years',u=_pkgTextToFeatures(l);try{await apiAdmin("PUT",`/packages/${e}/enriched`,{name:t||void 0,price_usd:isNaN(n)?void 0:n,bv_value:isNaN(a)?void 0:a,description:s||void 0,features:u,is_active:d,direct_commission_rate:isNaN(r)?void 0:r,display_order:isNaN(i)?void 0:i,includes_license:0,payment_mode:o,price_monthly:pm||undefined,bv_per_payment:c,dreamiles_per_payment:m,duration_value:_durVal,duration_unit:_durUnit}),closeModal(),showToast("Package mis à jour"),_currentCatId?adminPackagesCategory(_currentCatId):showAdminPage("packages")}catch(e){showToast(e.error||"Erreur","error")}}async function togglePackageStatus(e,t){if(confirm(`Voulez-vous ${t?"désactiver":"activer"} ce package ?`))try{await apiAdmin("PATCH",`/packages/${e}/toggle-active`,{is_active:!t}),showToast("Package "+(t?"désactivé":"activé")),_currentCatId?adminPackagesCategory(_currentCatId):showAdminPage("packages")}catch(e){showToast(e.error||"Erreur","error")}}async function deletePackagePermanently(id){const name=(_pkgCache.get(id)||{}).name||id;if(!confirm('Supprimer définitivement le package "'+name+'" ?\n\nCette action est irréversible.\nLes membres ayant déjà acheté ce package ne sont PAS affectés — leurs commandes, BV et commissions restent intacts.\n\nConfirmer la suppression ?'))return;try{await apiAdmin('DELETE','/packages/'+id);showToast('Package "'+name+'" supprimé définitivement','success');_currentCatId?adminPackagesCategory(_currentCatId):showAdminPage('packages');}catch(err){showToast(err.error||'Erreur lors de la suppression','error');}}async function adminPaymentGateway(e){
+function showAddPackageModal(e,t){const n=e?decodeURIComponent(t):"";showModal(`\n  <div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto">\n    <div class="flex justify-between items-center">\n      <div>\n        <h3 class="font-bold text-lg">Nouveau package</h3>\n        ${n?`<p class="text-xs text-gold-400">Categorie : ${n}</p>`:""}\n      </div>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Nom du package *</label>\n        <input id="pkg-name" class="form-input" placeholder="Ex: Position, Developpement, Pinacle...">\n      </div>\n      <div>\n        <label class="form-label">Prix (USD) *</label>\n        <input id="pkg-price" type="number" step="0.01" min="1" class="form-input" placeholder="600.00">\n      </div>\n      <div>\n        <label class="form-label">Valeur en BV *</label>\n        <input id="pkg-bv" type="number" step="1" min="0" class="form-input" placeholder="1000">\n      </div>\n      <div>\n        <label class="form-label">Commission directe (%)</label>\n        <input id="pkg-rate" type="number" step="0.1" min="0" max="100" class="form-input" placeholder="5">\n      </div>\n      <div>\n        <label class="form-label">Ordre d'affichage</label>\n        <input id="pkg-order" type="number" step="1" min="0" class="form-input" placeholder="10">\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Description courte</label>\n        <input id="pkg-desc" class="form-input" placeholder="Description affichee aux membres">\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Avantages / Features</label>\n        <div class="text-xs text-gray-500 mb-1"><i class="fas fa-info-circle mr-1"></i>Un avantage par ligne. Pour des sections SYNEX, utilisez <code class="bg-dark-600 px-1 rounded">## NOM SECTION</code></div>\n        <textarea id="pkg-features" class="form-input font-mono text-xs" rows="8" placeholder="## S'ÉDUQUER&#10;Accès formation complète&#10;## CRÉER&#10;Outils business&#10;---&#10;Ou liste simple (un par ligne) :&#10;Accès plateforme illimitée&#10;Support prioritaire"></textarea>\n      </div>\n      \x3c!-- Mode de paiement --\x3e\n      <div class="col-span-2">\n        <label class="form-label">Mode de paiement</label>\n        <select id="pkg-payment-mode" class="form-input" onchange="toggleDreamilesField('pkg')">\n          <option value="one_time">Paiement unique</option>\n          <option value="subscription">Abonnement mensuel</option>\n        </select>\n      </div>\n      \x3c!-- BV par paiement mensuel (abonnement) --\x3e\n      <div id="pkg-bv-monthly-wrap">\n        <label class="form-label">BV par paiement mensuel</label>\n        <input id="pkg-bv-monthly" type="number" step="1" min="0" class="form-input" placeholder="0">\n      </div>\n      \x3c!-- Dreamiles par paiement (optionnel) --\x3e\n      <div id="pkg-dreamiles-wrap">\n        <label class="form-label">Dreamiles par paiement <span class="text-yellow-400">(Luxia)</span></label>\n        <input id="pkg-dreamiles" type="number" step="1" min="0" class="form-input" placeholder="0 = aucun">\n        <p class="text-xs text-gray-500 mt-1">1 paiement = N Dreamiles crédités. Laisser 0 si pas de Dreamiles.</p>\n      </div>\n      <div>\n        <label class="form-label">Durée de vie</label>\n        <div class="flex gap-2">\n          <input id="pkg-duration-val" type="number" step="1" min="0" class="form-input flex-1" placeholder="Vide = défaut global">\n          <select id="pkg-duration-unit" class="form-input w-32">\n            <option value="days">Jours</option>\n            <option value="months">Mois</option>\n            <option value="years" selected>Années</option>\n          </select>\n        </div>\n        <p class="text-xs text-gray-500 mt-1">Laisser vide = durée par défaut globale. 0 = pas d'expiration individuelle.</p>\n      </div>\n      <div class="col-span-2 flex items-center gap-3">\n        <input type="checkbox" id="pkg-active" checked class="accent-gold-500 w-4 h-4">\n        <label for="pkg-active" class="text-sm text-gray-300 cursor-pointer">Package actif (visible aux membres)</label>\n      </div>\n    </div>\n\n    <div class="bg-blue-900/20 border border-blue-500/30 rounded-xl p-3 text-xs text-blue-300">\n      <i class="fas fa-info-circle mr-1"></i>\n      La licence Finstrategia est un produit distinct — elle peut etre ajoutee en option au moment du paiement, pas incluse dans le package.\n    </div>\n\n    <button onclick="createPackage('${e||""}')" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n      <i class="fas fa-plus mr-2"></i>Creer le package\n    </button>\n  </div>`),setTimeout(()=>toggleDreamilesField("pkg"),50)}function showEditPackageModal(e){if(String(e).startsWith("pkg-wbc-"))return showLockedWbcCatalogue(e);const t=_pkgCache.get(e)||{};let n="";try{n=_pkgFeaturesToText(t.features||"")}catch{}showModal(`\n  <div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Modifier : ${t.name}</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Nom du package</label>\n        <input id="epkg-name" class="form-input" value="${t.name||""}">\n      </div>\n      <div>\n        <label class="form-label">Prix (USD) — souscription initiale</label>\n        <input id="epkg-price" type="number" step="0.01" min="1" class="form-input" value="${t.price_usd||""}">\n      </div>\n      <div id="epkg-price-monthly-wrap">\n        <label class="form-label">Prix mensuel (renouvellement)</label>\n        <input id="epkg-price-monthly" type="number" step="0.01" min="0" class="form-input" value="${t.price_monthly||0}">\n        <p class="text-xs text-gray-500 mt-1">Montant prélevé chaque mois. 0 = identique au prix initial.</p>\n      </div>\n      <div>\n        <label class="form-label">Valeur en BV</label>\n        <input id="epkg-bv" type="number" step="1" min="0" class="form-input" value="${t.bv_value??0}">\n      </div>\n      <div>\n        <label class="form-label">Commission directe (%)</label>\n        <input id="epkg-rate" type="number" step="0.1" min="0" max="100" class="form-input" value="${t.direct_commission_rate||""}">\n      </div>\n      <div>\n        <label class="form-label">Ordre d'affichage</label>\n        <input id="epkg-order" type="number" step="1" min="0" class="form-input" value="${t.display_order||"0"}">\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <input id="epkg-desc" class="form-input" value="${t.description||""}">\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Avantages / Features</label>\n        <div class="text-xs text-gray-500 mb-1"><i class="fas fa-info-circle mr-1"></i>Un avantage par ligne. Pour des sections, commencez par <code class="bg-dark-600 px-1 rounded">## NOM SECTION</code></div>\n        <textarea id="epkg-features" class="form-input font-mono text-xs" rows="8" placeholder="Un avantage par ligne\n## Section SYNEX\nAvantage 1\nAvantage 2">${n}</textarea>\n      </div>\n      \x3c!-- Mode de paiement --\x3e\n      <div class="col-span-2">\n        <label class="form-label">Mode de paiement</label>\n        <select id="epkg-payment-mode" class="form-input" onchange="toggleDreamilesField('epkg')">\n          <option value="one_time" ${"one_time"===(t.payment_mode||"one_time")?"selected":""}>Paiement unique</option>\n          <option value="subscription" ${"subscription"===t.payment_mode?"selected":""}>Abonnement mensuel</option>\n        </select>\n      </div>\n      \x3c!-- BV par paiement mensuel --\x3e\n      <div id="epkg-bv-monthly-wrap">\n        <label class="form-label">BV par paiement mensuel</label>\n        <input id="epkg-bv-monthly" type="number" step="1" min="0" class="form-input" value="${t.bv_per_payment||0}">\n      </div>\n      \x3c!-- Dreamiles par paiement --\x3e\n      <div id="epkg-dreamiles-wrap">\n        <label class="form-label">Dreamiles par paiement <span class="text-yellow-400">(Luxia)</span></label>\n        <input id="epkg-dreamiles" type="number" step="1" min="0" class="form-input" value="${t.dreamiles_per_payment||0}">\n        <p class="text-xs text-gray-500 mt-1">0 = pas de Dreamiles. 1 paiement = N Dreamiles credités.</p>\n      </div>\n      <div>\n        <label class="form-label">Durée de vie</label>\n        <div class="flex gap-2">\n          <input id="epkg-duration-val" type="number" step="1" min="0" class="form-input flex-1" value="${t.duration_value??''}" placeholder="Vide = défaut global">\n          <select id="epkg-duration-unit" class="form-input w-32">\n            <option value="days" ${t.duration_unit==='days'?'selected':''}>Jours</option>\n            <option value="months" ${t.duration_unit==='months'?'selected':''}>Mois</option>\n            <option value="years" ${(!t.duration_unit||t.duration_unit==='years')?'selected':''}>Années</option>\n          </select>\n        </div>\n        <p class="text-xs text-gray-500 mt-1">Laisser vide = durée par défaut globale. 0 = pas d'expiration individuelle.</p>\n      </div>\n      <div class="col-span-2 flex items-center gap-3">\n        <input type="checkbox" id="epkg-active" ${t.is_active?"checked":""} class="accent-gold-500 w-4 h-4">\n        <label for="epkg-active" class="text-sm text-gray-300 cursor-pointer">Package actif</label>\n      </div>\n    </div>\n\n    <div class="flex gap-3">\n      <button onclick="closeModal()" class="flex-1 py-3 bg-dark-700 text-gray-300 rounded-xl hover:bg-dark-600 transition text-sm">Annuler</button>\n      <button onclick="updatePackage('${e}')" style="background:#F59E0B;color:#111827;" class="flex-1 py-3 font-bold rounded-xl transition text-sm hover:opacity-90">\n        <i class="fas fa-save mr-2"></i>Sauvegarder\n      </button>\n    </div>\n  </div>`),setTimeout(()=>toggleDreamilesField("epkg"),50)}async function createPackage(e){const t=document.getElementById("pkg-name").value.trim(),n=parseFloat(document.getElementById("pkg-price").value),a=parseFloat(document.getElementById("pkg-bv").value),s=document.getElementById("pkg-desc").value.trim(),r=parseFloat(document.getElementById("pkg-rate").value)||5,i=parseInt(document.getElementById("pkg-order").value)||0,l=document.getElementById("pkg-features").value,d=document.getElementById("pkg-active").checked;if(!t||isNaN(n)||isNaN(a))return void showToast("Nom, prix et BV sont obligatoires","error");const o=_pkgTextToFeatures(l),c=document.getElementById("pkg-payment-mode")?.value||"one_time",m=parseFloat(document.getElementById("pkg-bv-monthly")?.value)||0,u=parseInt(document.getElementById("pkg-dreamiles")?.value)||0;try{await apiAdmin("POST","/packages/enriched",{name:t,price_usd:n,bv_value:a,description:s||null,features:o,is_active:d,category_id:e||null,direct_commission_rate:r,display_order:i,type:"Production",includes_license:0,payment_mode:c,bv_per_payment:m,dreamiles_per_payment:u,duration_value:(()=>{const v=document.getElementById("pkg-duration-val")?.value;return(v===undefined||v==='')?null:(parseInt(v)||null);})(),duration_unit:document.getElementById("pkg-duration-unit")?.value||'years'}),closeModal(),showToast(`Package "${t}" créé`),e?adminPackagesCategory(e):showAdminPage("packages")}catch(e){showToast(e.error||"Erreur lors de la création","error")}}async function updatePackage(e){if(String(e).startsWith("pkg-wbc-"))return showLockedWbcCatalogue(e);const t=document.getElementById("epkg-name").value.trim(),n=parseFloat(document.getElementById("epkg-price").value),a=parseFloat(document.getElementById("epkg-bv").value),s=document.getElementById("epkg-desc").value.trim(),r=parseFloat(document.getElementById("epkg-rate").value),i=parseInt(document.getElementById("epkg-order").value),l=document.getElementById("epkg-features").value,d=document.getElementById("epkg-active").checked,o=document.getElementById("epkg-payment-mode")?.value||"one_time",pm=parseFloat(document.getElementById("epkg-price-monthly")?.value)||0,c=parseFloat(document.getElementById("epkg-bv-monthly")?.value)||0,m=parseInt(document.getElementById("epkg-dreamiles")?.value)||0,_durVal=(() => { const v = document.getElementById("epkg-duration-val")?.value; return (v===undefined||v==='')?null:(parseInt(v)||null); })(),_durUnit=document.getElementById("epkg-duration-unit")?.value||'years',u=_pkgTextToFeatures(l);try{await apiAdmin("PUT",`/packages/${e}/enriched`,{name:t||void 0,price_usd:isNaN(n)?void 0:n,bv_value:isNaN(a)?void 0:a,description:s||void 0,features:u,is_active:d,direct_commission_rate:isNaN(r)?void 0:r,display_order:isNaN(i)?void 0:i,includes_license:0,payment_mode:o,price_monthly:pm||undefined,bv_per_payment:c,dreamiles_per_payment:m,duration_value:_durVal,duration_unit:_durUnit}),closeModal(),showToast("Package mis à jour"),_currentCatId?adminPackagesCategory(_currentCatId):showAdminPage("packages")}catch(e){showToast(e.error||"Erreur","error")}}async function togglePackageStatus(e,t){if(confirm(`Voulez-vous ${t?"désactiver":"activer"} ce package ?`))try{await apiAdmin("PATCH",`/packages/${e}/toggle-active`,{is_active:!t}),showToast("Package "+(t?"désactivé":"activé")),_currentCatId?adminPackagesCategory(_currentCatId):showAdminPage("packages")}catch(e){showToast(e.error||"Erreur","error")}}async function deletePackagePermanently(id){const name=(_pkgCache.get(id)||{}).name||id;if(!confirm('Supprimer définitivement le package "'+name+'" ?\n\nCette action est irréversible.\nLes membres ayant déjà acheté ce package ne sont PAS affectés — leurs commandes, BV et commissions restent intacts.\n\nConfirmer la suppression ?'))return;try{await apiAdmin('DELETE','/packages/'+id);showToast('Package "'+name+'" supprimé définitivement','success');_currentCatId?adminPackagesCategory(_currentCatId):showAdminPage('packages');}catch(err){showToast(err.error||'Erreur lors de la suppression','error');}}async function adminPaymentGateway(e){
   const CATS=[
     {id:'card',label:'Cartes Bancaires',icon:'fa-credit-card',color:'blue'},
     {id:'bank',label:'Virement Bancaire',icon:'fa-university',color:'green'},
@@ -5161,18 +5952,19 @@ const PSP_FIELDS_MAP = {
     type:'auto', label:'Stripe',
     webhookNote:'Dashboard Stripe → Developers → Webhooks → Ajoutez : {base_url}/api/psp/webhook/stripe — Événements : checkout.session.completed',
     fields:[
-      {key:'publishable_key',label:'Clé publique (pk_live_...)',type:'text',required:true,placeholder:'pk_live_xxxxxxxxxxxx',help:'Dashboard Stripe → Developers → API keys → Publishable key'},
+      {key:'public_key',label:'Clé publique (pk_live_...)',type:'text',required:true,placeholder:'pk_live_xxxxxxxxxxxx',help:'Dashboard Stripe → Developers → API keys → Publishable key'},
       {key:'secret_key',label:'Clé secrète (sk_live_...)',type:'password',required:true,placeholder:'sk_live_xxxxxxxxxxxx',help:'Dashboard Stripe → Developers → API keys → Secret key'},
       {key:'webhook_secret',label:'Webhook Secret (whsec_...)',type:'password',required:false,placeholder:'whsec_xxxxxxxxxxxx',help:'Dashboard Stripe → Developers → Webhooks → Signing secret'}
     ]
   },
   paypal: {
     type:'auto', label:'PayPal',
-    webhookNote:'developer.paypal.com → Apps → Webhooks → Ajoutez : {base_url}/api/psp/webhook/paypal — Événements : CHECKOUT.ORDER.APPROVED',
+    webhookNote:'developer.paypal.com → Apps → Webhooks → Ajoutez : {base_url}/api/psp/webhook/paypal — Événements : PAYMENT.CAPTURE.COMPLETED',
     fields:[
       {key:'client_id',label:'Client ID',type:'text',required:true,placeholder:'AXxxxxxxxxxxxxxxxxxx',help:'developer.paypal.com → My Apps & Credentials → App → Client ID'},
       {key:'client_secret',label:'Client Secret',type:'password',required:true,placeholder:'EKxxxxxxxxxxxxxxxxxx',help:'developer.paypal.com → My Apps & Credentials → App → Secret'},
-      {key:'mode',label:'Environnement',type:'select',required:true,options:[{value:'live',label:'Production (live)'},{value:'sandbox',label:'Test (sandbox)'}]}
+      {key:'mode',label:'Environnement',type:'select',required:true,options:[{value:'live',label:'Production (live)'},{value:'sandbox',label:'Test (sandbox)'}]},
+      {key:'webhook_id',label:'Webhook ID (optionnel — recommandé)',type:'text',required:false,placeholder:'WH-xxxxxxxxxxxx-xxxxxxxxxxxx',help:'developer.paypal.com → Apps → Webhooks → votre webhook → Webhook ID — Permet la vérification cryptographique des notifications'}
     ]
   },
   mollie: {
@@ -5951,7 +6743,7 @@ async function _pgwTestStripeKey(gateway){
     showToast('Connexion Stripe impossible: '+(err.error||err.message),'error');
   }
 }
-async function adminMarketing(e){e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const[t,n]=await Promise.all([apiAdmin("GET","/marketing"),apiAdmin("GET","/marketing/categories")]),a=t.assets||[],s=t.stats||{},r=n.categories||[],i=window._mktgCatFilter||"all",l=window._mktgTab||"assets";let d=a;"uncat"===i?d=a.filter(e=>!e.category_id):"all"!==i&&(d=a.filter(e=>e.category_id===i)),e.innerHTML=`\n    <div class="space-y-6">\n\n      \x3c!-- STATS --\x3e\n      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">\n        <div class="stat-card">\n          <div class="text-xs text-gray-400 mb-1">Total documents</div>\n          <div class="text-2xl font-bold text-white">${s.total||0}</div>\n        </div>\n        <div class="stat-card">\n          <div class="text-xs text-gray-400 mb-1">Publiés</div>\n          <div class="text-2xl font-bold text-green-400">${s.active||0}</div>\n        </div>\n        <div class="stat-card">\n          <div class="text-xs text-gray-400 mb-1">À la une</div>\n          <div class="text-2xl font-bold text-yellow-400">${s.featured||0}</div>\n        </div>\n        <div class="stat-card">\n          <div class="text-xs text-gray-400 mb-1">Catégories</div>\n          <div class="text-2xl font-bold text-blue-400">${r.length}</div>\n        </div>\n      </div>\n\n      \x3c!-- TABS PRINCIPAUX --\x3e\n      <div class="flex gap-1 bg-dark-800 rounded-2xl border border-dark-600 p-1">\n        <button onclick="window._mktgTab='assets'; showAdminPage('marketing')"\n          class="flex-1 py-2.5 px-4 rounded-xl text-sm font-medium transition ${"assets"===l?"bg-gold-500 text-dark-900":"text-gray-400 hover:text-white"}">\n          <i class="fas fa-th-list mr-2"></i>Documents <span class="ml-1 opacity-70">(${a.length})</span>\n        </button>\n        <button onclick="window._mktgTab='categories'; showAdminPage('marketing')"\n          class="flex-1 py-2.5 px-4 rounded-xl text-sm font-medium transition ${"categories"===l?"bg-gold-500 text-dark-900":"text-gray-400 hover:text-white"}">\n          <i class="fas fa-tags mr-2"></i>Gérer les catégories <span class="ml-1 opacity-70">(${r.length})</span>\n        </button>\n      </div>\n\n      ${"categories"===l?`\n      \x3c!-- ═══════════════════ ONGLET CATÉGORIES ═══════════════════ --\x3e\n      <div class="space-y-4">\n        <div class="flex items-center justify-between">\n          <div>\n            <h3 class="font-bold text-white text-lg">Catégories d'assets</h3>\n            <p class="text-xs text-gray-500 mt-0.5">Organisez vos documents par catégorie pour une meilleure expérience membre</p>\n          </div>\n          <button onclick="showAddMktgCategoryModal()"\n            class="bg-gold-500 text-dark-900 font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-gold-400 transition flex items-center gap-2">\n            <i class="fas fa-plus"></i> Nouvelle catégorie\n          </button>\n        </div>\n\n        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">\n          ${r.map(e=>{const t=catPal(e.color);return`\n          <div class="bg-dark-800 border ${t.border} rounded-2xl p-5 space-y-3 hover:border-opacity-60 transition group">\n            \x3c!-- Header catégorie --\x3e\n            <div class="flex items-start justify-between">\n              <div class="flex items-center gap-3">\n                <div class="w-11 h-11 rounded-xl ${t.bg} border ${t.border} flex items-center justify-center flex-shrink-0">\n                  <i class="fas ${e.icon||"fa-folder"} ${t.text} text-xl"></i>\n                </div>\n                <div>\n                  <div class="font-bold text-white text-sm">${e.name}</div>\n                  <div class="text-xs ${t.text} mt-0.5">${e.assets_count||0} document${1!==e.assets_count?"s":""}</div>\n                </div>\n              </div>\n              <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">\n                <button onclick="showEditMktgCategoryModal('${e.id}')" class="w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-gold-400 hover:bg-yellow-900/20 transition text-xs">\n                  <i class="fas fa-pen"></i>\n                </button>\n                <button onclick="deleteMktgCategory('${e.id}','${e.name.replace(/'/g,"\\'")}',${e.assets_count||0})" class="w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-900/20 transition text-xs">\n                  <i class="fas fa-trash"></i>\n                </button>\n              </div>\n            </div>\n            ${e.description?`<p class="text-xs text-gray-500 leading-relaxed">${e.description}</p>`:""}\n            \x3c!-- Aperçu des assets de cette catégorie --\x3e\n            ${a.filter(t=>t.category_id===e.id).slice(0,3).map(e=>`\n            <div class="flex items-center gap-2 text-xs text-gray-500">\n              <i class="fas ${MKTG_TYPE_ICONS[e.type]||"fa-file"} text-gray-600 w-4"></i>\n              <span class="truncate">${e.title}</span>\n              ${e.is_active?"":'<span class="text-gray-700 ml-auto">masqué</span>'}\n            </div>`).join("")}\n            ${(e.assets_count||0)>3?`<div class="text-xs text-gray-600 italic">+ ${e.assets_count-3} autres</div>`:""}\n          </div>`}).join("")||'\n          <div class="col-span-3 text-center py-16 text-gray-500">\n            <i class="fas fa-tags text-4xl mb-4 text-gray-700"></i>\n            <p class="font-medium">Aucune catégorie créée</p>\n            <p class="text-sm text-gray-600 mt-1">Créez votre première catégorie pour organiser vos assets marketing</p>\n          </div>'}\n        </div>\n      </div>\n\n      `:`\n      \x3c!-- ═══════════════════ ONGLET DOCUMENTS ═══════════════════ --\x3e\n\n      \x3c!-- FILTRES CATÉGORIES --\x3e\n      <div class="flex flex-wrap gap-2 items-center">\n        <button onclick="window._mktgCatFilter='all'; showAdminPage('marketing')"\n          class="text-xs px-3 py-1.5 rounded-xl border transition ${"all"===i?"bg-gold-500 text-dark-900 border-gold-500 font-bold":"bg-dark-700 text-gray-400 border-dark-600 hover:text-white"}">\n          <i class="fas fa-th mr-1"></i>Tous (${a.length})\n        </button>\n        ${r.map(e=>{const t=catPal(e.color),n=a.filter(t=>t.category_id===e.id).length;return`\n        <button onclick="window._mktgCatFilter='${e.id}'; showAdminPage('marketing')"\n          class="text-xs px-3 py-1.5 rounded-xl border transition flex items-center gap-1.5 ${i===e.id?`${t.bg} ${t.text} ${t.border} font-bold`:"bg-dark-700 text-gray-400 border-dark-600 hover:text-white"}">\n          <i class="fas ${e.icon||"fa-folder"}"></i>${e.name} (${n})\n        </button>`}).join("")}\n        ${a.filter(e=>!e.category_id).length>0?`\n        <button onclick="window._mktgCatFilter='uncat'; showAdminPage('marketing')"\n          class="text-xs px-3 py-1.5 rounded-xl border transition ${"uncat"===i?"bg-gray-600 text-white border-gray-500 font-bold":"bg-dark-700 text-gray-500 border-dark-600 hover:text-white"}">\n          <i class="fas fa-question-circle mr-1"></i>Sans catégorie (${a.filter(e=>!e.category_id).length})\n        </button>`:""}\n        <button onclick="showAddAssetModal()" class="ml-auto bg-gold-500 text-dark-900 font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-gold-400 transition flex items-center gap-2">\n          <i class="fas fa-plus"></i> Ajouter\n        </button>\n      </div>\n\n      \x3c!-- LISTE DES ASSETS par catégorie --\x3e\n      ${"all"!==i?`\n      \x3c!-- Vue filtrée : liste simple --\x3e\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">\n        <div class="px-6 py-4 border-b border-dark-600">\n          <h3 class="font-bold text-white">\n            ${"uncat"===i?"Documents sans catégorie":(()=>{const e=r.find(e=>e.id===i);return e?`<i class="fas ${e.icon||"fa-folder"} ${catPal(e.color).text} mr-2"></i>${e.name}`:"Documents"})()}\n            <span class="text-gray-500 font-normal ml-2">(${d.length})</span>\n          </h3>\n        </div>\n        <div class="divide-y divide-dark-600">\n          ${d.map(e=>mktgAssetRow(e,r)).join("")||'<div class="p-8 text-center text-gray-500 text-sm">Aucun document dans cette catégorie</div>'}\n        </div>\n      </div>\n      `:`\n      \x3c!-- Vue complète : groupée par catégorie --\x3e\n      ${r.map(e=>{const t=a.filter(t=>t.category_id===e.id);if(0===t.length)return"";const n=catPal(e.color);return`\n        <div class="bg-dark-800 rounded-2xl border ${n.border} overflow-hidden">\n          <div class="px-6 py-4 border-b border-dark-600 flex items-center justify-between">\n            <div class="flex items-center gap-3">\n              <div class="w-9 h-9 rounded-xl ${n.bg} flex items-center justify-center">\n                <i class="fas ${e.icon||"fa-folder"} ${n.text}"></i>\n              </div>\n              <div>\n                <h3 class="font-bold text-white">${e.name}</h3>\n                ${e.description?`<p class="text-xs text-gray-500">${e.description}</p>`:""}\n              </div>\n            </div>\n            <span class="text-xs ${n.text} ${n.bg} px-2.5 py-1 rounded-full border ${n.border}">${t.length} document${1!==t.length?"s":""}</span>\n          </div>\n          <div class="divide-y divide-dark-600">\n            ${t.map(e=>mktgAssetRow(e,r)).join("")}\n          </div>\n        </div>`}).join("")}\n      ${a.filter(e=>!e.category_id).length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-dark-600/50 border-dashed overflow-hidden">\n        <div class="px-6 py-4 border-b border-dark-600 flex items-center justify-between">\n          <div class="flex items-center gap-3">\n            <div class="w-9 h-9 rounded-xl bg-gray-600/20 flex items-center justify-center">\n              <i class="fas fa-question-circle text-gray-500"></i>\n            </div>\n            <h3 class="font-bold text-gray-400">Sans catégorie</h3>\n          </div>\n          <span class="text-xs text-gray-500">${a.filter(e=>!e.category_id).length} document(s)</span>\n        </div>\n        <div class="divide-y divide-dark-600">\n          ${a.filter(e=>!e.category_id).map(e=>mktgAssetRow(e,r)).join("")}\n        </div>\n      </div>`:""}\n      `}\n\n      \x3c!-- INFO BOX --\x3e\n      <div class="bg-dark-800 rounded-2xl border border-dark-600/50 p-4 text-xs text-gray-400 flex items-start gap-3">\n        <i class="fas fa-info-circle text-blue-400 mt-0.5 flex-shrink-0"></i>\n        <div>\n          <strong class="text-white">Conseil :</strong>\n          Assignez chaque document à une catégorie pour que les membres puissent naviguer facilement.\n          Utilisez l'onglet <em>Catégories</em> pour créer et gérer vos catégories personnalisées.\n        </div>\n      </div>\n      `}\n    </div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="text-red-400 p-4">Erreur: ${t.error||t.message}</p>`}}}function mktgAssetRow(e,t){return`\n  <div class="flex items-center gap-3 px-6 py-4 hover:bg-dark-700/50 transition group" data-id="${e.id}">\n    <div class="w-9 h-9 rounded-xl bg-${MKTG_TYPE_COLORS[e.type]||"gray"}-900/40 flex items-center justify-center flex-shrink-0">\n      <i class="fas ${MKTG_TYPE_ICONS[e.type]||"fa-file"} text-${MKTG_TYPE_COLORS[e.type]||"gray"}-400 text-sm"></i>\n    </div>\n    <div class="flex-1 min-w-0">\n      <div class="flex items-center gap-2 mb-0.5 flex-wrap">\n        <span class="font-semibold text-sm text-white truncate">${e.title}</span>\n        ${e.featured?'<span class="text-yellow-400 text-xs"><i class="fas fa-star"></i></span>':""}\n        ${e.is_active?"":'<span class="text-xs text-gray-500 bg-dark-600 px-1.5 py-0.5 rounded">masqué</span>'}\n      </div>\n      <div class="flex items-center gap-2 text-xs text-gray-500 flex-wrap">\n        ${e.category_name?`<span class="px-2 py-0.5 rounded ${catPal(e.category_color||"gold").bg} ${catPal(e.category_color||"gold").text} border ${catPal(e.category_color||"gold").border}"><i class="fas ${e.category_icon||"fa-folder"} mr-1"></i>${e.category_name}</span>`:""}\n        <span>${e.type.toUpperCase()}</span>\n        ${e.file_size?`<span>${e.file_size}</span>`:""}\n        ${e.views_count?`<span><i class="fas fa-eye mr-1"></i>${e.views_count}</span>`:""}\n        ${e.is_downloadable?'<span class="text-green-500/70"><i class="fas fa-download mr-1"></i>DL</span>':""}\n      </div>\n    </div>\n    <div class="flex items-center gap-1.5 flex-shrink-0 opacity-70 group-hover:opacity-100 transition">\n      <a href="${e.url}" target="_blank" class="w-7 h-7 flex items-center justify-center rounded-lg text-blue-400 hover:bg-blue-900/20 transition text-xs" title="Ouvrir"><i class="fas fa-external-link-alt"></i></a>\n      <button onclick="toggleMarketingFeatured('${e.id}', this)" class="w-7 h-7 flex items-center justify-center rounded-lg transition text-xs ${e.featured?"text-yellow-400 bg-yellow-900/20":"text-gray-600 hover:text-yellow-400 hover:bg-yellow-900/20"}" title="${e.featured?"Retirer une":"Mettre une"}"><i class="fas fa-star"></i></button>\n      <button onclick="toggleMarketingAsset('${e.id}', this)" class="w-7 h-7 flex items-center justify-center rounded-lg transition text-xs ${e.is_active?"text-green-400 bg-green-900/20":"text-gray-600 hover:text-green-400 hover:bg-green-900/20"}" title="${e.is_active?"Masquer":"Publier"}"><i class="fas ${e.is_active?"fa-eye":"fa-eye-slash"}"></i></button>\n      <button onclick="showEditAssetModal('${e.id}')" class="w-7 h-7 flex items-center justify-center rounded-lg text-gold-400 hover:bg-yellow-900/20 transition text-xs" title="Modifier"><i class="fas fa-pen"></i></button>\n      <button onclick="deleteAsset('${e.id}')" class="w-7 h-7 flex items-center justify-center rounded-lg text-red-400 hover:bg-red-900/20 transition text-xs" title="Supprimer"><i class="fas fa-trash"></i></button>\n    </div>\n  </div>`}const CAT_ICONS_LIST=["fa-folder","fa-file-contract","fa-bullhorn","fa-presentation-screen","fa-palette","fa-video","fa-graduation-cap","fa-star","fa-shield-alt","fa-gem","fa-crown","fa-chart-line","fa-handshake","fa-users","fa-globe","fa-tools","fa-photo-video"];function showAddMktgCategoryModal(){showModal(`\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center border-b border-dark-600 pb-3">\n      <h3 class="font-bold text-white text-lg"><i class="fas fa-plus-circle text-gold-400 mr-2"></i>Nouvelle catégorie</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Nom <span class="text-red-400">*</span></label>\n        <input id="nc-name" class="form-input" placeholder="Documents Officiels, Outils Promo...">\n      </div>\n      <div>\n        <label class="form-label">Icône FontAwesome</label>\n        <select id="nc-icon" class="form-input">${CAT_ICONS_LIST.map(e=>`<option value="${e}">${e.replace("fa-","")}</option>`).join("")}</select>\n      </div>\n      <div>\n        <label class="form-label">Couleur</label>\n        <select id="nc-color" class="form-input">\n          <option value="gold">Or</option>\n          <option value="blue">Bleu</option>\n          <option value="purple">Violet</option>\n          <option value="pink">Rose</option>\n          <option value="red">Rouge</option>\n          <option value="green">Vert</option>\n        </select>\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <textarea id="nc-desc" class="form-input" rows="2" placeholder="Courte description visible par les membres..."></textarea>\n      </div>\n    </div>\n\n    \x3c!-- Aperçu --\x3e\n    <div class="bg-dark-700 rounded-xl p-3 border border-dark-500">\n      <p class="text-xs text-gray-500 mb-2">Aperçu :</p>\n      <div id="nc-preview" class="flex items-center gap-3">\n        <div class="w-10 h-10 rounded-xl bg-yellow-500/10 border border-yellow-600/30 flex items-center justify-center">\n          <i id="nc-prev-icon" class="fas fa-folder text-yellow-400 text-lg"></i>\n        </div>\n        <div>\n          <div id="nc-prev-name" class="font-bold text-white text-sm">Nom de la catégorie</div>\n          <div id="nc-prev-desc" class="text-xs text-gray-500">Description...</div>\n        </div>\n      </div>\n    </div>\n\n    <button onclick="addMktgCategory()" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n      <i class="fas fa-plus-circle mr-2"></i>Créer la catégorie\n    </button>\n  </div>`),document.getElementById("nc-name")?.addEventListener("input",e=>{document.getElementById("nc-prev-name").textContent=e.target.value||"Nom de la catégorie"}),document.getElementById("nc-desc")?.addEventListener("input",e=>{document.getElementById("nc-prev-desc").textContent=e.target.value||"Description..."}),document.getElementById("nc-icon")?.addEventListener("change",e=>{document.getElementById("nc-prev-icon").className=`fas ${e.target.value} text-yellow-400 text-lg`})}async function addMktgCategory(){const e=document.getElementById("nc-name")?.value.trim();if(!e)return showToast("Nom requis","error");try{await apiAdmin("POST","/marketing/categories",{name:e,icon:document.getElementById("nc-icon")?.value||"fa-folder",color:document.getElementById("nc-color")?.value||"gold",description:document.getElementById("nc-desc")?.value.trim()||null}),closeModal(),showToast("Catégorie créée !"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function showEditMktgCategoryModal(e){let t;try{const n=await apiAdmin("GET","/marketing/categories");if(t=(n.categories||[]).find(t=>t.id===e),!t)return showToast("Catégorie introuvable","error")}catch(e){return showToast("Erreur chargement","error")}const n=CAT_ICONS_LIST.map(e=>`<option value="${e}" ${t.icon===e?"selected":""}>${e.replace("fa-","")}</option>`).join("");showModal(`\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center border-b border-dark-600 pb-3">\n      <h3 class="font-bold text-white text-lg"><i class="fas fa-pen text-gold-400 mr-2"></i>Modifier la catégorie</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <input type="hidden" id="ec-id" value="${t.id}">\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Nom <span class="text-red-400">*</span></label>\n        <input id="ec-name" class="form-input" value="${t.name}">\n      </div>\n      <div>\n        <label class="form-label">Icône</label>\n        <select id="ec-icon" class="form-input">${n}</select>\n      </div>\n      <div>\n        <label class="form-label">Couleur</label>\n        <select id="ec-color" class="form-input">\n          <option value="gold" ${"gold"===t.color?"selected":""}> Or</option>\n          <option value="blue" ${"blue"===t.color?"selected":""}>Bleu</option>\n          <option value="purple" ${"purple"===t.color?"selected":""}>Violet</option>\n          <option value="pink" ${"pink"===t.color?"selected":""}>Rose</option>\n          <option value="red" ${"red"===t.color?"selected":""}>Rouge</option>\n          <option value="green" ${"green"===t.color?"selected":""}>Vert</option>\n        </select>\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <textarea id="ec-desc" class="form-input" rows="2">${t.description||""}</textarea>\n      </div>\n      <div class="col-span-2 flex items-center gap-3">\n        <input type="checkbox" id="ec-active" ${t.is_active?"checked":""} class="w-4 h-4 accent-green-400">\n        <label for="ec-active" class="text-sm text-gray-300 cursor-pointer">Catégorie active (visible membres)</label>\n      </div>\n    </div>\n    <button onclick="saveMktgCategory()" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n      <i class="fas fa-save mr-2"></i>Enregistrer\n    </button>\n  </div>`)}async function saveMktgCategory(){const e=document.getElementById("ec-id")?.value,t=document.getElementById("ec-name")?.value.trim();if(!t)return showToast("Nom requis","error");try{await apiAdmin("PUT",`/marketing/categories/${e}`,{name:t,icon:document.getElementById("ec-icon")?.value,color:document.getElementById("ec-color")?.value,description:document.getElementById("ec-desc")?.value.trim()||null,is_active:document.getElementById("ec-active")?.checked}),closeModal(),showToast("Catégorie mise à jour !"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function deleteMktgCategory(e,t,n){if(confirm(n>0?`Supprimer la catégorie "${t}" ? Les ${n} document(s) associés seront désassociés (non supprimés).`:`Supprimer la catégorie "${t}" ?`))try{await apiAdmin("DELETE",`/marketing/categories/${e}`),showToast("Catégorie supprimée"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function showAddAssetModal(){let e=[];try{e=(await apiAdmin("GET","/marketing/categories")).categories||[]}catch(e){}showModal(`\n  <div class="p-6 space-y-4 max-h-[90vh] overflow-y-auto">\n    <div class="flex justify-between items-center sticky top-0 bg-dark-800 pb-2 border-b border-dark-600">\n      <h3 class="font-bold text-white text-lg"><i class="fas fa-plus-circle text-gold-400 mr-2"></i>Nouveau document marketing</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Titre <span class="text-red-400">*</span></label>\n        <input id="ma-title" class="form-input" placeholder="Plan de Compensation 2025">\n      </div>\n      <div>\n        <label class="form-label">Type <span class="text-red-400">*</span></label>\n        <select id="ma-type" class="form-input">\n          <option value="pdf">PDF</option>\n          <option value="image">Image</option>\n          <option value="video">Vidéo</option>\n          <option value="link">Lien</option>\n        </select>\n      </div>\n      <div>\n        <label class="form-label">Catégorie</label>\n        <select id="ma-cat-id" class="form-input">\n          <option value="">-- Sans catégorie --</option>\n          ${e.map(e=>`<option value="${e.id}">${e.name}</option>`).join("")}\n        </select>\n      </div>\n\n      \x3c!-- Zone UPLOAD UNIVERSEL --\x3e\n      <div class="col-span-2">\n        <div id="ma-upload-zone"></div>\n      </div>\n\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <textarea id="ma-desc" class="form-input" rows="2" placeholder="Description courte visible par les membres..."></textarea>\n      </div>\n      <div>\n        <label class="form-label">Taille du fichier</label>\n        <input id="ma-size" class="form-input" placeholder="1.2 MB (auto-détecté après upload)">\n      </div>\n      <div>\n        <label class="form-label">Couleur du tag</label>\n        <select id="ma-color" class="form-input">\n          <option value="gold">Or</option>\n          <option value="blue">Bleu</option>\n          <option value="green">Vert</option>\n          <option value="red">Rouge</option>\n          <option value="purple">Violet</option>\n          <option value="gray">Gris</option>\n        </select>\n      </div>\n      <div>\n        <label class="form-label">Ordre d'affichage</label>\n        <input id="ma-order" type="number" class="form-input" placeholder="0" value="0">\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="ma-downloadable" checked class="w-4 h-4 accent-yellow-400">\n        <label for="ma-downloadable" class="text-sm text-gray-300 cursor-pointer">Téléchargeable</label>\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="ma-featured" class="w-4 h-4 accent-yellow-400">\n        <label for="ma-featured" class="text-sm text-gray-300 cursor-pointer">Mettre à la une</label>\n      </div>\n    </div>\n\n    <button onclick="addAsset()" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition flex items-center justify-center gap-2">\n      <i class="fas fa-plus-circle"></i> Ajouter le document\n    </button>\n  </div>`),window._maUploadUid=createUploadZone({containerId:"ma-upload-zone",accept:"application/pdf,image/*,video/*,.pptx,.docx,.xlsx",purpose:"marketing",apiPrefix:"/api/admin",label:'Fichier <span class="text-red-400">*</span> — Uploadez ou collez un lien',getToken:()=>localStorage.getItem("leader_admin_token"),onUrl:(e,t,n)=>{if(e&&(document.getElementById("ma-size").value=n||"",!document.getElementById("ma-title").value&&t&&(document.getElementById("ma-title").value=t.replace(/\.[^.]+$/,"")),t)){const e=t.split(".").pop()?.toLowerCase(),n=document.getElementById("ma-type");n&&(["pdf"].includes(e)?n.value="pdf":["jpg","jpeg","png","gif","webp","svg"].includes(e)?n.value="image":["mp4","webm","mov"].includes(e)&&(n.value="video"))}}})}async function addAsset(){const title=document.getElementById('ma-title')?.value.trim();if(!title)return showToast('Titre requis','error');let url='';if(window._maUploadUid){url=uzGetUrl(window._maUploadUid)||''}if(!url){const urlInput=document.getElementById(window._maUploadUid+'-url-input');if(urlInput?.value?.trim().startsWith('http'))url=urlInput.value.trim()}if(!url)return showToast('Veuillez uploader un fichier ou entrer une URL','error');const type=document.getElementById('ma-type')?.value||'pdf';const cat_val=document.getElementById('ma-cat-id')?.value;const category_id=(cat_val&&cat_val!=='')?cat_val:null;const description=document.getElementById('ma-desc')?.value.trim()||null;const file_size=document.getElementById('ma-size')?.value.trim()||null;const tag_color=document.getElementById('ma-color')?.value||'gold';const sort_order=parseInt(document.getElementById('ma-order')?.value)||0;const is_downloadable=document.getElementById('ma-downloadable')?.checked!==false;const featured=!!document.getElementById('ma-featured')?.checked;const btn=document.querySelector('[onclick=\'addAsset()\']');if(btn){btn.disabled=true;btn.textContent='Envoi...'}try{await apiAdmin('POST','/marketing',{title,type,url,category_id,description,file_size,tag_color,sort_order,is_downloadable,featured});closeModal();showToast('Document ajouté avec succès !');window._mktgCatFilter='all';showAdminPage('marketing')}catch(err){if(btn){btn.disabled=false;btn.textContent='Ajouter le document'}showToast(err.error||err.message||'Erreur','error')}}async function showEditAssetModal(e){let t,n=[];try{const[a,s]=await Promise.all([apiAdmin("GET","/marketing"),apiAdmin("GET","/marketing/categories")]);if(t=(a.assets||[]).find(t=>t.id===e),n=s.categories||[],!t)return showToast("Document introuvable","error")}catch(e){return showToast("Erreur chargement","error")}const a=n.map(e=>`<option value="${e.id}" ${t.category_id===e.id?"selected":""}>${e.name}</option>`).join("");showModal(`\n  <div class="p-6 space-y-4 max-h-[90vh] overflow-y-auto">\n    <div class="flex justify-between items-center sticky top-0 bg-dark-800 pb-2 border-b border-dark-600">\n      <h3 class="font-bold text-white text-lg"><i class="fas fa-pen text-gold-400 mr-2"></i>Modifier le document</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <input type="hidden" id="me-id" value="${t.id}">\n\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Titre <span class="text-red-400">*</span></label>\n        <input id="me-title" class="form-input" value="${t.title||""}">\n      </div>\n      <div>\n        <label class="form-label">Type</label>\n        <select id="me-type" class="form-input">\n          <option value="pdf" ${"pdf"===t.type?"selected":""}>PDF</option>\n          <option value="image" ${"image"===t.type?"selected":""}>Image</option>\n          <option value="video" ${"video"===t.type?"selected":""}>Vidéo</option>\n          <option value="link" ${"link"===t.type?"selected":""}>Lien</option>\n        </select>\n      </div>\n      <div>\n        <label class="form-label">Catégorie</label>\n        <select id="me-cat-id" class="form-input">\n          <option value="">-- Sans catégorie --</option>\n          ${a}\n        </select>\n      </div>\n\n      \x3c!-- URL actuelle + possibilité de remplacer --\x3e\n      <div class="col-span-2">\n        <div class="bg-dark-700 border border-dark-500 rounded-xl p-3 mb-2 flex items-center gap-3 text-sm">\n          <i class="fas fa-link text-gray-400 flex-shrink-0"></i>\n          <span class="truncate text-gray-300 flex-1" title="${t.url||""}">${t.url||"(aucune URL)"}</span>\n          <span class="text-xs text-gray-600">URL actuelle</span>\n        </div>\n        <div id="me-upload-zone"></div>\n      </div>\n\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <textarea id="me-desc" class="form-input" rows="2">${t.description||""}</textarea>\n      </div>\n      <div>\n        <label class="form-label">Taille fichier</label>\n        <input id="me-size" class="form-input" value="${t.file_size||""}">\n      </div>\n      <div>\n        <label class="form-label">Couleur tag</label>\n        <select id="me-color" class="form-input">\n          <option value="gold" ${"gold"===t.tag_color?"selected":""}> Or</option>\n          <option value="blue" ${"blue"===t.tag_color?"selected":""}>Bleu</option>\n          <option value="green" ${"green"===t.tag_color?"selected":""}>Vert</option>\n          <option value="red" ${"red"===t.tag_color?"selected":""}>Rouge</option>\n          <option value="purple" ${"purple"===t.tag_color?"selected":""}>Violet</option>\n          <option value="gray" ${"gray"===t.tag_color?"selected":""}>Gris</option>\n        </select>\n      </div>\n      <div>\n        <label class="form-label">Ordre d'affichage</label>\n        <input id="me-order" type="number" class="form-input" value="${t.sort_order||0}">\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="me-downloadable" ${t.is_downloadable?"checked":""} class="w-4 h-4 accent-yellow-400">\n        <label for="me-downloadable" class="text-sm text-gray-300 cursor-pointer">Téléchargeable</label>\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="me-featured" ${t.featured?"checked":""} class="w-4 h-4 accent-yellow-400">\n        <label for="me-featured" class="text-sm text-gray-300 cursor-pointer">À la une</label>\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="me-active" ${t.is_active?"checked":""} class="w-4 h-4 accent-green-400">\n        <label for="me-active" class="text-sm text-gray-300 cursor-pointer">Publié</label>\n      </div>\n    </div>\n    <button onclick="saveAsset('${t.url||""}')" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition flex items-center justify-center gap-2">\n      <i class="fas fa-save"></i> Enregistrer\n    </button>\n  </div>`),window._meUploadUid=createUploadZone({containerId:"me-upload-zone",accept:"application/pdf,image/*,video/*,.pptx,.docx,.xlsx",purpose:"marketing",apiPrefix:"/api/admin",label:"Remplacer le fichier (optionnel)",getToken:()=>localStorage.getItem("leader_admin_token"),onUrl:(e,t,n)=>{e&&n&&(document.getElementById("me-size").value=n)}})}async function saveAsset(e){const t=document.getElementById("me-id")?.value,n=document.getElementById("me-title")?.value.trim();if(!n)return showToast("Titre requis","error");const a=(window._meUploadUid?uzGetUrl(window._meUploadUid):"")||e||"";if(!a)return showToast("URL manquante","error");try{await apiAdmin("PUT",`/marketing/${t}`,{title:n,url:a,type:document.getElementById("me-type")?.value,category_id:document.getElementById("me-cat-id")?.value||null,description:document.getElementById("me-desc")?.value.trim()||null,file_size:document.getElementById("me-size")?.value.trim()||null,tag_color:document.getElementById("me-color")?.value,sort_order:parseInt(document.getElementById("me-order")?.value)||0,is_downloadable:document.getElementById("me-downloadable")?.checked,featured:document.getElementById("me-featured")?.checked,is_active:document.getElementById("me-active")?.checked}),closeModal(),showToast("Document mis à jour !"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function toggleMarketingAsset(e,t){try{showToast((await apiAdmin("POST",`/marketing/${e}/toggle`)).is_active?"Document publié":"Document masqué"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function toggleMarketingFeatured(e,t){try{showToast((await apiAdmin("POST",`/marketing/${e}/featured`)).featured?"Mis à la une !":"Retiré de la une"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function deleteAsset(e){if(confirm("Supprimer définitivement ce document ? Cette action est irréversible."))try{await apiAdmin("DELETE",`/marketing/${e}`),showToast("Document supprimé"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function adminAdmins(e){e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const t=await apiAdmin("GET","/admins");e.innerHTML=`\n    <div class="space-y-4">\n      <div class="flex justify-end">\n        <button onclick="showAddAdminModal()" class="bg-red-700 text-white font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-red-600 transition">\n          <i class="fas fa-plus mr-2"></i>Nouvel administrateur\n        </button>\n      </div>\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">\n        <table class="data-table">\n          <thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Depuis</th></tr></thead>\n          <tbody>\n            ${(t.admins||[]).map(e=>`\n            <tr>\n              <td class="font-medium">${e.name}</td>\n              <td class="text-gray-400 text-sm">${e.email}</td>\n              <td><span class="text-xs px-2 py-0.5 rounded-full ${"super_admin"===e.role?"bg-red-500/20 text-red-400":"bg-gray-500/20 text-gray-400"}">${e.role}</span></td>\n              <td class="text-xs text-gray-500">${fmtDate(e.created_at)}</td>\n            </tr>`).join("")}\n          </tbody>\n        </table>\n      </div>\n    </div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="text-red-400 p-4">Erreur: ${t.error}</p>`}}}function showAddAdminModal(){showModal('\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center"><h3 class="font-bold text-lg">Nouvel administrateur</h3><button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button></div>\n    <div><label class="form-label">Nom complet</label><input id="na-name" class="form-input" placeholder="Jean Dupont"></div>\n    <div><label class="form-label">Email</label><input id="na-email" type="email" class="form-input" placeholder="admin@leadernetwork.com"></div>\n    <div><label class="form-label">Mot de passe</label><input id="na-pwd" type="password" class="form-input" placeholder="Minimum 8 caractères"></div>\n    <div><label class="form-label">Rôle</label>\n      <select id="na-role" class="form-input">\n        <option value="admin">Admin</option>\n        <option value="super_admin">Super Admin</option>\n      </select>\n    </div>\n    <div class="bg-red-900/20 border border-red-500/30 rounded-xl p-3 text-xs text-red-300">\n      <i class="fas fa-exclamation-triangle mr-1"></i>Un Super Admin a accès à toutes les fonctionnalités sans restriction.\n    </div>\n    <button onclick="createAdmin()" class="w-full bg-red-700 text-white font-bold py-3 rounded-xl hover:bg-red-600 transition">Créer l\'administrateur</button>\n  </div>')}async function createAdmin(){try{await apiAdmin("POST","/admins",{name:document.getElementById("na-name").value,email:document.getElementById("na-email").value,password:document.getElementById("na-pwd").value,role:document.getElementById("na-role").value}),closeModal(),showToast("Administrateur créé !"),showAdminPage("admins")}catch(e){showToast(e.error||"Erreur","error")}}async function impersonateMember(e,t){try{showToast(`Génération session pour ${t}...`,"success");const n=await apiAdmin("GET",`/members/${e}/impersonate`),a=`/member-view?impersonate=${encodeURIComponent(n.token)}`;window.open(a,"_blank")}catch(e){showToast(e.error||"Erreur impersonation","error")}}async function adminMemberWallet(e){showModal('<div class="flex justify-center py-12"><div class="loader"></div></div>');try{const t=await apiAdmin("GET",`/members/${e}/wallet-full`),n=t.member,a=t.wallet||{},s=t.dreamiles_wallet||{},r=t.pending_entries||[],i=t.credit_croissance||[],l=t.reserve_strategique||[],d=t.transactions||[],o=i.filter(e=>"available"===e.status).reduce((e,t)=>e+(t.amount||0),0),c=l.filter(e=>"locked"===e.status).reduce((e,t)=>e+(t.amount||0),0);showModal(`\n    <div class="p-6 space-y-5 max-h-[90vh] overflow-y-auto" style="min-width:700px">\n\n      \x3c!-- En-tête --\x3e\n      <div class="flex items-center justify-between">\n        <div>\n          <h3 class="font-bold text-xl text-gold-400">${n.first_name} ${n.last_name}</h3>\n          <div class="text-xs text-gray-400 font-mono mt-0.5">${n.unique_id} · ${n.email}</div>\n        </div>\n        <div class="flex gap-2">\n          <button onclick="impersonateMember('${n.id}','${n.first_name} ${n.last_name}')" class="text-xs bg-purple-700/40 text-purple-300 border border-purple-500/30 px-3 py-1.5 rounded-lg hover:bg-purple-700/60 transition">\n            <i class="fas fa-desktop mr-1"></i>Voir backoffice\n          </button>\n          <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1 ml-2"><i class="fas fa-times text-xl"></i></button>\n        </div>\n      </div>\n\n      \x3c!-- Onglets --\x3e\n      <div class="flex gap-1 border-b border-dark-600" id="wallet-tabs">\n        <button onclick="switchWalletTab('principal')" data-tab="principal" class="wallet-tab-btn active text-xs px-4 py-2 rounded-t-lg border-b-2 border-gold-400 text-gold-400 bg-dark-700">Principal</button>\n        <button onclick="switchWalletTab('pending')" data-tab="pending" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">En Attente</button>\n        <button onclick="switchWalletTab('cc')" data-tab="cc" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">Crédit Crois.</button>\n        <button onclick="switchWalletTab('rs')" data-tab="rs" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">Réserve Strat.</button>\n        <button onclick="switchWalletTab('luxia')" data-tab="luxia" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">Dreamiles</button>\n        <button onclick="switchWalletTab('history')" data-tab="history" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">Historique</button>\n      </div>\n\n      \x3c!-- Contenu onglets --\x3e\n      <div id="wallet-tab-content">\n\n        \x3c!-- TAB: PRINCIPAL --\x3e\n        <div id="tab-principal" class="wallet-tab space-y-4">\n          <div class="grid grid-cols-3 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-gold-400">${fmt$(a.balance)}</div>\n              <div class="text-xs text-gray-400 mt-1">Solde disponible</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-green-400">${fmt$(a.total_earned)}</div>\n              <div class="text-xs text-gray-400 mt-1">Total gagné</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-red-400">${fmt$(a.total_withdrawn)}</div>\n              <div class="text-xs text-gray-400 mt-1">Total retiré</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','principal','credit')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Créditer\n            </button>\n            <button onclick="walletOpModal('${e}','principal','debit')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-minus mr-2"></i>Débiter\n            </button>\n            <button onclick="walletOpModal('${e}','principal','force_balance')" class="bg-yellow-700/30 border border-yellow-500/30 text-yellow-300 py-3 rounded-xl hover:bg-yellow-700/50 transition text-sm font-semibold">\n              <i class="fas fa-balance-scale mr-2"></i>Forcer solde\n            </button>\n          </div>\n        </div>\n\n        \x3c!-- TAB: PENDING --\x3e\n        <div id="tab-pending" class="wallet-tab hidden space-y-4">\n          <div class="grid grid-cols-2 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-blue-400">${fmt$(a.pending_balance)}</div>\n              <div class="text-xs text-gray-400 mt-1">Solde en attente</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-gray-300">${r.length}</div>\n              <div class="text-xs text-gray-400 mt-1">Entrées actives</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','pending','credit')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Ajouter pending\n            </button>\n            <button onclick="walletOpModal('${e}','pending','debit')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-minus mr-2"></i>Réduire pending\n            </button>\n            <button onclick="walletOpModal('${e}','pending','release')" class="bg-gold-700/30 border border-gold-500/30 text-gold-300 py-3 rounded-xl hover:bg-gold-700/50 transition text-sm font-semibold">\n              <i class="fas fa-unlock mr-2"></i>Libérer → Principal\n            </button>\n          </div>\n          \x3c!-- Entrées pending --\x3e\n          <div class="bg-dark-700 rounded-xl border border-dark-500 overflow-hidden">\n            <div class="px-4 py-2 text-xs text-gray-400 font-semibold border-b border-dark-500">Entrées Pending Wallet</div>\n            ${0===r.length?'<p class="text-center text-gray-500 py-6 text-sm">Aucune entrée</p>':`\n            <div class="overflow-x-auto">\n              <table class="data-table text-xs">\n                <thead><tr><th>Type</th><th>Total</th><th>$/jour</th><th>Jours</th><th>Éligible</th><th>Statut</th><th>Actions</th></tr></thead>\n                <tbody>\n                  ${r.map(t=>`\n                  <tr>\n                    <td class="font-medium text-[10px]">${t.commission_type||t.commission_id?.substring(0,8)}</td>\n                    <td class="text-gold-400 font-bold">${fmt$(t.total_amount)}</td>\n                    <td>${fmt$(t.amount_per_day)}</td>\n                    <td>${t.days_paid}/${t.days_in_month}</td>\n                    <td class="text-[10px]">${fmtDate(t.eligible_date)}</td>\n                    <td><span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${"active"===t.status?"bg-green-500/20 text-green-400":"completed"===t.status?"bg-gray-500/20 text-gray-400":"bg-yellow-500/20 text-yellow-400"}">${t.status}</span></td>\n                    <td>\n                      <div class="flex gap-1">\n                        <button onclick="editPendingEntryModal('${e}','${t.id}',${t.days_paid},'${t.eligible_date}')" class="text-[9px] bg-blue-700 text-white px-2 py-1 rounded hover:bg-blue-600 transition"></button>\n                        <button onclick="releaseEntryNow('${e}','${t.id}',${t.amount_per_day})" class="text-[9px] bg-gold-700/30 text-gold-300 px-2 py-1 rounded hover:bg-gold-700/50 transition"></button>\n                      </div>\n                    </td>\n                  </tr>`).join("")}\n                </tbody>\n              </table>\n            </div>`}\n          </div>\n        </div>\n\n        \x3c!-- TAB: CRÉDIT CROISSANCE --\x3e\n        <div id="tab-cc" class="wallet-tab hidden space-y-4">\n          <div class="grid grid-cols-2 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-emerald-400">${fmt$(o)}</div>\n              <div class="text-xs text-gray-400 mt-1">Crédit Croissance disponible</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-gray-300">${i.length}</div>\n              <div class="text-xs text-gray-400 mt-1">Entrées totales</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','cc','credit')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Ajouter CC\n            </button>\n            <button onclick="showToast('Sélectionnez une entrée dans le tableau','error')" class="bg-blue-700 border border-blue-500/30 text-white py-3 rounded-xl hover:bg-blue-600 transition text-sm font-semibold">\n              <i class="fas fa-lock-open mr-2"></i>Libérer entrée\n            </button>\n            <button onclick="showToast('Sélectionnez une entrée dans le tableau','error')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-times mr-2"></i>Annuler entrée\n            </button>\n          </div>\n          <div class="bg-dark-700 rounded-xl border border-dark-500 overflow-hidden">\n            <div class="px-4 py-2 text-xs text-gray-400 font-semibold border-b border-dark-500">Entrées Crédit Croissance</div>\n            ${0===i.length?'<p class="text-center text-gray-500 py-6 text-sm">Aucune entrée</p>':`\n            <div class="overflow-x-auto">\n              <table class="data-table text-xs">\n                <thead><tr><th>Montant</th><th>Période</th><th>Statut</th><th>Créé</th><th>Actions</th></tr></thead>\n                <tbody>\n                  ${i.map(t=>`\n                  <tr>\n                    <td class="font-bold text-emerald-400">${fmt$(t.amount)}</td>\n                    <td class="text-gray-400">${t.period||"—"}</td>\n                    <td><span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${"available"===t.status?"bg-green-500/20 text-green-400":"used"===t.status?"bg-gray-500/20 text-gray-400":"bg-red-500/20 text-red-400"}">${t.status}</span></td>\n                    <td class="text-[10px] text-gray-500">${fmtDate(t.created_at)}</td>\n                    <td>\n                      <div class="flex gap-1">\n                        <button onclick="walletEntryOp('${e}','cc','unlock','${t.id}')" class="text-[9px] bg-blue-700 text-white px-2 py-1 rounded hover:bg-blue-600 transition"> Libérer</button>\n                        <button onclick="walletEntryOp('${e}','cc','cancel','${t.id}')" class="text-[9px] bg-red-700/30 text-red-300 px-2 py-1 rounded hover:bg-red-700/50 transition"> Annuler</button>\n                      </div>\n                    </td>\n                  </tr>`).join("")}\n                </tbody>\n              </table>\n            </div>`}\n          </div>\n        </div>\n\n        \x3c!-- TAB: RÉSERVE STRATÉGIQUE --\x3e\n        <div id="tab-rs" class="wallet-tab hidden space-y-4">\n          <div class="grid grid-cols-2 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-violet-400">${fmt$(c)}</div>\n              <div class="text-xs text-gray-400 mt-1">Réserve Stratégique — en épargne</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-gray-300">${l.length}</div>\n              <div class="text-xs text-gray-400 mt-1">Entrées totales</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','rs','credit')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Ajouter RS\n            </button>\n            <button onclick="showToast('Sélectionnez une entrée dans le tableau','error')" class="bg-violet-700/30 border border-violet-500/30 text-violet-300 py-3 rounded-xl hover:bg-violet-700/50 transition text-sm font-semibold">\n              <i class="fas fa-unlock mr-2"></i>Libérer → Principal\n            </button>\n            <button onclick="showToast('Sélectionnez une entrée dans le tableau','error')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-times mr-2"></i>Annuler entrée\n            </button>\n          </div>\n          <div class="bg-dark-700 rounded-xl border border-dark-500 overflow-hidden">\n            <div class="px-4 py-2 text-xs text-gray-400 font-semibold border-b border-dark-500">Entrées Réserve Stratégique</div>\n            ${0===l.length?'<p class="text-center text-gray-500 py-6 text-sm">Aucune entrée</p>':`\n            <div class="overflow-x-auto">\n              <table class="data-table text-xs">\n                <thead><tr><th>Montant</th><th>Période</th><th>Libérable le</th><th>Statut</th><th>Actions</th></tr></thead>\n                <tbody>\n                  ${l.map(t=>`\n                  <tr>\n                    <td class="font-bold text-violet-400">${fmt$(t.amount)}</td>\n                    <td class="text-gray-400">${t.period||"—"}</td>\n                    <td class="text-[10px] text-orange-400">${fmtDate(t.locked_until)}</td>\n                    <td><span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${"locked"===t.status?"bg-orange-500/20 text-orange-400":"unlocked"===t.status?"bg-green-500/20 text-green-400":"bg-red-500/20 text-red-400"}">${"locked"===t.status?"En épargne":"unlocked"===t.status?"Libéré":t.status}</span></td>\n                    <td>\n                      <div class="flex gap-1">\n                        <button onclick="walletEntryOp('${e}','rs','unlock','${t.id}')" class="text-[9px] bg-violet-700/30 text-violet-300 px-2 py-1 rounded hover:bg-violet-700/50 transition"> Libérer</button>\n                        <button onclick="walletEntryOp('${e}','rs','cancel','${t.id}')" class="text-[9px] bg-red-700/30 text-red-300 px-2 py-1 rounded hover:bg-red-700/50 transition"> Annuler</button>\n                      </div>\n                    </td>\n                  </tr>`).join("")}\n                </tbody>\n              </table>\n            </div>`}\n          </div>\n        </div>\n\n        \x3c!-- TAB: DREAMILES --\x3e\n        <div id="tab-luxia" class="wallet-tab hidden space-y-4">\n          <div class="grid grid-cols-3 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-amber-400">${(s.dreamiles||0).toLocaleString()} DRM</div>\n              <div class="text-xs text-gray-400 mt-1">Dreamiles disponibles</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-green-400">${(s.total_earned||0).toLocaleString()}</div>\n              <div class="text-xs text-gray-400 mt-1">Total gagné</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-blue-400">${(s.total_converted||0).toLocaleString()}</div>\n              <div class="text-xs text-gray-400 mt-1">Total converti</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','luxia','credit')" class="bg-amber-700/30 border border-amber-500/30 text-amber-300 py-3 rounded-xl hover:bg-amber-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Ajouter DRM\n            </button>\n            <button onclick="walletOpModal('${e}','luxia','debit')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-minus mr-2"></i>Retirer DRM\n            </button>\n            <button onclick="walletOpModal('${e}','luxia','convert')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-exchange-alt mr-2"></i>Convertir → $\n            </button>\n          </div>\n        </div>\n\n        \x3c!-- TAB: HISTORIQUE --\x3e\n        <div id="tab-history" class="wallet-tab hidden">\n          <div class="bg-dark-700 rounded-xl border border-dark-500 overflow-hidden">\n            <div class="px-4 py-2 text-xs text-gray-400 font-semibold border-b border-dark-500">50 dernières transactions</div>\n            ${0===d.length?'<p class="text-center text-gray-500 py-6 text-sm">Aucune transaction</p>':`\n            <div class="overflow-x-auto">\n              <table class="data-table text-xs">\n                <thead><tr><th>Date</th><th>Wallet</th><th>Type</th><th>Avant</th><th>Montant</th><th>Après</th><th>Description</th></tr></thead>\n                <tbody>\n                  ${d.map(e=>`\n                  <tr>\n                    <td class="text-[10px] text-gray-500 whitespace-nowrap">${fmtDatetime(e.created_at)}</td>\n                    <td><span class="text-[9px] px-1.5 py-0.5 rounded bg-dark-600 text-gray-300">${e.wallet_type}</span></td>\n                    <td><span class="text-[9px] px-1.5 py-0.5 rounded ${e.transaction_type?.startsWith("admin")?"bg-orange-500/20 text-orange-400":"bg-dark-600 text-gray-400"}">${e.transaction_type}</span></td>\n                    <td class="text-right text-gray-500">${fmt$(e.balance_before)}</td>\n                    <td class="text-right font-bold ${(e.amount||0)>=0?"text-green-400":"text-red-400"}">${(e.amount||0)>=0?"+":""}${fmt$(e.amount)}</td>\n                    <td class="text-right font-bold text-gold-400">${fmt$(e.balance_after)}</td>\n                    <td class="text-[10px] text-gray-400 max-w-[180px] truncate" title="${e.description||""}">${e.description||"—"}</td>\n                  </tr>`).join("")}\n                </tbody>\n              </table>\n            </div>`}\n          </div>\n        </div>\n\n      </div>\x3c!-- /wallet-tab-content --\x3e\n    </div>`),window._walletAdminMemberId=e}catch(e){showModal(`<div class="p-6 text-red-400">Erreur : ${e.error||e.message}</div>`)}}function switchWalletTab(e){document.querySelectorAll(".wallet-tab").forEach(e=>e.classList.add("hidden")),document.querySelectorAll(".wallet-tab-btn").forEach(t=>{const n=t.dataset.tab===e;t.classList.toggle("active",n),t.classList.toggle("border-gold-400",n),t.classList.toggle("text-gold-400",n),t.classList.toggle("bg-dark-700",n),t.classList.toggle("border-transparent",!n),t.classList.toggle("text-gray-400",!n),t.classList.toggle("bg-dark-700",!1)});const t=document.getElementById(`tab-${e}`);t&&t.classList.remove("hidden"),document.querySelector(`[data-tab="${e}"]`)?.classList.add("bg-dark-700")}function walletOpModal(e,t,n){const a={"principal:credit":{title:"Créditer Portefeuille Principal",amountLabel:"Montant à créditer ($)",showAmount:!0},"principal:debit":{title:"Débiter Portefeuille Principal",amountLabel:"Montant à débiter ($)",showAmount:!0},"principal:force_balance":{title:"Forcer le solde principal",amountLabel:"Nouveau solde ($)",showAmount:!0},"pending:credit":{title:"Ajouter au Wallet En Attente",amountLabel:"Montant à ajouter ($)",showAmount:!0},"pending:debit":{title:"Réduire le Wallet En Attente",amountLabel:"Montant à réduire ($)",showAmount:!0},"pending:release":{title:"Libérer Pending vers Principal",amountLabel:"Montant à libérer ($)",showAmount:!0},"cc:credit":{title:"Ajouter Crédit Croissance",amountLabel:"Montant ($)",showAmount:!0},"rs:credit":{title:"Ajouter Réserve Stratégique",amountLabel:"Montant ($)",showAmount:!0},"luxia:credit":{title:"Ajouter Dreamiles",amountLabel:"Nombre de Dreamiles",showAmount:!0},"luxia:debit":{title:"Retirer Dreamiles",amountLabel:"Nombre de Dreamiles",showAmount:!0},"luxia:convert":{title:"Convertir Dreamiles en $",amountLabel:"Dreamiles à convertir",showAmount:!0}}[`${t}:${n}`]||{title:"Opération wallet",amountLabel:"Montant",showAmount:!0};showModal(`\n  <div class="p-6 space-y-4" style="min-width:420px">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">${a.title}</h3>\n      <button onclick="adminMemberWallet('${e}')" class="text-gray-400 hover:text-white p-1"><i class="fas fa-arrow-left"></i></button>\n    </div>\n    <div class="bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-3 text-xs text-yellow-300">\n      <i class="fas fa-exclamation-triangle mr-2"></i>Cette opération est <strong>irréversible</strong> et sera enregistrée dans le journal d'audit.\n    </div>\n    ${a.showAmount?`\n    <div>\n      <label class="form-label">${a.amountLabel}</label>\n      <input id="wop-amount" type="number" step="0.01" min="0" class="form-input" placeholder="0.00">\n    </div>`:""}\n    <div>\n      <label class="form-label">Justification <span class="text-red-400">*</span></label>\n      <textarea id="wop-desc" class="form-input" rows="3" placeholder="Raison de cette opération (obligatoire)..."></textarea>\n    </div>\n    <div class="flex gap-3">\n      <button onclick="adminMemberWallet('${e}')" class="flex-1 bg-dark-600 text-gray-300 py-3 rounded-xl hover:bg-dark-500 transition font-semibold">Annuler</button>\n      <button onclick="execWalletOp('${e}','${t}','${n}')" class="flex-1 bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n        <i class="fas fa-check mr-2"></i>Confirmer\n      </button>\n    </div>\n  </div>`)}async function execWalletOp(e,t,n){const a=parseFloat(document.getElementById("wop-amount")?.value||"0"),s=document.getElementById("wop-desc")?.value?.trim();if(s)if(a<=0&&"force_balance"!==n)showToast("Montant invalide","error");else try{await apiAdmin("POST",`/members/${e}/wallet-operation`,{wallet_type:t,operation:n,amount:a,description:s}),showToast("Opération effectuée avec succès"),adminMemberWallet(e)}catch(e){showToast(e.error||"Erreur","error")}else showToast("Justification obligatoire","error")}async function walletEntryOp(e,t,n,a){const s=prompt("Justification obligatoire :");if(s&&s.trim())try{await apiAdmin("POST",`/members/${e}/wallet-operation`,{wallet_type:t,operation:n,entry_id:a,description:s.trim()}),showToast("Opération effectuée"),adminMemberWallet(e)}catch(e){showToast(e.error||"Erreur","error")}else showToast("Justification requise","error")}function editPendingEntryModal(e,t,n,a){showModal(`\n  <div class="p-6 space-y-4" style="min-width:400px">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Modifier l'entrée Pending</h3>\n      <button onclick="adminMemberWallet('${e}')" class="text-gray-400 hover:text-white p-1"><i class="fas fa-arrow-left"></i></button>\n    </div>\n    <div>\n      <label class="form-label">Jours déjà payés</label>\n      <input id="ep-days" type="number" min="0" class="form-input" value="${n}">\n    </div>\n    <div>\n      <label class="form-label">Date d'éligibilité</label>\n      <input id="ep-date" type="date" class="form-input" value="${a?.substring(0,10)||""}">\n    </div>\n    <div>\n      <label class="form-label">Justification <span class="text-red-400">*</span></label>\n      <textarea id="ep-desc" class="form-input" rows="2" placeholder="Raison de la modification..."></textarea>\n    </div>\n    <div class="flex gap-3">\n      <button onclick="adminMemberWallet('${e}')" class="flex-1 bg-dark-600 text-gray-300 py-3 rounded-xl hover:bg-dark-500 transition">Annuler</button>\n      <button onclick="saveEditPendingEntry('${e}','${t}')" class="flex-1 bg-blue-600 text-white font-bold py-3 rounded-xl hover:bg-blue-500 transition">\n        <i class="fas fa-save mr-2"></i>Sauvegarder\n      </button>\n    </div>\n  </div>`)}async function saveEditPendingEntry(e,t){const n=parseInt(document.getElementById("ep-days")?.value),a=document.getElementById("ep-date")?.value,s=document.getElementById("ep-desc")?.value?.trim();if(s)try{await apiAdmin("POST",`/members/${e}/wallet-operation`,{wallet_type:"pending",operation:"edit_entry",entry_id:t,days_paid:n,eligible_date:a,description:s}),showToast("Entrée modifiée"),adminMemberWallet(e)}catch(e){showToast(e.error||"Erreur","error")}else showToast("Justification obligatoire","error")}async function releaseEntryNow(e,t,n){const a=prompt(`Libérer cette entrée (${fmt$(n)}/j) maintenant ?\nJustification :`);if(a&&a.trim())try{await apiAdmin("POST",`/members/${e}/wallet-operation`,{wallet_type:"pending",operation:"release",amount:n,description:`[Release Manuel] ${a.trim()}`}),showToast("Montant libéré vers le principal"),adminMemberWallet(e)}catch(e){showToast(e.error||"Erreur","error")}}async function adminAuditLog(e){e.innerHTML='\n  <div class="space-y-4">\n    <div class="flex items-center gap-3 flex-wrap">\n      <h2 class="text-lg font-bold text-gold-400"><i class="fas fa-shield-alt mr-2"></i>Journal d\'Audit Admin</h2>\n      <input id="audit-search-member" type="text" placeholder="Filtrer par membre ID..." class="form-input w-56 text-sm">\n      <select id="audit-filter-action" class="form-input w-48 text-sm">\n        <option value="">Toutes les actions</option>\n        <option value="impersonate">Impersonation</option>\n        <option value="wallet_credit">Crédit Wallet</option>\n        <option value="wallet_debit">Débit Wallet</option>\n        <option value="wallet_release">Libération Pending</option>\n        <option value="wallet_force">Force Solde</option>\n        <option value="wallet_edit">Modification Entrée</option>\n      </select>\n      <button onclick="loadAuditLog()" class="bg-gold-500 text-dark-900 font-bold px-4 py-2 rounded-xl text-sm hover:bg-gold-400 transition">\n        <i class="fas fa-search mr-2"></i>Filtrer\n      </button>\n    </div>\n    <div id="audit-table-wrap" class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden"></div>\n  </div>',loadAuditLog()}async function loadAuditLog(pg,pp){var page=pg||(window._auditPage||1),perPage=pp||(window._auditPerPage||25);window._auditPage=page;window._auditPerPage=perPage;const e=document.getElementById("audit-table-wrap");if(!e)return;e.innerHTML='<div class="flex justify-center py-8"><div class="loader"></div></div>';const t=document.getElementById("audit-search-member")?.value||"",n=document.getElementById("audit-filter-action")?.value||"";try{const a=await apiAdmin("GET",`/audit-log?page=${page}&per_page=${perPage}&member_id=${encodeURIComponent(t)}&action=${encodeURIComponent(n)}`);const _auditTotal=a.total||0;const s=a.logs||[];e.innerHTML=0===s.length?'<p class="text-center text-gray-500 py-10">Aucune entrée dans le journal</p>':`\n      <div class="overflow-x-auto">\n        <table class="data-table text-xs">\n          <thead>\n            <tr>\n              <th>Date (Maurice)</th>\n              <th>Admin</th>\n              <th>Membre</th>\n              <th>Action</th>\n              <th>Wallet</th>\n              <th>Montant</th>\n              <th>Justification</th>\n            </tr>\n          </thead>\n          <tbody>\n            ${s.map(e=>`\n            <tr>\n              <td class="text-[10px] text-gray-500 whitespace-nowrap">${fmtDatetime(e.created_at)}</td>\n              <td class="text-blue-300 text-[11px]">${e.admin_email||"—"}</td>\n              <td>\n                ${e.member_unique_id?`<span class="text-gold-400 font-mono text-[10px]">${e.member_unique_id}</span>`:'<span class="text-gray-500">—</span>'}\n              </td>\n              <td>\n                <span class="px-2 py-0.5 rounded text-[9px] font-bold ${"impersonate"===e.action?"bg-purple-500/20 text-purple-300":e.action?.includes("credit")?"bg-green-500/20 text-green-400":e.action?.includes("debit")?"bg-red-500/20 text-red-400":e.action?.includes("release")?"bg-gold-500/20 text-gold-400":"bg-gray-500/20 text-gray-400"}">${e.action}</span>\n              </td>\n              <td class="text-gray-400">${e.wallet_type||"—"}</td>\n              <td class="font-bold text-right ${(e.amount||0)>=0?"text-green-400":"text-red-400"}">\n                ${null!=e.amount?(e.amount>=0?"+":"")+fmt$(e.amount):"—"}\n              </td>\n              <td class="text-gray-400 max-w-[200px] truncate text-[10px]" title="${e.description||""}">${e.description||"—"}</td>\n            </tr>`).join("")}\n          </tbody>\n        </table>\n      </div>\n      <div class="px-6 py-3 text-xs text-gray-500 border-t border-dark-600">${a.total||0} entrée(s) au total</div>\n      <div id=\"audit-pagination\"></div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="p-4 text-red-400">Erreur : ${t.error||"Inconnue"}</p>`}}renderPagination("audit-pagination",_auditTotal,page,perPage,loadAuditLog,function(pp,pg){window._auditPerPage=pp;loadAuditLog(pg,pp);});}async function _cfgRender_ccwithdrawals(el){
+async function adminMarketing(e){e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const[t,n]=await Promise.all([apiAdmin("GET","/marketing"),apiAdmin("GET","/marketing/categories")]),a=t.assets||[],s=t.stats||{},r=n.categories||[],i=window._mktgCatFilter||"all",l=window._mktgTab||"assets";let d=a;"uncat"===i?d=a.filter(e=>!e.category_id):"all"!==i&&(d=a.filter(e=>e.category_id===i)),e.innerHTML=`\n    <div class="space-y-6">\n\n      \x3c!-- STATS --\x3e\n      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">\n        <div class="stat-card">\n          <div class="text-xs text-gray-400 mb-1">Total documents</div>\n          <div class="text-2xl font-bold text-white">${s.total||0}</div>\n        </div>\n        <div class="stat-card">\n          <div class="text-xs text-gray-400 mb-1">Publiés</div>\n          <div class="text-2xl font-bold text-green-400">${s.active||0}</div>\n        </div>\n        <div class="stat-card">\n          <div class="text-xs text-gray-400 mb-1">À la une</div>\n          <div class="text-2xl font-bold text-yellow-400">${s.featured||0}</div>\n        </div>\n        <div class="stat-card">\n          <div class="text-xs text-gray-400 mb-1">Catégories</div>\n          <div class="text-2xl font-bold text-blue-400">${r.length}</div>\n        </div>\n      </div>\n\n      \x3c!-- TABS PRINCIPAUX --\x3e\n      <div class="flex gap-1 bg-dark-800 rounded-2xl border border-dark-600 p-1">\n        <button onclick="window._mktgTab='assets'; showAdminPage('marketing')"\n          class="flex-1 py-2.5 px-4 rounded-xl text-sm font-medium transition ${"assets"===l?"bg-gold-500 text-dark-900":"text-gray-400 hover:text-white"}">\n          <i class="fas fa-th-list mr-2"></i>Documents <span class="ml-1 opacity-70">(${a.length})</span>\n        </button>\n        <button onclick="window._mktgTab='categories'; showAdminPage('marketing')"\n          class="flex-1 py-2.5 px-4 rounded-xl text-sm font-medium transition ${"categories"===l?"bg-gold-500 text-dark-900":"text-gray-400 hover:text-white"}">\n          <i class="fas fa-tags mr-2"></i>Gérer les catégories <span class="ml-1 opacity-70">(${r.length})</span>\n        </button>\n      </div>\n\n      ${"categories"===l?`\n      \x3c!-- ═══════════════════ ONGLET CATÉGORIES ═══════════════════ --\x3e\n      <div class="space-y-4">\n        <div class="flex items-center justify-between">\n          <div>\n            <h3 class="font-bold text-white text-lg">Catégories d'assets</h3>\n            <p class="text-xs text-gray-500 mt-0.5">Organisez vos documents par catégorie pour une meilleure expérience membre</p>\n          </div>\n          <button onclick="showAddMktgCategoryModal()"\n            class="bg-gold-500 text-dark-900 font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-gold-400 transition flex items-center gap-2">\n            <i class="fas fa-plus"></i> Nouvelle catégorie\n          </button>\n        </div>\n\n        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">\n          ${r.map(e=>{const t=catPal(e.color);return`\n          <div class="bg-dark-800 border ${t.border} rounded-2xl p-5 space-y-3 hover:border-opacity-60 transition group">\n            \x3c!-- Header catégorie --\x3e\n            <div class="flex items-start justify-between">\n              <div class="flex items-center gap-3">\n                <div class="w-11 h-11 rounded-xl ${t.bg} border ${t.border} flex items-center justify-center flex-shrink-0">\n                  <i class="fas ${e.icon||"fa-folder"} ${t.text} text-xl"></i>\n                </div>\n                <div>\n                  <div class="font-bold text-white text-sm">${e.name}</div>\n                  <div class="text-xs ${t.text} mt-0.5">${e.assets_count||0} document${1!==e.assets_count?"s":""}</div>\n                </div>\n              </div>\n              <div class="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">\n                <button onclick="showEditMktgCategoryModal('${e.id}')" class="w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-gold-400 hover:bg-yellow-900/20 transition text-xs">\n                  <i class="fas fa-pen"></i>\n                </button>\n                <button onclick="deleteMktgCategory('${e.id}','${e.name.replace(/'/g,"\\'")}',${e.assets_count||0})" class="w-7 h-7 flex items-center justify-center rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-900/20 transition text-xs">\n                  <i class="fas fa-trash"></i>\n                </button>\n              </div>\n            </div>\n            ${e.description?`<p class="text-xs text-gray-500 leading-relaxed">${e.description}</p>`:""}\n            \x3c!-- Aperçu des assets de cette catégorie --\x3e\n            ${a.filter(t=>t.category_id===e.id).slice(0,3).map(e=>`\n            <div class="flex items-center gap-2 text-xs text-gray-500">\n              <i class="fas ${MKTG_TYPE_ICONS[e.type]||"fa-file"} text-gray-600 w-4"></i>\n              <span class="truncate">${e.title}</span>\n              ${e.is_active?"":'<span class="text-gray-700 ml-auto">masqué</span>'}\n            </div>`).join("")}\n            ${(e.assets_count||0)>3?`<div class="text-xs text-gray-600 italic">+ ${e.assets_count-3} autres</div>`:""}\n          </div>`}).join("")||'\n          <div class="col-span-3 text-center py-16 text-gray-500">\n            <i class="fas fa-tags text-4xl mb-4 text-gray-700"></i>\n            <p class="font-medium">Aucune catégorie créée</p>\n            <p class="text-sm text-gray-600 mt-1">Créez votre première catégorie pour organiser vos assets marketing</p>\n          </div>'}\n        </div>\n      </div>\n\n      `:`\n      \x3c!-- ═══════════════════ ONGLET DOCUMENTS ═══════════════════ --\x3e\n\n      \x3c!-- FILTRES CATÉGORIES --\x3e\n      <div class="flex flex-wrap gap-2 items-center">\n        <button onclick="window._mktgCatFilter='all'; showAdminPage('marketing')"\n          class="text-xs px-3 py-1.5 rounded-xl border transition ${"all"===i?"bg-gold-500 text-dark-900 border-gold-500 font-bold":"bg-dark-700 text-gray-400 border-dark-600 hover:text-white"}">\n          <i class="fas fa-th mr-1"></i>Tous (${a.length})\n        </button>\n        ${r.map(e=>{const t=catPal(e.color),n=a.filter(t=>t.category_id===e.id).length;return`\n        <button onclick="window._mktgCatFilter='${e.id}'; showAdminPage('marketing')"\n          class="text-xs px-3 py-1.5 rounded-xl border transition flex items-center gap-1.5 ${i===e.id?`${t.bg} ${t.text} ${t.border} font-bold`:"bg-dark-700 text-gray-400 border-dark-600 hover:text-white"}">\n          <i class="fas ${e.icon||"fa-folder"}"></i>${e.name} (${n})\n        </button>`}).join("")}\n        ${a.filter(e=>!e.category_id).length>0?`\n        <button onclick="window._mktgCatFilter='uncat'; showAdminPage('marketing')"\n          class="text-xs px-3 py-1.5 rounded-xl border transition ${"uncat"===i?"bg-gray-600 text-white border-gray-500 font-bold":"bg-dark-700 text-gray-500 border-dark-600 hover:text-white"}">\n          <i class="fas fa-question-circle mr-1"></i>Sans catégorie (${a.filter(e=>!e.category_id).length})\n        </button>`:""}\n        <button onclick="showAddAssetModal()" class="ml-auto bg-gold-500 text-dark-900 font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-gold-400 transition flex items-center gap-2">\n          <i class="fas fa-plus"></i> Ajouter\n        </button>\n      </div>\n\n      \x3c!-- LISTE DES ASSETS par catégorie --\x3e\n      ${"all"!==i?`\n      \x3c!-- Vue filtrée : liste simple --\x3e\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">\n        <div class="px-6 py-4 border-b border-dark-600">\n          <h3 class="font-bold text-white">\n            ${"uncat"===i?"Documents sans catégorie":(()=>{const e=r.find(e=>e.id===i);return e?`<i class="fas ${e.icon||"fa-folder"} ${catPal(e.color).text} mr-2"></i>${e.name}`:"Documents"})()}\n            <span class="text-gray-500 font-normal ml-2">(${d.length})</span>\n          </h3>\n        </div>\n        <div class="divide-y divide-dark-600">\n          ${d.map(e=>mktgAssetRow(e,r)).join("")||'<div class="p-8 text-center text-gray-500 text-sm">Aucun document dans cette catégorie</div>'}\n        </div>\n      </div>\n      `:`\n      \x3c!-- Vue complète : groupée par catégorie --\x3e\n      ${r.map(e=>{const t=a.filter(t=>t.category_id===e.id);if(0===t.length)return"";const n=catPal(e.color);return`\n        <div class="bg-dark-800 rounded-2xl border ${n.border} overflow-hidden">\n          <div class="px-6 py-4 border-b border-dark-600 flex items-center justify-between">\n            <div class="flex items-center gap-3">\n              <div class="w-9 h-9 rounded-xl ${n.bg} flex items-center justify-center">\n                <i class="fas ${e.icon||"fa-folder"} ${n.text}"></i>\n              </div>\n              <div>\n                <h3 class="font-bold text-white">${e.name}</h3>\n                ${e.description?`<p class="text-xs text-gray-500">${e.description}</p>`:""}\n              </div>\n            </div>\n            <span class="text-xs ${n.text} ${n.bg} px-2.5 py-1 rounded-full border ${n.border}">${t.length} document${1!==t.length?"s":""}</span>\n          </div>\n          <div class="divide-y divide-dark-600">\n            ${t.map(e=>mktgAssetRow(e,r)).join("")}\n          </div>\n        </div>`}).join("")}\n      ${a.filter(e=>!e.category_id).length>0?`\n      <div class="bg-dark-800 rounded-2xl border border-dark-600/50 border-dashed overflow-hidden">\n        <div class="px-6 py-4 border-b border-dark-600 flex items-center justify-between">\n          <div class="flex items-center gap-3">\n            <div class="w-9 h-9 rounded-xl bg-gray-600/20 flex items-center justify-center">\n              <i class="fas fa-question-circle text-gray-500"></i>\n            </div>\n            <h3 class="font-bold text-gray-400">Sans catégorie</h3>\n          </div>\n          <span class="text-xs text-gray-500">${a.filter(e=>!e.category_id).length} document(s)</span>\n        </div>\n        <div class="divide-y divide-dark-600">\n          ${a.filter(e=>!e.category_id).map(e=>mktgAssetRow(e,r)).join("")}\n        </div>\n      </div>`:""}\n      `}\n\n      \x3c!-- INFO BOX --\x3e\n      <div class="bg-dark-800 rounded-2xl border border-dark-600/50 p-4 text-xs text-gray-400 flex items-start gap-3">\n        <i class="fas fa-info-circle text-blue-400 mt-0.5 flex-shrink-0"></i>\n        <div>\n          <strong class="text-white">Conseil :</strong>\n          Assignez chaque document à une catégorie pour que les membres puissent naviguer facilement.\n          Utilisez l'onglet <em>Catégories</em> pour créer et gérer vos catégories personnalisées.\n        </div>\n      </div>\n      `}\n    </div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="text-red-400 p-4">Erreur: ${t.error||t.message}</p>`}}}function mktgAssetRow(e,t){return`\n  <div class="flex items-center gap-3 px-6 py-4 hover:bg-dark-700/50 transition group" data-id="${e.id}">\n    <div class="w-9 h-9 rounded-xl bg-${MKTG_TYPE_COLORS[e.type]||"gray"}-900/40 flex items-center justify-center flex-shrink-0">\n      <i class="fas ${MKTG_TYPE_ICONS[e.type]||"fa-file"} text-${MKTG_TYPE_COLORS[e.type]||"gray"}-400 text-sm"></i>\n    </div>\n    <div class="flex-1 min-w-0">\n      <div class="flex items-center gap-2 mb-0.5 flex-wrap">\n        <span class="font-semibold text-sm text-white truncate">${e.title}</span>\n        ${e.featured?'<span class="text-yellow-400 text-xs"><i class="fas fa-star"></i></span>':""}\n        ${e.is_active?"":'<span class="text-xs text-gray-500 bg-dark-600 px-1.5 py-0.5 rounded">masqué</span>'}\n      </div>\n      <div class="flex items-center gap-2 text-xs text-gray-500 flex-wrap">\n        ${e.category_name?`<span class="px-2 py-0.5 rounded ${catPal(e.category_color||"gold").bg} ${catPal(e.category_color||"gold").text} border ${catPal(e.category_color||"gold").border}"><i class="fas ${e.category_icon||"fa-folder"} mr-1"></i>${e.category_name}</span>`:""}\n        <span>${e.type.toUpperCase()}</span>\n        ${e.file_size?`<span>${e.file_size}</span>`:""}\n        ${e.views_count?`<span><i class="fas fa-eye mr-1"></i>${e.views_count}</span>`:""}\n        ${e.is_downloadable?'<span class="text-green-500/70"><i class="fas fa-download mr-1"></i>DL</span>':""}\n      </div>\n    </div>\n    <div class="flex items-center gap-1.5 flex-shrink-0 opacity-70 group-hover:opacity-100 transition">\n      <a href="${e.url}" target="_blank" class="w-7 h-7 flex items-center justify-center rounded-lg text-blue-400 hover:bg-blue-900/20 transition text-xs" title="Ouvrir"><i class="fas fa-external-link-alt"></i></a>\n      <button onclick="toggleMarketingFeatured('${e.id}', this)" class="w-7 h-7 flex items-center justify-center rounded-lg transition text-xs ${e.featured?"text-yellow-400 bg-yellow-900/20":"text-gray-600 hover:text-yellow-400 hover:bg-yellow-900/20"}" title="${e.featured?"Retirer une":"Mettre une"}"><i class="fas fa-star"></i></button>\n      <button onclick="toggleMarketingAsset('${e.id}', this)" class="w-7 h-7 flex items-center justify-center rounded-lg transition text-xs ${e.is_active?"text-green-400 bg-green-900/20":"text-gray-600 hover:text-green-400 hover:bg-green-900/20"}" title="${e.is_active?"Masquer":"Publier"}"><i class="fas ${e.is_active?"fa-eye":"fa-eye-slash"}"></i></button>\n      <button onclick="showEditAssetModal('${e.id}')" class="w-7 h-7 flex items-center justify-center rounded-lg text-gold-400 hover:bg-yellow-900/20 transition text-xs" title="Modifier"><i class="fas fa-pen"></i></button>\n      <button onclick="deleteAsset('${e.id}')" class="w-7 h-7 flex items-center justify-center rounded-lg text-red-400 hover:bg-red-900/20 transition text-xs" title="Supprimer"><i class="fas fa-trash"></i></button>\n    </div>\n  </div>`}const CAT_ICONS_LIST=["fa-folder","fa-file-contract","fa-bullhorn","fa-presentation-screen","fa-palette","fa-video","fa-graduation-cap","fa-star","fa-shield-alt","fa-gem","fa-crown","fa-chart-line","fa-handshake","fa-users","fa-globe","fa-tools","fa-photo-video"];function showAddMktgCategoryModal(){showModal(`\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center border-b border-dark-600 pb-3">\n      <h3 class="font-bold text-white text-lg"><i class="fas fa-plus-circle text-gold-400 mr-2"></i>Nouvelle catégorie</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Nom <span class="text-red-400">*</span></label>\n        <input id="nc-name" class="form-input" placeholder="Documents Officiels, Outils Promo...">\n      </div>\n      <div>\n        <label class="form-label">Icône FontAwesome</label>\n        <select id="nc-icon" class="form-input">${CAT_ICONS_LIST.map(e=>`<option value="${e}">${e.replace("fa-","")}</option>`).join("")}</select>\n      </div>\n      <div>\n        <label class="form-label">Couleur</label>\n        <select id="nc-color" class="form-input">\n          <option value="gold">Or</option>\n          <option value="blue">Bleu</option>\n          <option value="purple">Violet</option>\n          <option value="pink">Rose</option>\n          <option value="red">Rouge</option>\n          <option value="green">Vert</option>\n        </select>\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <textarea id="nc-desc" class="form-input" rows="2" placeholder="Courte description visible par les membres..."></textarea>\n      </div>\n    </div>\n\n    \x3c!-- Aperçu --\x3e\n    <div class="bg-dark-700 rounded-xl p-3 border border-dark-500">\n      <p class="text-xs text-gray-500 mb-2">Aperçu :</p>\n      <div id="nc-preview" class="flex items-center gap-3">\n        <div class="w-10 h-10 rounded-xl bg-yellow-500/10 border border-yellow-600/30 flex items-center justify-center">\n          <i id="nc-prev-icon" class="fas fa-folder text-yellow-400 text-lg"></i>\n        </div>\n        <div>\n          <div id="nc-prev-name" class="font-bold text-white text-sm">Nom de la catégorie</div>\n          <div id="nc-prev-desc" class="text-xs text-gray-500">Description...</div>\n        </div>\n      </div>\n    </div>\n\n    <button onclick="addMktgCategory()" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n      <i class="fas fa-plus-circle mr-2"></i>Créer la catégorie\n    </button>\n  </div>`),document.getElementById("nc-name")?.addEventListener("input",e=>{document.getElementById("nc-prev-name").textContent=e.target.value||"Nom de la catégorie"}),document.getElementById("nc-desc")?.addEventListener("input",e=>{document.getElementById("nc-prev-desc").textContent=e.target.value||"Description..."}),document.getElementById("nc-icon")?.addEventListener("change",e=>{document.getElementById("nc-prev-icon").className=`fas ${e.target.value} text-yellow-400 text-lg`})}async function addMktgCategory(){const e=document.getElementById("nc-name")?.value.trim();if(!e)return showToast("Nom requis","error");try{await apiAdmin("POST","/marketing/categories",{name:e,icon:document.getElementById("nc-icon")?.value||"fa-folder",color:document.getElementById("nc-color")?.value||"gold",description:document.getElementById("nc-desc")?.value.trim()||null}),closeModal(),showToast("Catégorie créée !"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function showEditMktgCategoryModal(e){let t;try{const n=await apiAdmin("GET","/marketing/categories");if(t=(n.categories||[]).find(t=>t.id===e),!t)return showToast("Catégorie introuvable","error")}catch(e){return showToast("Erreur chargement","error")}const n=CAT_ICONS_LIST.map(e=>`<option value="${e}" ${t.icon===e?"selected":""}>${e.replace("fa-","")}</option>`).join("");showModal(`\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center border-b border-dark-600 pb-3">\n      <h3 class="font-bold text-white text-lg"><i class="fas fa-pen text-gold-400 mr-2"></i>Modifier la catégorie</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <input type="hidden" id="ec-id" value="${t.id}">\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Nom <span class="text-red-400">*</span></label>\n        <input id="ec-name" class="form-input" value="${t.name}">\n      </div>\n      <div>\n        <label class="form-label">Icône</label>\n        <select id="ec-icon" class="form-input">${n}</select>\n      </div>\n      <div>\n        <label class="form-label">Couleur</label>\n        <select id="ec-color" class="form-input">\n          <option value="gold" ${"gold"===t.color?"selected":""}> Or</option>\n          <option value="blue" ${"blue"===t.color?"selected":""}>Bleu</option>\n          <option value="purple" ${"purple"===t.color?"selected":""}>Violet</option>\n          <option value="pink" ${"pink"===t.color?"selected":""}>Rose</option>\n          <option value="red" ${"red"===t.color?"selected":""}>Rouge</option>\n          <option value="green" ${"green"===t.color?"selected":""}>Vert</option>\n        </select>\n      </div>\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <textarea id="ec-desc" class="form-input" rows="2">${t.description||""}</textarea>\n      </div>\n      <div class="col-span-2 flex items-center gap-3">\n        <input type="checkbox" id="ec-active" ${t.is_active?"checked":""} class="w-4 h-4 accent-green-400">\n        <label for="ec-active" class="text-sm text-gray-300 cursor-pointer">Catégorie active (visible membres)</label>\n      </div>\n    </div>\n    <button onclick="saveMktgCategory()" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n      <i class="fas fa-save mr-2"></i>Enregistrer\n    </button>\n  </div>`)}async function saveMktgCategory(){const e=document.getElementById("ec-id")?.value,t=document.getElementById("ec-name")?.value.trim();if(!t)return showToast("Nom requis","error");try{await apiAdmin("PUT",`/marketing/categories/${e}`,{name:t,icon:document.getElementById("ec-icon")?.value,color:document.getElementById("ec-color")?.value,description:document.getElementById("ec-desc")?.value.trim()||null,is_active:document.getElementById("ec-active")?.checked}),closeModal(),showToast("Catégorie mise à jour !"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function deleteMktgCategory(e,t,n){if(confirm(n>0?`Supprimer la catégorie "${t}" ? Les ${n} document(s) associés seront désassociés (non supprimés).`:`Supprimer la catégorie "${t}" ?`))try{await apiAdmin("DELETE",`/marketing/categories/${e}`),showToast("Catégorie supprimée"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function showAddAssetModal(){let e=[];try{e=(await apiAdmin("GET","/marketing/categories")).categories||[]}catch(e){}showModal(`\n  <div class="p-6 space-y-4 max-h-[90vh] overflow-y-auto">\n    <div class="flex justify-between items-center sticky top-0 bg-dark-800 pb-2 border-b border-dark-600">\n      <h3 class="font-bold text-white text-lg"><i class="fas fa-plus-circle text-gold-400 mr-2"></i>Nouveau document marketing</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Titre <span class="text-red-400">*</span></label>\n        <input id="ma-title" class="form-input" placeholder="Plan de Compensation 2025">\n      </div>\n      <div>\n        <label class="form-label">Type <span class="text-red-400">*</span></label>\n        <select id="ma-type" class="form-input">\n          <option value="pdf">PDF</option>\n          <option value="image">Image</option>\n          <option value="video">Vidéo</option>\n          <option value="link">Lien</option>\n        </select>\n      </div>\n      <div>\n        <label class="form-label">Catégorie</label>\n        <select id="ma-cat-id" class="form-input">\n          <option value="">-- Sans catégorie --</option>\n          ${e.map(e=>`<option value="${e.id}">${e.name}</option>`).join("")}\n        </select>\n      </div>\n\n      \x3c!-- Zone UPLOAD UNIVERSEL --\x3e\n      <div class="col-span-2">\n        <div id="ma-upload-zone"></div>\n      </div>\n\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <textarea id="ma-desc" class="form-input" rows="2" placeholder="Description courte visible par les membres..."></textarea>\n      </div>\n      <div>\n        <label class="form-label">Taille du fichier</label>\n        <input id="ma-size" class="form-input" placeholder="1.2 MB (auto-détecté après upload)">\n      </div>\n      <div>\n        <label class="form-label">Couleur du tag</label>\n        <select id="ma-color" class="form-input">\n          <option value="gold">Or</option>\n          <option value="blue">Bleu</option>\n          <option value="green">Vert</option>\n          <option value="red">Rouge</option>\n          <option value="purple">Violet</option>\n          <option value="gray">Gris</option>\n        </select>\n      </div>\n      <div>\n        <label class="form-label">Ordre d'affichage</label>\n        <input id="ma-order" type="number" class="form-input" placeholder="0" value="0">\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="ma-downloadable" checked class="w-4 h-4 accent-yellow-400">\n        <label for="ma-downloadable" class="text-sm text-gray-300 cursor-pointer">Téléchargeable</label>\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="ma-featured" class="w-4 h-4 accent-yellow-400">\n        <label for="ma-featured" class="text-sm text-gray-300 cursor-pointer">Mettre à la une</label>\n      </div>\n    </div>\n\n    <button onclick="addAsset()" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition flex items-center justify-center gap-2">\n      <i class="fas fa-plus-circle"></i> Ajouter le document\n    </button>\n  </div>`),window._maUploadUid=createUploadZone({containerId:"ma-upload-zone",accept:"application/pdf,image/*,video/*,.pptx,.docx,.xlsx",purpose:"marketing",apiPrefix:"/api/admin",maxSizeMb:500,rawUpload:true,label:'Fichier <span class="text-red-400">*</span> — Uploadez ou collez un lien',getToken:()=>localStorage.getItem("leader_admin_token"),onUrl:(e,t,n)=>{if(e&&(document.getElementById("ma-size").value=n||"",!document.getElementById("ma-title").value&&t&&(document.getElementById("ma-title").value=t.replace(/\.[^.]+$/,"")),t)){const e=t.split(".").pop()?.toLowerCase(),n=document.getElementById("ma-type");n&&(["pdf"].includes(e)?n.value="pdf":["jpg","jpeg","png","gif","webp","svg"].includes(e)?n.value="image":["mp4","webm","mov"].includes(e)&&(n.value="video"))}}})}async function addAsset(){const title=document.getElementById('ma-title')?.value.trim();if(!title)return showToast('Titre requis','error');let url='';if(window._maUploadUid){url=uzGetUrl(window._maUploadUid)||''}if(!url){const urlInput=document.getElementById(window._maUploadUid+'-url-input');if(urlInput?.value?.trim().startsWith('http'))url=urlInput.value.trim()}if(!url)return showToast('Veuillez uploader un fichier ou entrer une URL','error');const type=document.getElementById('ma-type')?.value||'pdf';const cat_val=document.getElementById('ma-cat-id')?.value;const category_id=(cat_val&&cat_val!=='')?cat_val:null;const description=document.getElementById('ma-desc')?.value.trim()||null;const file_size=document.getElementById('ma-size')?.value.trim()||null;const tag_color=document.getElementById('ma-color')?.value||'gold';const sort_order=parseInt(document.getElementById('ma-order')?.value)||0;const is_downloadable=document.getElementById('ma-downloadable')?.checked!==false;const featured=!!document.getElementById('ma-featured')?.checked;const btn=document.querySelector('[onclick=\'addAsset()\']');if(btn){btn.disabled=true;btn.textContent='Envoi...'}try{await apiAdmin('POST','/marketing',{title,type,url,category_id,description,file_size,tag_color,sort_order,is_downloadable,featured});closeModal();showToast('Document ajouté avec succès !');window._mktgCatFilter='all';showAdminPage('marketing')}catch(err){if(btn){btn.disabled=false;btn.textContent='Ajouter le document'}showToast(err.error||err.message||'Erreur','error')}}async function showEditAssetModal(e){let t,n=[];try{const[a,s]=await Promise.all([apiAdmin("GET","/marketing"),apiAdmin("GET","/marketing/categories")]);if(t=(a.assets||[]).find(t=>t.id===e),n=s.categories||[],!t)return showToast("Document introuvable","error")}catch(e){return showToast("Erreur chargement","error")}const a=n.map(e=>`<option value="${e.id}" ${t.category_id===e.id?"selected":""}>${e.name}</option>`).join("");showModal(`\n  <div class="p-6 space-y-4 max-h-[90vh] overflow-y-auto">\n    <div class="flex justify-between items-center sticky top-0 bg-dark-800 pb-2 border-b border-dark-600">\n      <h3 class="font-bold text-white text-lg"><i class="fas fa-pen text-gold-400 mr-2"></i>Modifier le document</h3>\n      <button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button>\n    </div>\n    <input type="hidden" id="me-id" value="${t.id}">\n\n    <div class="grid grid-cols-2 gap-4">\n      <div class="col-span-2">\n        <label class="form-label">Titre <span class="text-red-400">*</span></label>\n        <input id="me-title" class="form-input" value="${t.title||""}">\n      </div>\n      <div>\n        <label class="form-label">Type</label>\n        <select id="me-type" class="form-input">\n          <option value="pdf" ${"pdf"===t.type?"selected":""}>PDF</option>\n          <option value="image" ${"image"===t.type?"selected":""}>Image</option>\n          <option value="video" ${"video"===t.type?"selected":""}>Vidéo</option>\n          <option value="link" ${"link"===t.type?"selected":""}>Lien</option>\n        </select>\n      </div>\n      <div>\n        <label class="form-label">Catégorie</label>\n        <select id="me-cat-id" class="form-input">\n          <option value="">-- Sans catégorie --</option>\n          ${a}\n        </select>\n      </div>\n\n      \x3c!-- URL actuelle + possibilité de remplacer --\x3e\n      <div class="col-span-2">\n        <div class="bg-dark-700 border border-dark-500 rounded-xl p-3 mb-2 flex items-center gap-3 text-sm">\n          <i class="fas fa-link text-gray-400 flex-shrink-0"></i>\n          <span class="truncate text-gray-300 flex-1" title="${t.url||""}">${t.url||"(aucune URL)"}</span>\n          <span class="text-xs text-gray-600">URL actuelle</span>\n        </div>\n        <div id="me-upload-zone"></div>\n      </div>\n\n      <div class="col-span-2">\n        <label class="form-label">Description</label>\n        <textarea id="me-desc" class="form-input" rows="2">${t.description||""}</textarea>\n      </div>\n      <div>\n        <label class="form-label">Taille fichier</label>\n        <input id="me-size" class="form-input" value="${t.file_size||""}">\n      </div>\n      <div>\n        <label class="form-label">Couleur tag</label>\n        <select id="me-color" class="form-input">\n          <option value="gold" ${"gold"===t.tag_color?"selected":""}> Or</option>\n          <option value="blue" ${"blue"===t.tag_color?"selected":""}>Bleu</option>\n          <option value="green" ${"green"===t.tag_color?"selected":""}>Vert</option>\n          <option value="red" ${"red"===t.tag_color?"selected":""}>Rouge</option>\n          <option value="purple" ${"purple"===t.tag_color?"selected":""}>Violet</option>\n          <option value="gray" ${"gray"===t.tag_color?"selected":""}>Gris</option>\n        </select>\n      </div>\n      <div>\n        <label class="form-label">Ordre d'affichage</label>\n        <input id="me-order" type="number" class="form-input" value="${t.sort_order||0}">\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="me-downloadable" ${t.is_downloadable?"checked":""} class="w-4 h-4 accent-yellow-400">\n        <label for="me-downloadable" class="text-sm text-gray-300 cursor-pointer">Téléchargeable</label>\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="me-featured" ${t.featured?"checked":""} class="w-4 h-4 accent-yellow-400">\n        <label for="me-featured" class="text-sm text-gray-300 cursor-pointer">À la une</label>\n      </div>\n      <div class="flex items-center gap-3">\n        <input type="checkbox" id="me-active" ${t.is_active?"checked":""} class="w-4 h-4 accent-green-400">\n        <label for="me-active" class="text-sm text-gray-300 cursor-pointer">Publié</label>\n      </div>\n    </div>\n    <button onclick="saveAsset('${t.url||""}')" class="w-full bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition flex items-center justify-center gap-2">\n      <i class="fas fa-save"></i> Enregistrer\n    </button>\n  </div>`),window._meUploadUid=createUploadZone({containerId:"me-upload-zone",accept:"application/pdf,image/*,video/*,.pptx,.docx,.xlsx",purpose:"marketing",apiPrefix:"/api/admin",label:"Remplacer le fichier (optionnel)",getToken:()=>localStorage.getItem("leader_admin_token"),onUrl:(e,t,n)=>{e&&n&&(document.getElementById("me-size").value=n)}})}async function saveAsset(e){const t=document.getElementById("me-id")?.value,n=document.getElementById("me-title")?.value.trim();if(!n)return showToast("Titre requis","error");const a=(window._meUploadUid?uzGetUrl(window._meUploadUid):"")||e||"";if(!a)return showToast("URL manquante","error");try{await apiAdmin("PUT",`/marketing/${t}`,{title:n,url:a,type:document.getElementById("me-type")?.value,category_id:document.getElementById("me-cat-id")?.value||null,description:document.getElementById("me-desc")?.value.trim()||null,file_size:document.getElementById("me-size")?.value.trim()||null,tag_color:document.getElementById("me-color")?.value,sort_order:parseInt(document.getElementById("me-order")?.value)||0,is_downloadable:document.getElementById("me-downloadable")?.checked,featured:document.getElementById("me-featured")?.checked,is_active:document.getElementById("me-active")?.checked}),closeModal(),showToast("Document mis à jour !"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function toggleMarketingAsset(e,t){try{showToast((await apiAdmin("POST",`/marketing/${e}/toggle`)).is_active?"Document publié":"Document masqué"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function toggleMarketingFeatured(e,t){try{showToast((await apiAdmin("POST",`/marketing/${e}/featured`)).featured?"Mis à la une !":"Retiré de la une"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function deleteAsset(e){if(confirm("Supprimer définitivement ce document ? Cette action est irréversible."))try{await apiAdmin("DELETE",`/marketing/${e}`),showToast("Document supprimé"),showAdminPage("marketing")}catch(e){showToast(e.error||"Erreur","error")}}async function adminAdmins(e){e.innerHTML='<div class="flex justify-center py-16"><div class="loader"></div></div>';try{const t=await apiAdmin("GET","/admins");e.innerHTML=`\n    <div class="space-y-4">\n      <div class="flex justify-end">\n        <button onclick="showAddAdminModal()" class="bg-red-700 text-white font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-red-600 transition">\n          <i class="fas fa-plus mr-2"></i>Nouvel administrateur\n        </button>\n      </div>\n      <div class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden">\n        <table class="data-table">\n          <thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Depuis</th></tr></thead>\n          <tbody>\n            ${(t.admins||[]).map(e=>`\n            <tr>\n              <td class="font-medium">${e.name}</td>\n              <td class="text-gray-400 text-sm">${e.email}</td>\n              <td><span class="text-xs px-2 py-0.5 rounded-full ${"super_admin"===e.role?"bg-red-500/20 text-red-400":"bg-gray-500/20 text-gray-400"}">${e.role}</span></td>\n              <td class="text-xs text-gray-500">${fmtDate(e.created_at)}</td>\n            </tr>`).join("")}\n          </tbody>\n        </table>\n      </div>\n    </div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="text-red-400 p-4">Erreur: ${t.error}</p>`}}}function showAddAdminModal(){showModal('\n  <div class="p-6 space-y-4">\n    <div class="flex justify-between items-center"><h3 class="font-bold text-lg">Nouvel administrateur</h3><button onclick="closeModal()" class="text-gray-400 hover:text-white"><i class="fas fa-times"></i></button></div>\n    <div><label class="form-label">Nom complet</label><input id="na-name" class="form-input" placeholder="Jean Dupont"></div>\n    <div><label class="form-label">Email</label><input id="na-email" type="email" class="form-input" placeholder="admin@leadernetwork.com"></div>\n    <div><label class="form-label">Mot de passe</label><input id="na-pwd" type="password" class="form-input" placeholder="Minimum 8 caractères"></div>\n    <div><label class="form-label">Rôle</label>\n      <select id="na-role" class="form-input">\n        <option value="admin">Admin</option>\n        <option value="super_admin">Super Admin</option>\n      </select>\n    </div>\n    <div class="bg-red-900/20 border border-red-500/30 rounded-xl p-3 text-xs text-red-300">\n      <i class="fas fa-exclamation-triangle mr-1"></i>Un Super Admin a accès à toutes les fonctionnalités sans restriction.\n    </div>\n    <button onclick="createAdmin()" class="w-full bg-red-700 text-white font-bold py-3 rounded-xl hover:bg-red-600 transition">Créer l\'administrateur</button>\n  </div>')}async function createAdmin(){try{await apiAdmin("POST","/admins",{name:document.getElementById("na-name").value,email:document.getElementById("na-email").value,password:document.getElementById("na-pwd").value,role:document.getElementById("na-role").value}),closeModal(),showToast("Administrateur créé !"),showAdminPage("admins")}catch(e){showToast(e.error||"Erreur","error")}}async function impersonateMember(e,t){try{showToast(`Génération session pour ${t}...`,"success");const n=await apiAdmin("GET",`/members/${e}/impersonate`),a=`/member-view?impersonate=${encodeURIComponent(n.token)}`;window.open(a,"_blank")}catch(e){showToast(e.error||"Erreur impersonation","error")}}async function adminMemberWallet(e){showModal('<div class="flex justify-center py-12"><div class="loader"></div></div>');try{const t=await apiAdmin("GET",`/members/${e}/wallet-full`),n=t.member,a=t.wallet||{},s=t.dreamiles_wallet||{},r=t.pending_entries||[],i=t.credit_croissance||[],l=t.reserve_strategique||[],d=t.transactions||[],o=i.filter(e=>"available"===e.status).reduce((e,t)=>e+(t.amount||0),0),c=l.filter(e=>"locked"===e.status).reduce((e,t)=>e+(t.amount||0),0);showModal(`\n    <div class="p-6 space-y-5 max-h-[90vh] overflow-y-auto" style="min-width:700px">\n\n      \x3c!-- En-tête --\x3e\n      <div class="flex items-center justify-between">\n        <div>\n          <h3 class="font-bold text-xl text-gold-400">${n.first_name} ${n.last_name}</h3>\n          <div class="text-xs text-gray-400 font-mono mt-0.5">${n.unique_id} · ${n.email}</div>\n        </div>\n        <div class="flex gap-2">\n          <button onclick="impersonateMember('${n.id}','${n.first_name} ${n.last_name}')" class="text-xs bg-purple-700/40 text-purple-300 border border-purple-500/30 px-3 py-1.5 rounded-lg hover:bg-purple-700/60 transition">\n            <i class="fas fa-desktop mr-1"></i>Voir backoffice\n          </button>\n          <button onclick="closeModal()" class="text-gray-400 hover:text-white p-1 ml-2"><i class="fas fa-times text-xl"></i></button>\n        </div>\n      </div>\n\n      \x3c!-- Onglets --\x3e\n      <div class="flex gap-1 border-b border-dark-600" id="wallet-tabs">\n        <button onclick="switchWalletTab('principal')" data-tab="principal" class="wallet-tab-btn active text-xs px-4 py-2 rounded-t-lg border-b-2 border-gold-400 text-gold-400 bg-dark-700">Principal</button>\n        <button onclick="switchWalletTab('pending')" data-tab="pending" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">En Attente</button>\n        <button onclick="switchWalletTab('cc')" data-tab="cc" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">Crédit Crois.</button>\n        <button onclick="switchWalletTab('rs')" data-tab="rs" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">Réserve Strat.</button>\n        <button onclick="switchWalletTab('luxia')" data-tab="luxia" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">Dreamiles</button>\n        <button onclick="switchWalletTab('history')" data-tab="history" class="wallet-tab-btn text-xs px-4 py-2 rounded-t-lg border-b-2 border-transparent text-gray-400 hover:text-white">Historique</button>\n      </div>\n\n      \x3c!-- Contenu onglets --\x3e\n      <div id="wallet-tab-content">\n\n        \x3c!-- TAB: PRINCIPAL --\x3e\n        <div id="tab-principal" class="wallet-tab space-y-4">\n          <div class="grid grid-cols-3 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-gold-400">${fmt$(a.balance)}</div>\n              <div class="text-xs text-gray-400 mt-1">Solde disponible</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-green-400">${fmt$(a.total_earned)}</div>\n              <div class="text-xs text-gray-400 mt-1">Total gagné</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-red-400">${fmt$(a.total_withdrawn)}</div>\n              <div class="text-xs text-gray-400 mt-1">Total retiré</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','principal','credit')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Créditer\n            </button>\n            <button onclick="walletOpModal('${e}','principal','debit')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-minus mr-2"></i>Débiter\n            </button>\n            <button onclick="walletOpModal('${e}','principal','force_balance')" class="bg-yellow-700/30 border border-yellow-500/30 text-yellow-300 py-3 rounded-xl hover:bg-yellow-700/50 transition text-sm font-semibold">\n              <i class="fas fa-balance-scale mr-2"></i>Forcer solde\n            </button>\n          </div>\n        </div>\n\n        \x3c!-- TAB: PENDING --\x3e\n        <div id="tab-pending" class="wallet-tab hidden space-y-4">\n          <div class="grid grid-cols-2 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-blue-400">${fmt$(a.pending_balance)}</div>\n              <div class="text-xs text-gray-400 mt-1">Solde en attente</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-gray-300">${r.length}</div>\n              <div class="text-xs text-gray-400 mt-1">Entrées actives</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','pending','credit')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Ajouter pending\n            </button>\n            <button onclick="walletOpModal('${e}','pending','debit')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-minus mr-2"></i>Réduire pending\n            </button>\n            <button onclick="walletOpModal('${e}','pending','release')" class="bg-gold-700/30 border border-gold-500/30 text-gold-300 py-3 rounded-xl hover:bg-gold-700/50 transition text-sm font-semibold">\n              <i class="fas fa-unlock mr-2"></i>Libérer → Principal\n            </button>\n          </div>\n          \x3c!-- Entrées pending --\x3e\n          <div class="bg-dark-700 rounded-xl border border-dark-500 overflow-hidden">\n            <div class="px-4 py-2 text-xs text-gray-400 font-semibold border-b border-dark-500">Entrées Pending Wallet</div>\n            ${0===r.length?'<p class="text-center text-gray-500 py-6 text-sm">Aucune entrée</p>':`\n            <div class="overflow-x-auto">\n              <table class="data-table text-xs">\n                <thead><tr><th>Type</th><th>Total</th><th>$/jour</th><th>Jours</th><th>Éligible</th><th>Statut</th><th>Actions</th></tr></thead>\n                <tbody>\n                  ${r.map(t=>`\n                  <tr>\n                    <td class="font-medium text-[10px]">${t.commission_type||t.commission_id?.substring(0,8)}</td>\n                    <td class="text-gold-400 font-bold">${fmt$(t.total_amount)}</td>\n                    <td>${fmt$(t.amount_per_day)}</td>\n                    <td>${t.days_paid}/${t.days_in_month}</td>\n                    <td class="text-[10px]">${fmtDate(t.eligible_date)}</td>\n                    <td><span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${"active"===t.status?"bg-green-500/20 text-green-400":"completed"===t.status?"bg-gray-500/20 text-gray-400":"bg-yellow-500/20 text-yellow-400"}">${t.status}</span></td>\n                    <td>\n                      <div class="flex gap-1">\n                        <button onclick="editPendingEntryModal('${e}','${t.id}',${t.days_paid},'${t.eligible_date}')" class="text-[9px] bg-blue-700 text-white px-2 py-1 rounded hover:bg-blue-600 transition"></button>\n                        <button onclick="releaseEntryNow('${e}','${t.id}',${t.amount_per_day})" class="text-[9px] bg-gold-700/30 text-gold-300 px-2 py-1 rounded hover:bg-gold-700/50 transition"></button>\n                      </div>\n                    </td>\n                  </tr>`).join("")}\n                </tbody>\n              </table>\n            </div>`}\n          </div>\n        </div>\n\n        \x3c!-- TAB: CRÉDIT CROISSANCE --\x3e\n        <div id="tab-cc" class="wallet-tab hidden space-y-4">\n          <div class="grid grid-cols-2 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-emerald-400">${fmt$(o)}</div>\n              <div class="text-xs text-gray-400 mt-1">Crédit Croissance disponible</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-gray-300">${i.length}</div>\n              <div class="text-xs text-gray-400 mt-1">Entrées totales</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','cc','credit')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Ajouter CC\n            </button>\n            <button onclick="showToast('Sélectionnez une entrée dans le tableau','error')" class="bg-blue-700 border border-blue-500/30 text-white py-3 rounded-xl hover:bg-blue-600 transition text-sm font-semibold">\n              <i class="fas fa-lock-open mr-2"></i>Libérer entrée\n            </button>\n            <button onclick="showToast('Sélectionnez une entrée dans le tableau','error')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-times mr-2"></i>Annuler entrée\n            </button>\n          </div>\n          <div class="bg-dark-700 rounded-xl border border-dark-500 overflow-hidden">\n            <div class="px-4 py-2 text-xs text-gray-400 font-semibold border-b border-dark-500">Entrées Crédit Croissance</div>\n            ${0===i.length?'<p class="text-center text-gray-500 py-6 text-sm">Aucune entrée</p>':`\n            <div class="overflow-x-auto">\n              <table class="data-table text-xs">\n                <thead><tr><th>Montant</th><th>Période</th><th>Statut</th><th>Créé</th><th>Actions</th></tr></thead>\n                <tbody>\n                  ${i.map(t=>`\n                  <tr>\n                    <td class="font-bold text-emerald-400">${fmt$(t.amount)}</td>\n                    <td class="text-gray-400">${t.period||"—"}</td>\n                    <td><span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${"available"===t.status?"bg-green-500/20 text-green-400":"used"===t.status?"bg-gray-500/20 text-gray-400":"bg-red-500/20 text-red-400"}">${t.status}</span></td>\n                    <td class="text-[10px] text-gray-500">${fmtDate(t.created_at)}</td>\n                    <td>\n                      <div class="flex gap-1">\n                        <button onclick="walletEntryOp('${e}','cc','unlock','${t.id}')" class="text-[9px] bg-blue-700 text-white px-2 py-1 rounded hover:bg-blue-600 transition"> Libérer</button>\n                        <button onclick="walletEntryOp('${e}','cc','cancel','${t.id}')" class="text-[9px] bg-red-700/30 text-red-300 px-2 py-1 rounded hover:bg-red-700/50 transition"> Annuler</button>\n                      </div>\n                    </td>\n                  </tr>`).join("")}\n                </tbody>\n              </table>\n            </div>`}\n          </div>\n        </div>\n\n        \x3c!-- TAB: RÉSERVE STRATÉGIQUE --\x3e\n        <div id="tab-rs" class="wallet-tab hidden space-y-4">\n          <div class="grid grid-cols-2 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-violet-400">${fmt$(c)}</div>\n              <div class="text-xs text-gray-400 mt-1">Réserve Stratégique — en épargne</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-gray-300">${l.length}</div>\n              <div class="text-xs text-gray-400 mt-1">Entrées totales</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','rs','credit')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Ajouter RS\n            </button>\n            <button onclick="showToast('Sélectionnez une entrée dans le tableau','error')" class="bg-violet-700/30 border border-violet-500/30 text-violet-300 py-3 rounded-xl hover:bg-violet-700/50 transition text-sm font-semibold">\n              <i class="fas fa-unlock mr-2"></i>Libérer → Principal\n            </button>\n            <button onclick="showToast('Sélectionnez une entrée dans le tableau','error')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-times mr-2"></i>Annuler entrée\n            </button>\n          </div>\n          <div class="bg-dark-700 rounded-xl border border-dark-500 overflow-hidden">\n            <div class="px-4 py-2 text-xs text-gray-400 font-semibold border-b border-dark-500">Entrées Réserve Stratégique</div>\n            ${0===l.length?'<p class="text-center text-gray-500 py-6 text-sm">Aucune entrée</p>':`\n            <div class="overflow-x-auto">\n              <table class="data-table text-xs">\n                <thead><tr><th>Montant</th><th>Période</th><th>Libérable le</th><th>Statut</th><th>Actions</th></tr></thead>\n                <tbody>\n                  ${l.map(t=>`\n                  <tr>\n                    <td class="font-bold text-violet-400">${fmt$(t.amount)}</td>\n                    <td class="text-gray-400">${t.period||"—"}</td>\n                    <td class="text-[10px] text-orange-400">${fmtDate(t.locked_until)}</td>\n                    <td><span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${"locked"===t.status?"bg-orange-500/20 text-orange-400":"unlocked"===t.status?"bg-green-500/20 text-green-400":"bg-red-500/20 text-red-400"}">${"locked"===t.status?"En épargne":"unlocked"===t.status?"Libéré":t.status}</span></td>\n                    <td>\n                      <div class="flex gap-1">\n                        <button onclick="walletEntryOp('${e}','rs','unlock','${t.id}')" class="text-[9px] bg-violet-700/30 text-violet-300 px-2 py-1 rounded hover:bg-violet-700/50 transition"> Libérer</button>\n                        <button onclick="walletEntryOp('${e}','rs','cancel','${t.id}')" class="text-[9px] bg-red-700/30 text-red-300 px-2 py-1 rounded hover:bg-red-700/50 transition"> Annuler</button>\n                      </div>\n                    </td>\n                  </tr>`).join("")}\n                </tbody>\n              </table>\n            </div>`}\n          </div>\n        </div>\n\n        \x3c!-- TAB: DREAMILES --\x3e\n        <div id="tab-luxia" class="wallet-tab hidden space-y-4">\n          <div class="grid grid-cols-3 gap-3">\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-amber-400">${(s.dreamiles||0).toLocaleString()} DRM</div>\n              <div class="text-xs text-gray-400 mt-1">Dreamiles disponibles</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-green-400">${(s.total_earned||0).toLocaleString()}</div>\n              <div class="text-xs text-gray-400 mt-1">Total gagné</div>\n            </div>\n            <div class="bg-dark-700 rounded-xl p-4 text-center border border-dark-500">\n              <div class="text-2xl font-bold text-blue-400">${(s.total_converted||0).toLocaleString()}</div>\n              <div class="text-xs text-gray-400 mt-1">Total converti</div>\n            </div>\n          </div>\n          <div class="grid grid-cols-3 gap-3">\n            <button onclick="walletOpModal('${e}','luxia','credit')" class="bg-amber-700/30 border border-amber-500/30 text-amber-300 py-3 rounded-xl hover:bg-amber-700/50 transition text-sm font-semibold">\n              <i class="fas fa-plus mr-2"></i>Ajouter DRM\n            </button>\n            <button onclick="walletOpModal('${e}','luxia','debit')" class="bg-red-700/30 border border-red-500/30 text-red-300 py-3 rounded-xl hover:bg-red-700/50 transition text-sm font-semibold">\n              <i class="fas fa-minus mr-2"></i>Retirer DRM\n            </button>\n            <button onclick="walletOpModal('${e}','luxia','convert')" class="bg-green-700/30 border border-green-500/30 text-green-300 py-3 rounded-xl hover:bg-green-700/50 transition text-sm font-semibold">\n              <i class="fas fa-exchange-alt mr-2"></i>Convertir → $\n            </button>\n          </div>\n        </div>\n\n        \x3c!-- TAB: HISTORIQUE --\x3e\n        <div id="tab-history" class="wallet-tab hidden">\n          <div class="bg-dark-700 rounded-xl border border-dark-500 overflow-hidden">\n            <div class="px-4 py-2 text-xs text-gray-400 font-semibold border-b border-dark-500">50 dernières transactions</div>\n            ${0===d.length?'<p class="text-center text-gray-500 py-6 text-sm">Aucune transaction</p>':`\n            <div class="overflow-x-auto">\n              <table class="data-table text-xs">\n                <thead><tr><th>Date</th><th>Wallet</th><th>Type</th><th>Avant</th><th>Montant</th><th>Après</th><th>Description</th></tr></thead>\n                <tbody>\n                  ${d.map(e=>`\n                  <tr>\n                    <td class="text-[10px] text-gray-500 whitespace-nowrap">${fmtDatetime(e.created_at)}</td>\n                    <td><span class="text-[9px] px-1.5 py-0.5 rounded bg-dark-600 text-gray-300">${e.wallet_type}</span></td>\n                    <td><span class="text-[9px] px-1.5 py-0.5 rounded ${e.transaction_type?.startsWith("admin")?"bg-orange-500/20 text-orange-400":"bg-dark-600 text-gray-400"}">${e.transaction_type}</span></td>\n                    <td class="text-right text-gray-500">${fmt$(e.balance_before)}</td>\n                    <td class="text-right font-bold ${(e.amount||0)>=0?"text-green-400":"text-red-400"}">${(e.amount||0)>=0?"+":""}${fmt$(e.amount)}</td>\n                    <td class="text-right font-bold text-gold-400">${fmt$(e.balance_after)}</td>\n                    <td class="text-[10px] text-gray-400 max-w-[180px] truncate" title="${e.description||""}">${e.description||"—"}</td>\n                  </tr>`).join("")}\n                </tbody>\n              </table>\n            </div>`}\n          </div>\n        </div>\n\n      </div>\x3c!-- /wallet-tab-content --\x3e\n    </div>`),window._walletAdminMemberId=e}catch(e){showModal(`<div class="p-6 text-red-400">Erreur : ${e.error||e.message}</div>`)}}function switchWalletTab(e){document.querySelectorAll(".wallet-tab").forEach(e=>e.classList.add("hidden")),document.querySelectorAll(".wallet-tab-btn").forEach(t=>{const n=t.dataset.tab===e;t.classList.toggle("active",n),t.classList.toggle("border-gold-400",n),t.classList.toggle("text-gold-400",n),t.classList.toggle("bg-dark-700",n),t.classList.toggle("border-transparent",!n),t.classList.toggle("text-gray-400",!n),t.classList.toggle("bg-dark-700",!1)});const t=document.getElementById(`tab-${e}`);t&&t.classList.remove("hidden"),document.querySelector(`[data-tab="${e}"]`)?.classList.add("bg-dark-700")}function walletOpModal(e,t,n){const a={"principal:credit":{title:"Créditer Portefeuille Principal",amountLabel:"Montant à créditer ($)",showAmount:!0},"principal:debit":{title:"Débiter Portefeuille Principal",amountLabel:"Montant à débiter ($)",showAmount:!0},"principal:force_balance":{title:"Forcer le solde principal",amountLabel:"Nouveau solde ($)",showAmount:!0},"pending:credit":{title:"Ajouter au Wallet En Attente",amountLabel:"Montant à ajouter ($)",showAmount:!0},"pending:debit":{title:"Réduire le Wallet En Attente",amountLabel:"Montant à réduire ($)",showAmount:!0},"pending:release":{title:"Libérer Pending vers Principal",amountLabel:"Montant à libérer ($)",showAmount:!0},"cc:credit":{title:"Ajouter Crédit Croissance",amountLabel:"Montant ($)",showAmount:!0},"rs:credit":{title:"Ajouter Réserve Stratégique",amountLabel:"Montant ($)",showAmount:!0},"luxia:credit":{title:"Ajouter Dreamiles",amountLabel:"Nombre de Dreamiles",showAmount:!0},"luxia:debit":{title:"Retirer Dreamiles",amountLabel:"Nombre de Dreamiles",showAmount:!0},"luxia:convert":{title:"Convertir Dreamiles en $",amountLabel:"Dreamiles à convertir",showAmount:!0}}[`${t}:${n}`]||{title:"Opération wallet",amountLabel:"Montant",showAmount:!0};showModal(`\n  <div class="p-6 space-y-4" style="min-width:420px">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">${a.title}</h3>\n      <button onclick="adminMemberWallet('${e}')" class="text-gray-400 hover:text-white p-1"><i class="fas fa-arrow-left"></i></button>\n    </div>\n    <div class="bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-3 text-xs text-yellow-300">\n      <i class="fas fa-exclamation-triangle mr-2"></i>Cette opération est <strong>irréversible</strong> et sera enregistrée dans le journal d'audit.\n    </div>\n    ${a.showAmount?`\n    <div>\n      <label class="form-label">${a.amountLabel}</label>\n      <input id="wop-amount" type="number" step="0.01" min="0" class="form-input" placeholder="0.00">\n    </div>`:""}\n    <div>\n      <label class="form-label">Justification <span class="text-red-400">*</span></label>\n      <textarea id="wop-desc" class="form-input" rows="3" placeholder="Raison de cette opération (obligatoire)..."></textarea>\n    </div>\n    <div class="flex gap-3">\n      <button onclick="adminMemberWallet('${e}')" class="flex-1 bg-dark-600 text-gray-300 py-3 rounded-xl hover:bg-dark-500 transition font-semibold">Annuler</button>\n      <button onclick="execWalletOp('${e}','${t}','${n}')" class="flex-1 bg-gold-500 text-dark-900 font-bold py-3 rounded-xl hover:bg-gold-400 transition">\n        <i class="fas fa-check mr-2"></i>Confirmer\n      </button>\n    </div>\n  </div>`)}async function execWalletOp(e,t,n){const a=parseFloat(document.getElementById("wop-amount")?.value||"0"),s=document.getElementById("wop-desc")?.value?.trim();if(s)if(a<=0&&"force_balance"!==n)showToast("Montant invalide","error");else try{await apiAdmin("POST",`/members/${e}/wallet-operation`,{wallet_type:t,operation:n,amount:a,description:s}),showToast("Opération effectuée avec succès"),adminMemberWallet(e)}catch(e){showToast(e.error||"Erreur","error")}else showToast("Justification obligatoire","error")}async function walletEntryOp(e,t,n,a){const s=prompt("Justification obligatoire :");if(s&&s.trim())try{await apiAdmin("POST",`/members/${e}/wallet-operation`,{wallet_type:t,operation:n,entry_id:a,description:s.trim()}),showToast("Opération effectuée"),adminMemberWallet(e)}catch(e){showToast(e.error||"Erreur","error")}else showToast("Justification requise","error")}function editPendingEntryModal(e,t,n,a){showModal(`\n  <div class="p-6 space-y-4" style="min-width:400px">\n    <div class="flex justify-between items-center">\n      <h3 class="font-bold text-lg">Modifier l'entrée Pending</h3>\n      <button onclick="adminMemberWallet('${e}')" class="text-gray-400 hover:text-white p-1"><i class="fas fa-arrow-left"></i></button>\n    </div>\n    <div>\n      <label class="form-label">Jours déjà payés</label>\n      <input id="ep-days" type="number" min="0" class="form-input" value="${n}">\n    </div>\n    <div>\n      <label class="form-label">Date d'éligibilité</label>\n      <input id="ep-date" type="date" class="form-input" value="${a?.substring(0,10)||""}">\n    </div>\n    <div>\n      <label class="form-label">Justification <span class="text-red-400">*</span></label>\n      <textarea id="ep-desc" class="form-input" rows="2" placeholder="Raison de la modification..."></textarea>\n    </div>\n    <div class="flex gap-3">\n      <button onclick="adminMemberWallet('${e}')" class="flex-1 bg-dark-600 text-gray-300 py-3 rounded-xl hover:bg-dark-500 transition">Annuler</button>\n      <button onclick="saveEditPendingEntry('${e}','${t}')" class="flex-1 bg-blue-600 text-white font-bold py-3 rounded-xl hover:bg-blue-500 transition">\n        <i class="fas fa-save mr-2"></i>Sauvegarder\n      </button>\n    </div>\n  </div>`)}async function saveEditPendingEntry(e,t){const n=parseInt(document.getElementById("ep-days")?.value),a=document.getElementById("ep-date")?.value,s=document.getElementById("ep-desc")?.value?.trim();if(s)try{await apiAdmin("POST",`/members/${e}/wallet-operation`,{wallet_type:"pending",operation:"edit_entry",entry_id:t,days_paid:n,eligible_date:a,description:s}),showToast("Entrée modifiée"),adminMemberWallet(e)}catch(e){showToast(e.error||"Erreur","error")}else showToast("Justification obligatoire","error")}async function releaseEntryNow(e,t,n){const a=prompt(`Libérer cette entrée (${fmt$(n)}/j) maintenant ?\nJustification :`);if(a&&a.trim())try{await apiAdmin("POST",`/members/${e}/wallet-operation`,{wallet_type:"pending",operation:"release",amount:n,description:`[Release Manuel] ${a.trim()}`}),showToast("Montant libéré vers le principal"),adminMemberWallet(e)}catch(e){showToast(e.error||"Erreur","error")}}async function adminAuditLog(e){e.innerHTML='\n  <div class="space-y-4">\n    <div class="flex items-center gap-3 flex-wrap">\n      <h2 class="text-lg font-bold text-gold-400"><i class="fas fa-shield-alt mr-2"></i>Journal d\'Audit Admin</h2>\n      <input id="audit-search-member" type="text" placeholder="Filtrer par membre ID..." class="form-input w-56 text-sm">\n      <select id="audit-filter-action" class="form-input w-48 text-sm">\n        <option value="">Toutes les actions</option>\n        <option value="impersonate">Impersonation</option>\n        <option value="wallet_credit">Crédit Wallet</option>\n        <option value="wallet_debit">Débit Wallet</option>\n        <option value="wallet_release">Libération Pending</option>\n        <option value="wallet_force">Force Solde</option>\n        <option value="wallet_edit">Modification Entrée</option>\n      </select>\n      <button onclick="loadAuditLog()" class="bg-gold-500 text-dark-900 font-bold px-4 py-2 rounded-xl text-sm hover:bg-gold-400 transition">\n        <i class="fas fa-search mr-2"></i>Filtrer\n      </button>\n    </div>\n    <div id="audit-table-wrap" class="bg-dark-800 rounded-2xl border border-dark-600 overflow-hidden"></div>\n  </div>',loadAuditLog()}async function loadAuditLog(pg,pp){var page=pg||(window._auditPage||1),perPage=pp||(window._auditPerPage||25);window._auditPage=page;window._auditPerPage=perPage;const e=document.getElementById("audit-table-wrap");if(!e)return;e.innerHTML='<div class="flex justify-center py-8"><div class="loader"></div></div>';const t=document.getElementById("audit-search-member")?.value||"",n=document.getElementById("audit-filter-action")?.value||"";try{const a=await apiAdmin("GET",`/audit-log?page=${page}&per_page=${perPage}&member_id=${encodeURIComponent(t)}&action=${encodeURIComponent(n)}`);const _auditTotal=a.total||0;const s=a.logs||[];e.innerHTML=0===s.length?'<p class="text-center text-gray-500 py-10">Aucune entrée dans le journal</p>':`\n      <div class="overflow-x-auto">\n        <table class="data-table text-xs">\n          <thead>\n            <tr>\n              <th>Date (Maurice)</th>\n              <th>Admin</th>\n              <th>Membre</th>\n              <th>Action</th>\n              <th>Wallet</th>\n              <th>Montant</th>\n              <th>Justification</th>\n            </tr>\n          </thead>\n          <tbody>\n            ${s.map(e=>`\n            <tr>\n              <td class="text-[10px] text-gray-500 whitespace-nowrap">${fmtDatetime(e.created_at)}</td>\n              <td class="text-blue-300 text-[11px]">${e.admin_email||"—"}</td>\n              <td>\n                ${e.member_unique_id?`<span class="text-gold-400 font-mono text-[10px]">${e.member_unique_id}</span>`:'<span class="text-gray-500">—</span>'}\n              </td>\n              <td>\n                <span class="px-2 py-0.5 rounded text-[9px] font-bold ${"impersonate"===e.action?"bg-purple-500/20 text-purple-300":e.action?.includes("credit")?"bg-green-500/20 text-green-400":e.action?.includes("debit")?"bg-red-500/20 text-red-400":e.action?.includes("release")?"bg-gold-500/20 text-gold-400":"bg-gray-500/20 text-gray-400"}">${e.action}</span>\n              </td>\n              <td class="text-gray-400">${e.wallet_type||"—"}</td>\n              <td class="font-bold text-right ${(e.amount||0)>=0?"text-green-400":"text-red-400"}">\n                ${null!=e.amount?(e.amount>=0?"+":"")+fmt$(e.amount):"—"}\n              </td>\n              <td class="text-gray-400 max-w-[200px] truncate text-[10px]" title="${e.description||""}">${e.description||"—"}</td>\n            </tr>`).join("")}\n          </tbody>\n        </table>\n      </div>\n      <div class="px-6 py-3 text-xs text-gray-500 border-t border-dark-600">${a.total||0} entrée(s) au total</div>\n      <div id=\"audit-pagination\"></div>`}catch(t){if(!t._accessDenied){e.innerHTML=`<p class="p-4 text-red-400">Erreur : ${t.error||"Inconnue"}</p>`}}renderPagination("audit-pagination",_auditTotal,page,perPage,loadAuditLog,function(pp,pg){window._auditPerPage=pp;loadAuditLog(pg,pp);});}async function _cfgRender_ccwithdrawals(el){
 el.innerHTML='<div class="flex justify-center py-12"><div class="loader"></div></div>';
 try{
   const d=await apiAdmin("GET","/config/cc-withdrawal-fields");
@@ -7710,9 +8502,11 @@ async function adminKycPage(el) {
   window._kycEl = el;
 
   const tabs = [
-    { id: 'queue',   label: 'File d\'attente', icon: 'fa-inbox',        badge: 'kyc-queue-badge', fn: adminKycLoadQueue },
-    { id: 'members', label: 'Membres',          icon: 'fa-users',        badge: null,              fn: adminKycLoadMembers },
-    { id: 'levels',  label: 'Configuration',    icon: 'fa-layer-group',  badge: null,              fn: adminKycLoadLevels },
+    { id: 'queue',    label: 'File d\'attente', icon: 'fa-inbox',        badge: 'kyc-queue-badge', fn: adminKycLoadQueue },
+    { id: 'members',  label: 'Membres',          icon: 'fa-users',        badge: null,              fn: adminKycLoadMembers },
+    { id: 'levels',   label: 'Niveaux & Docs',   icon: 'fa-layer-group',  badge: null,              fn: adminKycLoadLevels },
+    { id: 'settings', label: 'Paramètres',        icon: 'fa-sliders',      badge: null,              fn: adminKycLoadSettings },
+    { id: 'stats',    label: 'Statistiques',      icon: 'fa-chart-bar',    badge: null,              fn: adminKycLoadStats },
   ];
 
   function renderTabs(activeId) {
@@ -7741,14 +8535,15 @@ function adminKycSwitchTab(tabId) {
   const body = document.getElementById('kyc-tab-body');
   if (!body) return;
 
-  // Mettre à jour les classes des boutons
   const navEl = document.getElementById('kyc-tabs-nav');
   if (navEl) {
     const tabs = [
-      { id: 'queue',   label: 'File d\'attente', icon: 'fa-inbox',        badge: 'kyc-queue-badge', fn: adminKycLoadQueue },
-      { id: 'members', label: 'Membres',          icon: 'fa-users',        badge: null,              fn: adminKycLoadMembers },
-      { id: 'levels',  label: 'Configuration',    icon: 'fa-layer-group',  badge: null,              fn: adminKycLoadLevels },
-      ];
+      { id: 'queue',    label: 'File d\'attente', icon: 'fa-inbox',        badge: 'kyc-queue-badge' },
+      { id: 'members',  label: 'Membres',          icon: 'fa-users',        badge: null },
+      { id: 'levels',   label: 'Niveaux & Docs',   icon: 'fa-layer-group',  badge: null },
+      { id: 'settings', label: 'Paramètres',        icon: 'fa-sliders',      badge: null },
+      { id: 'stats',    label: 'Statistiques',      icon: 'fa-chart-bar',    badge: null },
+    ];
     navEl.innerHTML = tabs.map(t => `
       <button onclick="adminKycSwitchTab('${t.id}')"
               class="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all ${tabId === t.id ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-white hover:bg-dark-700'}">
@@ -7758,7 +8553,13 @@ function adminKycSwitchTab(tabId) {
       </button>`).join('');
   }
 
-  const fnMap = { queue: adminKycLoadQueue, members: adminKycLoadMembers, levels: adminKycLoadLevels };
+  const fnMap = {
+    queue:    adminKycLoadQueue,
+    members:  adminKycLoadMembers,
+    levels:   adminKycLoadLevels,
+    settings: adminKycLoadSettings,
+    stats:    adminKycLoadStats,
+  };
   const fn = fnMap[tabId];
   if (fn) fn(body);
 }
@@ -8550,144 +9351,441 @@ async function adminKycDownloadAll(memberId) {
 }
 
 // ── Onglet Niveaux & Documents ────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────
+// ONGLET NIVEAUX & DOCS — adminKycLoadLevels() refondus
+// Fonctionnalités :
+//  • Case "Actif"    : doc assigné au niveau (présent dans kyc_level_docs)
+//  • Case "Visible"  : visible côté membre (si désactivé → doc interne/masqué)
+//  • Groupe de choix : interface visuelle "1 parmi N" avec badges colorés
+//  • Bouton "+ Créer un document" → modale POST /admin/kyc/doc-type
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Palette de couleurs pour les groupes (rotation cyclique)
+const KYC_GROUP_COLORS = [
+  { bg: 'bg-blue-500/20',   border: 'border-blue-500/40',   text: 'text-blue-300',   dot: 'bg-blue-400' },
+  { bg: 'bg-amber-500/20',  border: 'border-amber-500/40',  text: 'text-amber-300',  dot: 'bg-amber-400' },
+  { bg: 'bg-green-500/20',  border: 'border-green-500/40',  text: 'text-green-300',  dot: 'bg-green-400' },
+  { bg: 'bg-pink-500/20',   border: 'border-pink-500/40',   text: 'text-pink-300',   dot: 'bg-pink-400' },
+  { bg: 'bg-cyan-500/20',   border: 'border-cyan-500/40',   text: 'text-cyan-300',   dot: 'bg-cyan-400' },
+  { bg: 'bg-orange-500/20', border: 'border-orange-500/40', text: 'text-orange-300', dot: 'bg-orange-400' },
+];
+
+function _kycGroupColor(groupName, groupIndex) {
+  if (!groupName) return null;
+  return KYC_GROUP_COLORS[groupIndex % KYC_GROUP_COLORS.length];
+}
+
 async function adminKycLoadLevels(el) {
   el.innerHTML = '<div class="flex justify-center py-12"><div class="loader"></div></div>';
   try {
     const res = await apiAdmin('GET','/kyc/config');
-    const levels   = res.levels   || [];
-    const allDocs  = res.doc_types || [];
-    const levelDocs= res.level_docs || [];
+    const levels    = res.levels    || [];
+    const allDocs   = res.doc_types || [];
+    const levelDocs = res.level_docs || [];
+
+    // Initialiser l'état global
+    window._kycLevelDocsState = {};
+    levels.forEach(level => {
+      const ld = levelDocs.filter(d => d.level_id === level.id);
+      window._kycLevelDocsState[level.id] = ld.map(d => ({
+        doc_type_id: d.doc_type_id,
+        enabled:     true,
+        required:    !!d.required,
+        visible:     d.visible !== 0,  // NULL ou 1 → visible par défaut
+        doc_group:   d.doc_group || '',
+      }));
+    });
 
     el.innerHTML = `
     <div class="space-y-6">
-      <div class="text-sm text-gray-400 bg-dark-800 border border-dark-600 rounded-xl px-4 py-3">
-        <i class="fas fa-info-circle text-blue-400 mr-2"></i>
-        Cochez/décochez les documents requis pour chaque niveau. Les modifications sont appliquées immédiatement.
-        Au niveau 2+, ne remettre que les <strong>nouveaux</strong> documents (pas ceux déjà validés aux niveaux précédents).
+      <!-- Bandeau info + bouton créer doc global -->
+      <div class="flex items-start justify-between gap-4 bg-dark-800 border border-dark-600 rounded-xl px-4 py-3">
+        <div class="text-sm text-gray-400">
+          <i class="fas fa-info-circle text-blue-400 mr-2"></i>
+          <strong class="text-white">Actif</strong> = doc assigné au niveau &nbsp;·&nbsp;
+          <strong class="text-white">Visible</strong> = affiché côté membre &nbsp;·&nbsp;
+          <strong class="text-white">Obligatoire</strong> = le membre DOIT fournir ce doc &nbsp;·&nbsp;
+          <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-blue-400 inline-block"></span><strong class="text-white">Groupe</strong></span> = le membre choisit <em>1 parmi N</em> docs du groupe
+        </div>
+        <button onclick="adminKycCreateDocTypeModal()"
+                class="shrink-0 flex items-center gap-2 bg-purple-600/20 text-purple-300 border border-purple-500/40 hover:bg-purple-600/30 text-xs font-semibold px-3 py-2 rounded-lg transition whitespace-nowrap">
+          <i class="fas fa-plus"></i> Créer un document
+        </button>
       </div>
 
       ${levels.filter(l => l.id > 0).map(level => {
         const levelDocIds = levelDocs.filter(d => d.level_id === level.id);
-        const enabledDocIds = new Set(levelDocIds.map(d => d.doc_type_id));
+        const enabledDocIds  = new Set(levelDocIds.map(d => d.doc_type_id));
         const requiredDocIds = new Set(levelDocIds.filter(d => d.required).map(d => d.doc_type_id));
+        const visibleDocIds  = new Set(levelDocIds.filter(d => d.visible !== 0).map(d => d.doc_type_id));
         const groupMap = {};
         levelDocIds.forEach(d => { if (d.doc_group) groupMap[d.doc_type_id] = d.doc_group; });
+
+        // Calculer l'index de couleur par groupe (ordre d'apparition)
+        const groupColorIndex = {};
+        let colorIdx = 0;
+        levelDocIds.forEach(d => {
+          if (d.doc_group && !(d.doc_group in groupColorIndex)) {
+            groupColorIndex[d.doc_group] = colorIdx++;
+          }
+        });
 
         const docsByCategory = {};
         allDocs.forEach(d => {
           if (!docsByCategory[d.category]) docsByCategory[d.category] = [];
           docsByCategory[d.category].push(d);
         });
-
         const catLabels = { identity: 'Identité', address: 'Domicile', other: 'Autres' };
+        const catIcons  = { identity: 'fa-id-card', address: 'fa-house', other: 'fa-file' };
 
         return `
         <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5" id="kyc-level-panel-${level.id}">
-          <div class="flex items-center justify-between mb-4">
-            <div>
-              <h3 class="font-bold text-white flex items-center gap-2">
-                <span class="w-7 h-7 rounded-full bg-purple-600/30 border border-purple-500/50 flex items-center justify-center text-purple-400 font-bold text-sm">${level.id}</span>
-                <input type="text" id="kyc-level-name-${level.id}" value="${level.name||''}"
-                       class="bg-transparent text-white text-base font-bold border-b border-transparent hover:border-dark-400 focus:border-purple-500 focus:outline-none px-1 transition"
+
+          <!-- En-tête niveau -->
+          <div class="flex items-start justify-between mb-5 gap-4">
+            <div class="flex-1 min-w-0">
+              <h3 class="font-bold text-white flex items-center gap-2 mb-1">
+                <span class="w-7 h-7 rounded-full bg-purple-600/30 border border-purple-500/50 flex items-center justify-center text-purple-400 font-bold text-sm shrink-0">${level.id}</span>
+                <input type="text" id="kyc-level-name-${level.id}" value="${(level.name||'').replace(/"/g,'&quot;')}"
+                       class="bg-transparent text-white text-base font-bold border-b border-transparent hover:border-dark-400 focus:border-purple-500 focus:outline-none px-1 transition flex-1 min-w-0"
                        onblur="adminKycUpdateLevelName(${level.id})">
               </h3>
               <textarea id="kyc-level-desc-${level.id}" rows="1"
-                        class="mt-1 text-xs text-gray-400 bg-transparent border-b border-transparent hover:border-dark-400 focus:border-purple-500 focus:outline-none w-full resize-none px-1 transition"
+                        class="text-xs text-gray-400 bg-transparent border-b border-transparent hover:border-dark-400 focus:border-purple-500 focus:outline-none w-full resize-none px-1 transition"
                         onblur="adminKycUpdateLevelName(${level.id})">${level.description||''}</textarea>
             </div>
-            <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
-              <input type="checkbox" ${level.is_active?'checked':''} class="w-4 h-4 accent-purple-500"
-                     onchange="adminKycToggleLevelActive(${level.id},this.checked)">
-              Actif
-            </label>
-            <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer ml-4">
-              <input type="checkbox" ${level.liveness_required?'checked':''} class="w-4 h-4 accent-pink-500"
-                     onchange="adminKycToggleLivenessRequired(${level.id},this.checked)">
-              <i class="fas fa-face-smile text-pink-400"></i>
-              Liveness requis
-            </label>
+            <div class="flex items-center gap-4 shrink-0">
+              <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
+                <input type="checkbox" ${level.is_active?'checked':''} class="w-4 h-4 accent-purple-500"
+                       onchange="adminKycToggleLevelActive(${level.id},this.checked)">
+                Actif
+              </label>
+              <label class="flex items-center gap-2 text-xs text-gray-400 cursor-pointer">
+                <input type="checkbox" ${level.liveness_required?'checked':''} class="w-4 h-4 accent-pink-500"
+                       onchange="adminKycToggleLivenessRequired(${level.id},this.checked)">
+                <i class="fas fa-face-smile text-pink-400"></i>
+                Liveness
+              </label>
+              <button onclick="adminKycCreateDocTypeModal(${level.id})"
+                      class="flex items-center gap-1.5 bg-dark-700 text-gray-400 border border-dark-500 hover:border-purple-500/50 hover:text-purple-300 text-xs font-medium px-2.5 py-1.5 rounded-lg transition"
+                      title="Créer un nouveau type de document">
+                <i class="fas fa-plus text-xs"></i> Doc
+              </button>
+            </div>
           </div>
 
+          <!-- Légende colonnes -->
+          <div class="grid grid-cols-[1fr_auto] gap-2 mb-2 px-3">
+            <span class="text-xs text-gray-600">Document</span>
+            <div class="flex items-center gap-4 text-xs text-gray-600 shrink-0">
+              <span class="w-12 text-center">Actif</span>
+              <span class="w-12 text-center">Visible</span>
+              <span class="w-20 text-center">Obligatoire</span>
+              <span class="w-32 text-center">Groupe (1 parmi N)</span>
+            </div>
+          </div>
+
+          <!-- Docs par catégorie -->
           ${Object.entries(docsByCategory).map(([cat, catDocs]) => `
           <div class="mb-4">
-            <div class="text-xs text-gray-500 uppercase tracking-wider mb-2 font-medium">${catLabels[cat]||cat}</div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div class="flex items-center gap-2 text-xs text-gray-500 uppercase tracking-wider mb-2 font-medium">
+              <i class="fas ${catIcons[cat]||'fa-file'} text-gray-600"></i>
+              ${catLabels[cat]||cat}
+            </div>
+            <div class="space-y-1.5">
               ${catDocs.map(doc => {
                 const isEnabled  = enabledDocIds.has(doc.id);
+                const isVisible  = isEnabled ? visibleDocIds.has(doc.id) : false;
                 const isRequired = requiredDocIds.has(doc.id);
                 const docGroup   = groupMap[doc.id] || '';
+                const hasGroup   = !!docGroup;
+                const gColor     = hasGroup ? _kycGroupColor(docGroup, groupColorIndex[docGroup] ?? 0) : null;
+
+                // Couleur de la carte
+                let cardBorder = 'border-dark-500/50';
+                if (isEnabled && isVisible) cardBorder = 'border-purple-500/30';
+                else if (isEnabled && !isVisible) cardBorder = 'border-dark-500 border-dashed';
+
                 return `
-                <div class="flex items-start gap-3 bg-dark-700/50 rounded-xl px-3 py-2.5 border ${isEnabled?'border-purple-500/30':'border-dark-500'}">
-                  <label class="flex items-center gap-2 flex-1 cursor-pointer min-w-0">
-                    <input type="checkbox" ${isEnabled?'checked':''} class="w-4 h-4 accent-purple-500 shrink-0"
-                           id="kyc-doc-en-${level.id}-${doc.id}"
-                           onchange="adminKycToggleDoc(${level.id},'${doc.id}',this.checked,document.getElementById('kyc-doc-req-${level.id}-${doc.id}')?.checked,document.getElementById('kyc-doc-grp-${level.id}-${doc.id}')?.value)">
-                    <span class="text-sm text-white truncate">${doc.name}</span>
-                  </label>
-                  <div class="flex gap-2 shrink-0">
-                    <label class="flex items-center gap-1 text-xs text-gray-400 cursor-pointer whitespace-nowrap">
-                      <input type="checkbox" ${isRequired?'checked':''} class="w-3.5 h-3.5 accent-green-500"
-                             id="kyc-doc-req-${level.id}-${doc.id}"
+                <div class="grid grid-cols-[1fr_auto] items-center gap-2 rounded-xl px-3 py-2 border transition ${cardBorder} ${isEnabled?'bg-dark-700/60':'bg-dark-700/20'}"
+                     id="kyc-doc-row-${level.id}-${doc.id}">
+
+                  <!-- Nom + badge groupe -->
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-sm ${isEnabled?(isVisible?'text-white':'text-gray-500 line-through-none opacity-60'):'text-gray-600'} truncate">${doc.name}</span>
+                    ${hasGroup ? `
+                    <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium ${gColor.bg} ${gColor.border} ${gColor.text} border shrink-0"
+                          title="Groupe : ${docGroup} — le membre choisit 1 doc parmi ce groupe">
+                      <span class="w-1.5 h-1.5 rounded-full ${gColor.dot}"></span>
+                      1/N
+                    </span>` : ''}
+                    ${isEnabled && !isVisible ? '<span class="text-xs text-gray-600 italic shrink-0">(masqué membre)</span>' : ''}
+                  </div>
+
+                  <!-- Contrôles -->
+                  <div class="flex items-center gap-4 shrink-0">
+
+                    <!-- Actif -->
+                    <div class="w-12 flex justify-center">
+                      <input type="checkbox" ${isEnabled?'checked':''}
+                             id="kyc-doc-en-${level.id}-${doc.id}"
+                             class="w-4 h-4 accent-purple-500 cursor-pointer"
+                             title="Activer ce document dans ce niveau"
+                             onchange="adminKycToggleDoc(${level.id},'${doc.id}')">
+                    </div>
+
+                    <!-- Visible -->
+                    <div class="w-12 flex justify-center">
+                      <input type="checkbox" ${isVisible?'checked':''}
+                             id="kyc-doc-vis-${level.id}-${doc.id}"
+                             class="w-4 h-4 accent-sky-400 cursor-pointer"
+                             title="Visible côté membre (si décoché, doc interne uniquement)"
                              ${!isEnabled?'disabled':''}
-                             onchange="adminKycToggleDoc(${level.id},'${doc.id}',document.getElementById('kyc-doc-en-${level.id}-${doc.id}').checked,this.checked,document.getElementById('kyc-doc-grp-${level.id}-${doc.id}')?.value)">
-                      Obligatoire
-                    </label>
-                    <input type="text" id="kyc-doc-grp-${level.id}-${doc.id}" value="${docGroup}"
-                           placeholder="groupe"
-                           class="w-20 bg-dark-600 border border-dark-500 rounded px-1.5 py-0.5 text-xs text-gray-400 focus:outline-none focus:border-purple-500"
-                           ${!isEnabled?'disabled':''}
-                           onblur="adminKycToggleDoc(${level.id},'${doc.id}',document.getElementById('kyc-doc-en-${level.id}-${doc.id}').checked,document.getElementById('kyc-doc-req-${level.id}-${doc.id}')?.checked,this.value)"
-                           title="Groupe (ex: id_primary, proof_address) — 1 doc du groupe requis">
+                             onchange="adminKycToggleDoc(${level.id},'${doc.id}')">
+                    </div>
+
+                    <!-- Obligatoire (désactivé si groupe défini) -->
+                    <div class="w-20 flex justify-center">
+                      ${hasGroup ? `
+                      <span class="text-xs text-gray-600 italic" title="Non applicable : ce doc appartient à un groupe (1 parmi N)">—</span>
+                      ` : `
+                      <input type="checkbox" ${isRequired?'checked':''}
+                             id="kyc-doc-req-${level.id}-${doc.id}"
+                             class="w-4 h-4 accent-green-500 cursor-pointer"
+                             title="Le membre doit obligatoirement fournir ce document"
+                             ${!isEnabled?'disabled':''}
+                             onchange="adminKycToggleDoc(${level.id},'${doc.id}')">
+                      `}
+                    </div>
+
+                    <!-- Groupe de choix -->
+                    <div class="w-32 flex items-center gap-1">
+                      <input type="text" id="kyc-doc-grp-${level.id}-${doc.id}"
+                             value="${docGroup}"
+                             placeholder="ex: id_choice"
+                             class="w-full bg-dark-600 border ${hasGroup?(gColor.border+' '+gColor.text):'border-dark-500 text-gray-400'} rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-purple-500 transition"
+                             ${!isEnabled?'disabled':''}
+                             onblur="adminKycToggleDoc(${level.id},'${doc.id}')"
+                             title="Nom du groupe : les docs partageant le même groupe = le membre en choisit 1 seul">
+                    </div>
+
                   </div>
                 </div>`;
               }).join('')}
             </div>
           </div>`).join('')}
 
+          <!-- Résumé des groupes actifs pour ce niveau -->
+          ${(() => {
+            const groups = {};
+            levelDocIds.forEach(d => {
+              if (d.doc_group) {
+                if (!groups[d.doc_group]) groups[d.doc_group] = [];
+                const docInfo = allDocs.find(ad => ad.id === d.doc_type_id);
+                if (docInfo) groups[d.doc_group].push(docInfo.name);
+              }
+            });
+            const groupEntries = Object.entries(groups);
+            if (groupEntries.length === 0) return '';
+            let colorI = 0;
+            return `
+            <div class="mt-3 pt-3 border-t border-dark-600">
+              <div class="text-xs text-gray-500 mb-2 font-medium uppercase tracking-wider"><i class="fas fa-object-group mr-1"></i>Groupes de choix actifs (le membre en choisit 1)</div>
+              <div class="flex flex-wrap gap-2">
+                ${groupEntries.map(([grp, names]) => {
+                  const gc = KYC_GROUP_COLORS[(colorI++) % KYC_GROUP_COLORS.length];
+                  return `<div class="flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs ${gc.bg} ${gc.border} border">
+                    <span class="${gc.dot} w-2 h-2 rounded-full shrink-0"></span>
+                    <span class="${gc.text} font-medium">${grp}</span>
+                    <span class="text-gray-500">→</span>
+                    <span class="text-gray-400">${names.join(' / ')}</span>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>`;
+          })()}
+
+          <!-- Bouton sauvegarder -->
           <button onclick="adminKycSaveLevelDocs(${level.id})"
-                  class="w-full mt-2 bg-purple-600/20 text-purple-400 border border-purple-500/30 hover:bg-purple-600/30 text-sm font-semibold py-2 rounded-xl transition">
-            <i class="fas fa-save mr-2"></i>Enregistrer niveau ${level.id}
+                  class="w-full mt-4 bg-purple-600/20 text-purple-400 border border-purple-500/30 hover:bg-purple-600/30 text-sm font-semibold py-2 rounded-xl transition flex items-center justify-center gap-2">
+            <i class="fas fa-save"></i>Enregistrer niveau ${level.id}
           </button>
         </div>`;
       }).join('')}
     </div>`;
-
-    // Stocker l'état local pour sauvegarde
-    window._kycLevelDocsState = {};
-    levels.forEach(level => {
-      window._kycLevelDocsState[level.id] = levelDocs
-        .filter(d => d.level_id === level.id)
-        .map(d => ({ doc_type_id: d.doc_type_id, required: !!d.required, doc_group: d.doc_group||'', enabled: true }));
-    });
 
   } catch(e) {
     el.innerHTML = `<div class="text-red-400 p-4">Erreur : ${e.error||e.message}</div>`;
   }
 }
 
-function adminKycToggleDoc(levelId, docTypeId, enabled, required, docGroup) {
+// Lecture consolidée de l'état d'une ligne doc et mise à jour du state
+function adminKycToggleDoc(levelId, docTypeId) {
   if (!window._kycLevelDocsState) window._kycLevelDocsState = {};
   if (!window._kycLevelDocsState[levelId]) window._kycLevelDocsState[levelId] = [];
   const arr = window._kycLevelDocsState[levelId];
-  const idx = arr.findIndex(d => d.doc_type_id === docTypeId);
-  const entry = { doc_type_id: docTypeId, enabled: !!enabled, required: !!required, doc_group: docGroup||null };
-  if (idx >= 0) arr[idx] = entry; else arr.push(entry);
 
-  // Mise à jour visuelle immédiate de la ligne
-  const enEl = document.getElementById(`kyc-doc-en-${levelId}-${docTypeId}`);
+  const enEl  = document.getElementById(`kyc-doc-en-${levelId}-${docTypeId}`);
+  const visEl = document.getElementById(`kyc-doc-vis-${levelId}-${docTypeId}`);
   const reqEl = document.getElementById(`kyc-doc-req-${levelId}-${docTypeId}`);
   const grpEl = document.getElementById(`kyc-doc-grp-${levelId}-${docTypeId}`);
+
+  const enabled  = enEl  ? enEl.checked  : false;
+  const visible  = visEl ? visEl.checked : true;
+  const required = reqEl ? reqEl.checked : false;
+  const docGroup = grpEl ? (grpEl.value||'').trim() : '';
+
+  // Désactiver les contrôles si le doc n'est pas activé
+  if (visEl) visEl.disabled = !enabled;
   if (reqEl) reqEl.disabled = !enabled;
   if (grpEl) grpEl.disabled = !enabled;
+
+  // Mise à jour visuelle de la carte
+  const rowEl = document.getElementById(`kyc-doc-row-${levelId}-${docTypeId}`);
+  if (rowEl) {
+    rowEl.classList.toggle('bg-dark-700/60', enabled);
+    rowEl.classList.toggle('bg-dark-700/20', !enabled);
+    rowEl.classList.toggle('border-purple-500/30', enabled && visible && !rowEl.classList.contains('border-dashed'));
+    rowEl.classList.toggle('border-dark-500/50', !enabled);
+  }
+
+  // Mise à jour état
+  const entry = { doc_type_id: docTypeId, enabled, visible, required, doc_group: docGroup||null };
+  const idx = arr.findIndex(d => d.doc_type_id === docTypeId);
+  if (idx >= 0) arr[idx] = entry; else arr.push(entry);
 }
 
 async function adminKycSaveLevelDocs(levelId) {
-  const docs = window._kycLevelDocsState?.[levelId] || [];
+  const allDocs = window._kycLevelDocsState?.[levelId] || [];
+  // Inclure tous les docs (activés ET non activés pour gérer les suppressions)
+  const docs = allDocs.map(d => ({
+    doc_type_id: d.doc_type_id,
+    enabled:     d.enabled,
+    required:    !!d.required,
+    visible:     d.visible !== false,
+    doc_group:   d.doc_group || null,
+    sort_order:  d.sort_order || 99,
+  }));
+
+  // Ajouter aussi les docs non encore dans le state (nouveaux docs décochés = à supprimer)
+  // Note : on ne supprime que ce qui était enabled=false explicitement
   if (docs.length === 0) return showToast('Aucune modification à enregistrer');
+
+  const btn = document.querySelector(`#kyc-level-panel-${levelId} button[onclick="adminKycSaveLevelDocs(${levelId})"]`);
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Enregistrement…'; }
+
   try {
     await apiAdmin('PATCH',`/kyc/level/${levelId}/docs`,{ docs });
-    showToast(`Niveau ${levelId} mis à jour`,'success');
-  } catch(e) { showToast(e.error||'Erreur sauvegarde','error'); }
+    showToast(`Niveau ${levelId} enregistré avec succès`,'success');
+    // Recharger l'onglet pour refléter les groupes mis à jour
+    const container = document.getElementById('kyc-tab-body');
+    if (container) adminKycLoadLevels(container);
+  } catch(e) {
+    showToast(e.error||'Erreur lors de la sauvegarde','error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save mr-2"></i>Enregistrer niveau '+levelId; }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MODALE — Créer un nouveau type de document
+// ─────────────────────────────────────────────────────────────────────────────
+function adminKycCreateDocTypeModal(targetLevelId) {
+  // Supprimer une modale existante
+  document.getElementById('modal-create-doc-type')?.remove();
+
+  const modal = document.createElement('div');
+  modal.id = 'modal-create-doc-type';
+  modal.className = 'fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4';
+  modal.innerHTML = `
+  <div class="bg-dark-800 border border-dark-600 rounded-2xl p-6 w-full max-w-md shadow-2xl">
+    <div class="flex items-center justify-between mb-5">
+      <h3 class="text-lg font-bold text-white"><i class="fas fa-plus-circle text-purple-400 mr-2"></i>Créer un type de document</h3>
+      <button onclick="document.getElementById('modal-create-doc-type').remove()" class="text-gray-500 hover:text-white"><i class="fas fa-times"></i></button>
+    </div>
+
+    <div class="space-y-3">
+      <div>
+        <label class="text-xs text-gray-400 mb-1 block">Identifiant technique <span class="text-red-400">*</span></label>
+        <input id="cdt-id" type="text" placeholder="ex: bank_statement, tax_notice"
+               class="w-full bg-dark-700 border border-dark-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500"
+               oninput="this.value=this.value.toLowerCase().replace(/[^a-z0-9_]/g,'')">
+        <p class="text-xs text-gray-600 mt-1">Lettres minuscules, chiffres, underscores uniquement</p>
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 mb-1 block">Nom affiché <span class="text-red-400">*</span></label>
+        <input id="cdt-name" type="text" placeholder="ex: Relevé bancaire complet"
+               class="w-full bg-dark-700 border border-dark-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500">
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 mb-1 block">Description</label>
+        <input id="cdt-desc" type="text" placeholder="ex: Relevé des 3 derniers mois"
+               class="w-full bg-dark-700 border border-dark-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500">
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 mb-1 block">Catégorie <span class="text-red-400">*</span></label>
+        <select id="cdt-category" class="w-full bg-dark-700 border border-dark-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500">
+          <option value="identity">Identité</option>
+          <option value="address">Domicile</option>
+          <option value="other">Autres</option>
+        </select>
+      </div>
+      <div class="flex items-center gap-3">
+        <label class="flex items-center gap-2 text-sm text-gray-400 cursor-pointer">
+          <input id="cdt-both-sides" type="checkbox" class="w-4 h-4 accent-purple-500">
+          Recto + Verso requis
+        </label>
+        <div class="flex-1">
+          <input id="cdt-max-age" type="number" placeholder="Validité (mois)" min="0"
+                 class="w-full bg-dark-700 border border-dark-500 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500">
+        </div>
+      </div>
+    </div>
+
+    <div class="flex gap-3 mt-5">
+      <button onclick="document.getElementById('modal-create-doc-type').remove()"
+              class="flex-1 bg-dark-700 text-gray-400 border border-dark-500 hover:bg-dark-600 py-2 rounded-xl text-sm font-medium transition">
+        Annuler
+      </button>
+      <button onclick="adminKycSaveNewDocType(${targetLevelId||'null'})"
+              id="cdt-save-btn"
+              class="flex-1 bg-purple-600 hover:bg-purple-500 text-white py-2 rounded-xl text-sm font-semibold transition">
+        <i class="fas fa-save mr-2"></i>Créer le document
+      </button>
+    </div>
+  </div>`;
+
+  document.body.appendChild(modal);
+  setTimeout(() => document.getElementById('cdt-id')?.focus(), 100);
+}
+
+async function adminKycSaveNewDocType(targetLevelId) {
+  const id       = document.getElementById('cdt-id')?.value?.trim();
+  const name     = document.getElementById('cdt-name')?.value?.trim();
+  const desc     = document.getElementById('cdt-desc')?.value?.trim();
+  const category = document.getElementById('cdt-category')?.value;
+  const both     = document.getElementById('cdt-both-sides')?.checked ? 1 : 0;
+  const maxAge   = parseInt(document.getElementById('cdt-max-age')?.value || '0') || null;
+
+  if (!id)       return showToast('L\'identifiant technique est requis','error');
+  if (!name)     return showToast('Le nom affiché est requis','error');
+  if (!category) return showToast('La catégorie est requise','error');
+  if (!/^[a-z0-9_]+$/.test(id)) return showToast('ID invalide : lettres minuscules, chiffres, underscores uniquement','error');
+
+  const btn = document.getElementById('cdt-save-btn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Création…'; }
+
+  try {
+    await apiAdmin('POST','/kyc/doc-type', { id, name, description: desc||null, category, requires_both_sides: both, max_age_months: maxAge });
+    showToast(`Document "${name}" créé avec succès`,'success');
+    document.getElementById('modal-create-doc-type')?.remove();
+
+    // Recharger l'onglet niveaux pour voir le nouveau doc
+    const container = document.getElementById('kyc-tab-body');
+    if (container) adminKycLoadLevels(container);
+  } catch(e) {
+    showToast(e.error||'Erreur lors de la création','error');
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save mr-2"></i>Créer le document'; }
+  }
 }
 
 async function adminKycUpdateLevelName(levelId) {
@@ -8713,166 +9811,661 @@ async function adminKycToggleLivenessRequired(levelId, required) {
   } catch(e) { showToast(e.error||'Erreur','error'); }
 }
 
-// ── Onglet Paramètres globaux ─────────────────────────────────
-async function adminKycLoadConfig(el) {
+// ═══════════════════════════════════════════════════════════════
+// ONGLET PARAMÈTRES KYC — Config globale + motifs de rejet + rangs
+// ═══════════════════════════════════════════════════════════════
+
+// Métadonnées des clés de config (définies côté client)
+const KYC_CONFIG_META = {
+  // Système KYC
+  kyc_enabled:               { label: 'KYC activé',                    type: 'boolean', description: 'Active ou désactive le système KYC pour tous les membres',     section: 'system' },
+  max_file_size_mb:          { label: 'Taille max fichier (Mo)',        type: 'number',  description: 'Limite en mégaoctets pour chaque document uploadé',             section: 'system' },
+  review_sla_hours:          { label: 'SLA révision (heures)',          type: 'number',  description: 'Délai cible de traitement avant alerte SLA',                    section: 'system' },
+  kyc_expiry_days:           { label: 'Expiration KYC (jours)',         type: 'number',  description: '0 = pas d\'expiration. Sinon, re-vérification requise après N jours', section: 'system' },
+  max_resubmit_attempts:     { label: 'Tentatives de re-soumission max',type: 'number',  description: '0 = illimité. Nombre de fois qu\'un membre peut resoumettre',   section: 'system' },
+  // Conditions de retrait
+  withdrawal_kyc_required:   { label: 'KYC requis pour retrait',        type: 'boolean', description: 'Bloque les retraits si le membre n\'a pas le niveau requis',     section: 'withdrawal' },
+  withdrawal_kyc_min_level:  { label: 'Niveau minimum pour retrait',    type: 'number',  description: 'Niveau KYC minimum requis pour effectuer un retrait',           section: 'withdrawal' },
+  withdrawal_level_0:        { label: 'Montant max niveau 0 (€)',       type: 'number',  description: 'Plafond de retrait sans aucun KYC (0 = bloqué)',                 section: 'withdrawal' },
+  withdrawal_level_1:        { label: 'Montant max niveau 1 (€)',       type: 'number',  description: 'Plafond de retrait avec KYC niveau 1',                          section: 'withdrawal' },
+  withdrawal_level_2:        { label: 'Montant max niveau 2 (€)',       type: 'number',  description: 'Plafond de retrait avec KYC niveau 2',                          section: 'withdrawal' },
+  withdrawal_level_3:        { label: 'Montant max niveau 3 (€)',       type: 'number',  description: 'Plafond de retrait avec KYC niveau 3',                          section: 'withdrawal' },
+  // Détection automatique
+  flag_duplicate_doc:        { label: 'Flaguer doublons de documents',  type: 'boolean', description: 'Alerte si un même document est soumis par plusieurs membres',   section: 'auto' },
+  flag_expired_doc:          { label: 'Flaguer documents expirés',      type: 'boolean', description: 'Détecte automatiquement les documents périmés',                 section: 'auto' },
+  flag_name_mismatch:        { label: 'Flaguer incohérence de nom',     type: 'boolean', description: 'Alerte si le nom sur le document ne correspond pas au profil',  section: 'auto' },
+  auto_approve_enabled:      { label: 'Approbation automatique IA',     type: 'boolean', description: 'Approuve automatiquement les dossiers avec score IA > 95%',     section: 'auto' },
+  // Liveness
+  kyc_liveness_enabled:      { label: 'Liveness activé',               type: 'boolean', description: 'Active la vérification liveness (détection de vie) pour les membres', section: 'liveness' },
+  kyc_liveness_steps:        { label: 'Étapes liveness',               type: 'text',    description: 'Ex: blink,turn_left,turn_right — séparées par des virgules',    section: 'liveness' },
+  kyc_liveness_required_at:  { label: 'Liveness requis à partir du niveau', type: 'number', description: 'Niveau KYC à partir duquel la liveness est obligatoire',   section: 'liveness' },
+  // Formats
+  accepted_formats:          { label: 'Formats acceptés',              type: 'formats', description: 'Types MIME des fichiers acceptés lors de l\'upload',             section: 'formats' },
+};
+
+const KYC_CONFIG_SECTIONS = [
+  {
+    id: 'system', title: 'Système KYC', icon: 'fa-shield-halved', color: 'purple',
+    keys: ['kyc_enabled','max_file_size_mb','review_sla_hours','kyc_expiry_days','max_resubmit_attempts']
+  },
+  {
+    id: 'withdrawal', title: 'Conditions de retrait', icon: 'fa-money-bill-transfer', color: 'green',
+    keys: ['withdrawal_kyc_required','withdrawal_kyc_min_level','withdrawal_level_0','withdrawal_level_1','withdrawal_level_2','withdrawal_level_3']
+  },
+  {
+    id: 'auto', title: 'Détection automatique', icon: 'fa-robot', color: 'blue',
+    keys: ['flag_duplicate_doc','flag_expired_doc','flag_name_mismatch','auto_approve_enabled']
+  },
+  {
+    id: 'liveness', title: 'Liveness / Vérification faciale', icon: 'fa-face-smile', color: 'pink',
+    keys: ['kyc_liveness_enabled','kyc_liveness_steps','kyc_liveness_required_at']
+  },
+  {
+    id: 'formats', title: 'Formats de fichiers', icon: 'fa-file-alt', color: 'orange',
+    keys: ['accepted_formats']
+  },
+];
+
+async function adminKycLoadSettings(el) {
   el.innerHTML = '<div class="flex justify-center py-12"><div class="loader"></div></div>';
   try {
     const res = await apiAdmin('GET','/kyc/config');
-    const configs = res.configs || [];
+    // res.config est un objet clé:valeur, res.rejection_reasons est un tableau, res.rank_conditions aussi
+    const cfgValues   = res.config            || {};
+    const rejReasons  = res.rejection_reasons || [];
+    const rankConds   = res.rank_conditions   || [];
 
-    // Convertir en map
-    const cfg = {};
-    configs.forEach(c => { cfg[c.key] = { value: c.value, label: c.label, description: c.description, type: c.type }; });
+    _adminKycRejReasons  = rejReasons;
+    _adminKycRankConds   = rankConds;
 
-    const sections = [
-      {
-        title: 'Conditions de retrait',
-        icon: 'fa-money-bill-transfer',
-        color: 'green',
-        keys: [
-          'withdrawal_kyc_required',
-          'withdrawal_kyc_min_level',
-          'withdrawal_level_0',
-          'withdrawal_level_1',
-          'withdrawal_level_2',
-          'withdrawal_level_3',
-        ]
-      },
-      {
-        title: 'Système KYC',
-        icon: 'fa-shield-halved',
-        color: 'purple',
-        keys: [
-          'kyc_enabled',
-          'max_file_size_mb',
-          'review_sla_hours',
-          'kyc_expiry_days',
-          'max_resubmit_attempts',
-        ]
-      },
-      {
-        title: 'Détection automatique',
-        icon: 'fa-robot',
-        color: 'blue',
-        keys: [
-          'flag_duplicate_doc',
-          'flag_expired_doc',
-          'flag_name_mismatch',
-          'auto_approve_enabled',
-        ]
-      },
-      {
-        title: 'Liveness / Vérification faciale',
-        icon: 'fa-face-smile',
-        color: 'pink',
-        keys: [
-          'kyc_liveness_enabled',
-          'kyc_liveness_steps',
-          'kyc_liveness_required_at',
-        ]
-      },
-    ];
+    // ── Sections paramètres globaux ──────────────────────────
+    const sectionsHtml = KYC_CONFIG_SECTIONS.map(section => {
+      const itemsHtml = section.keys.map(key => {
+        const meta = KYC_CONFIG_META[key];
+        if (!meta) return '';
+        const val = cfgValues[key] ?? '';
 
-    el.innerHTML = `
-    <div class="space-y-5">
-      ${sections.map(section => `
+        if (meta.type === 'boolean') {
+          const checked = val === '1' || val === 'true' || val === true;
+          return `
+          <div class="flex items-center justify-between bg-dark-700 rounded-xl px-4 py-3">
+            <div>
+              <div class="text-sm text-gray-200 font-medium">${meta.label}</div>
+              <div class="text-xs text-gray-500 mt-0.5">${meta.description}</div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer ml-4 shrink-0">
+              <input type="checkbox" class="sr-only peer" id="kyc-cfg-${key}" ${checked?'checked':''}
+                     onchange="adminKycSaveConfig('${key}',this.checked?'1':'0')">
+              <div class="w-11 h-6 bg-dark-500 peer-checked:bg-${section.color}-600 rounded-full transition
+                          after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white
+                          after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+            </label>
+          </div>`;
+        }
+
+        if (meta.type === 'formats') {
+          let formats = [];
+          try { formats = JSON.parse(val || '[]'); } catch(e) { formats = []; }
+          const allFmts = [
+            { mime:'image/jpeg',      label:'JPG / JPEG' },
+            { mime:'image/png',       label:'PNG' },
+            { mime:'application/pdf', label:'PDF' },
+            { mime:'image/webp',      label:'WebP' },
+          ];
+          return `
+          <div class="col-span-full bg-dark-700 rounded-xl px-4 py-3">
+            <div class="text-sm text-gray-200 font-medium mb-1">${meta.label}</div>
+            <div class="text-xs text-gray-500 mb-3">${meta.description}</div>
+            <div class="flex flex-wrap gap-2">
+              ${allFmts.map(f => `
+              <label class="flex items-center gap-2 bg-dark-600 border ${formats.includes(f.mime)?'border-orange-500/50':'border-dark-500'} rounded-xl px-3 py-2 cursor-pointer hover:border-orange-500/40 transition">
+                <input type="checkbox" ${formats.includes(f.mime)?'checked':''} class="w-4 h-4 accent-orange-500"
+                       onchange="adminKycToggleFormat('${f.mime}',this.checked)">
+                <span class="text-sm text-gray-300 font-mono">${f.label}</span>
+              </label>`).join('')}
+            </div>
+          </div>`;
+        }
+
+        return `
+        <div class="bg-dark-700 rounded-xl px-4 py-3">
+          <label class="text-xs text-gray-400 mb-0.5 block font-medium" for="kyc-cfg-${key}">${meta.label}</label>
+          <div class="text-[11px] text-gray-600 mb-2">${meta.description}</div>
+          <div class="flex gap-2">
+            <input type="${meta.type==='number'?'number':'text'}" id="kyc-cfg-${key}"
+                   value="${String(val).replace(/"/g,'&quot;')}" min="0"
+                   class="flex-1 bg-dark-600 border border-dark-500 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:border-purple-500">
+            <button onclick="adminKycSaveConfig('${key}',document.getElementById('kyc-cfg-${key}').value)"
+                    class="text-xs bg-${section.color}-600/20 text-${section.color}-400 border border-${section.color}-500/30 px-3 py-1.5 rounded-lg hover:bg-${section.color}-600/30 transition whitespace-nowrap">
+              <i class="fas fa-save mr-1"></i>OK
+            </button>
+          </div>
+        </div>`;
+      }).join('');
+
+      return `
       <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
         <h3 class="font-semibold text-white mb-4 flex items-center gap-2">
           <i class="fas ${section.icon} text-${section.color}-400"></i>
           ${section.title}
         </h3>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          ${section.keys.filter(k => cfg[k]).map(key => {
-            const param = cfg[key];
-            const isBool = param.type === 'boolean';
-            const isNum  = param.type === 'number';
-            const val    = param.value;
-
-            if (isBool) {
-              return `
-              <div class="flex items-center justify-between bg-dark-700 rounded-xl px-4 py-3 col-span-1">
-                <div>
-                  <div class="text-sm text-gray-200">${param.label}</div>
-                  ${param.description ? `<div class="text-xs text-gray-500 mt-0.5">${param.description}</div>` : ''}
-                </div>
-                <label class="relative inline-flex items-center cursor-pointer ml-3 shrink-0">
-                  <input type="checkbox" class="sr-only peer" id="kyc-cfg-${key}" ${val==='1'?'checked':''}
-                         onchange="adminKycSaveConfig('${key}',this.checked?'1':'0')">
-                  <div class="w-11 h-6 bg-dark-500 peer-checked:bg-${section.color}-600 rounded-full peer peer-focus:outline-none transition after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
-                </label>
-              </div>`;
-            }
-
-            return `
-            <div class="bg-dark-700 rounded-xl px-4 py-3">
-              <label class="text-xs text-gray-400 mb-1 block" for="kyc-cfg-${key}">${param.label}</label>
-              ${param.description ? `<div class="text-xs text-gray-600 mb-1">${param.description}</div>` : ''}
-              <div class="flex gap-2">
-                <input type="${isNum?'number':'text'}" id="kyc-cfg-${key}" value="${val||''}" min="0"
-                       class="flex-1 bg-dark-600 border border-dark-500 rounded-lg px-3 py-1.5 text-white text-sm focus:outline-none focus:border-purple-500">
-                <button onclick="adminKycSaveConfig('${key}',document.getElementById('kyc-cfg-${key}').value)"
-                        class="text-xs bg-${section.color}-600/20 text-${section.color}-400 border border-${section.color}-500/30 px-3 py-1.5 rounded-lg hover:bg-${section.color}-600/30 transition whitespace-nowrap">
-                  Enregistrer
-                </button>
-              </div>
-            </div>`;
-          }).join('')}
+          ${itemsHtml}
         </div>
-      </div>`).join('')}
+      </div>`;
+    }).join('');
 
-      <!-- Formats acceptés -->
-      ${cfg['accepted_formats'] ? `
-      <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
-        <h3 class="font-semibold text-white mb-4 flex items-center gap-2">
-          <i class="fas fa-file-alt text-orange-400"></i>
-          Formats de fichiers acceptés
-        </h3>
-        <div class="space-y-2">
-          ${['image/jpeg','image/png','application/pdf'].map(fmt => {
-            let formats = [];
-            try { formats = JSON.parse(cfg['accepted_formats'].value || '[]'); } catch(e) { formats = []; }
-            const isChecked = formats.includes(fmt);
-            return `
-            <label class="flex items-center gap-3 bg-dark-700 rounded-xl px-4 py-3 cursor-pointer">
-              <input type="checkbox" ${isChecked?'checked':''} class="w-4 h-4 accent-orange-500"
-                     onchange="adminKycToggleFormat('${fmt}',this.checked)">
-              <span class="text-sm text-gray-300">${fmt}</span>
-              <span class="text-xs text-gray-500 ml-auto">${fmt==='image/jpeg'?'JPG':fmt==='image/png'?'PNG':fmt==='application/pdf'?'PDF':fmt}</span>
-            </label>`;
-          }).join('')}
+    // ── Motifs de rejet ──────────────────────────────────────
+    const rejHtml = _adminKycBuildRejReasonsHtml(rejReasons);
+
+    // ── Conditions KYC par rang ──────────────────────────────
+    const rankHtml = _adminKycBuildRankCondsHtml(rankConds);
+
+    el.innerHTML = `
+    <div class="space-y-5">
+
+      <!-- En-tête -->
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-bold text-white flex items-center gap-2">
+            <i class="fas fa-sliders text-purple-400"></i>
+            Paramètres KYC
+          </h2>
+          <p class="text-xs text-gray-400 mt-0.5">Configuration complète du système de vérification</p>
         </div>
-      </div>` : ''}
+        <button onclick="adminKycLoadSettings(window._kycEl.querySelector('#kyc-tab-body') || window._kycEl)"
+                class="btn-secondary text-xs px-3 py-1.5">
+          <i class="fas fa-refresh mr-1"></i>Actualiser
+        </button>
+      </div>
 
+      ${sectionsHtml}
+      ${rejHtml}
+      ${rankHtml}
     </div>`;
 
   } catch(e) {
-    el.innerHTML = `<div class="text-red-400 p-4">Erreur config : ${e.error||e.message}</div>`;
+    el.innerHTML = `<div class="text-red-400 p-4">Erreur config : ${e.error||e.message||String(e)}</div>`;
   }
 }
+
+// Gardés pour compatibilité avec adminKycLoadConfig ancien
+async function adminKycLoadConfig(el) { return adminKycLoadSettings(el); }
 
 async function adminKycSaveConfig(key, value) {
   try {
     await apiAdmin('PATCH','/kyc/config',{ key, value: String(value) });
-    showToast(`"${key}" mis à jour`, 'success');
+    showToast(`✓ "${key}" mis à jour`, 'success');
   } catch(e) { showToast(e.error||'Erreur','error'); }
 }
 
 async function adminKycToggleFormat(fmt, enabled) {
   try {
     const res = await apiAdmin('GET','/kyc/config');
-    const cfgEntry = (res.configs||[]).find(c => c.key === 'accepted_formats');
+    // Correction : res.config est un objet clé:valeur (pas res.configs)
+    const currentVal = res.config?.accepted_formats || '[]';
     let formats = [];
-    try { formats = JSON.parse(cfgEntry?.value || '[]'); } catch(e) { formats = []; }
+    try { formats = JSON.parse(currentVal); } catch(e) { formats = []; }
     if (enabled && !formats.includes(fmt)) formats.push(fmt);
     if (!enabled) formats = formats.filter(f => f !== fmt);
     await apiAdmin('PATCH','/kyc/config',{ key: 'accepted_formats', value: JSON.stringify(formats) });
-    showToast('Formats mis à jour');
+    showToast('Formats mis à jour', 'success');
+  } catch(e) { showToast(e.error||'Erreur','error'); }
+}
+
+// ── Motifs de rejet ──────────────────────────────────────────
+
+let _adminKycRejReasons = [];
+let _adminKycRankConds  = [];
+
+function _adminKycBuildRejReasonsHtml(reasons) {
+  const catColors = { document:'blue', identity:'purple', address:'green', other:'gray' };
+  const catLabels = { document:'Document', identity:'Identité', address:'Domicile', other:'Autre' };
+
+  const rows = reasons.length === 0
+    ? '<p class="text-gray-500 text-sm italic py-4 text-center">Aucun motif de rejet défini</p>'
+    : `<div class="overflow-x-auto"><table class="data-table">
+        <thead><tr>
+          <th>Code</th><th>Libellé admin</th><th>Message membre</th><th>Catégorie</th><th>Statut</th><th>Actions</th>
+        </tr></thead>
+        <tbody>
+          ${reasons.map(r => `
+          <tr id="rej-row-${r.code}">
+            <td class="font-mono text-xs text-yellow-400">${r.code}</td>
+            <td class="text-sm text-white">${r.label}</td>
+            <td class="text-xs text-gray-400 max-w-xs truncate" title="${r.member_msg||''}">${r.member_msg||'—'}</td>
+            <td>
+              <span class="text-xs px-2 py-0.5 rounded-full bg-${catColors[r.category]||'gray'}-500/10 border border-${catColors[r.category]||'gray'}-500/30 text-${catColors[r.category]||'gray'}-400">
+                ${catLabels[r.category]||r.category}
+              </span>
+            </td>
+            <td>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" class="sr-only peer" ${r.is_active?'checked':''}
+                       onchange="adminKycToggleRejReason('${r.code}',this.checked)">
+                <div class="w-9 h-5 bg-dark-500 peer-checked:bg-green-600 rounded-full transition
+                            after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white
+                            after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+              </label>
+            </td>
+            <td>
+              <button onclick="adminKycEditRejReasonModal('${r.code}')"
+                      class="text-xs text-blue-400 hover:text-blue-300 bg-blue-900/20 hover:bg-blue-900/30 px-2 py-1 rounded-lg transition mr-1">
+                <i class="fas fa-edit"></i>
+              </button>
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>`;
+
+  return `
+  <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5" id="kyc-rej-reasons-section">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="font-semibold text-white flex items-center gap-2">
+        <i class="fas fa-ban text-red-400"></i>
+        Motifs de rejet
+        <span class="text-xs text-gray-500 font-normal">${reasons.length} motif(s)</span>
+      </h3>
+      <button onclick="adminKycAddRejReasonModal()"
+              class="text-xs bg-red-600/20 text-red-400 border border-red-500/30 px-3 py-1.5 rounded-xl hover:bg-red-600/30 transition">
+        <i class="fas fa-plus mr-1"></i>Ajouter
+      </button>
+    </div>
+    <div id="kyc-rej-reasons-list">${rows}</div>
+  </div>`;
+}
+
+function adminKycAddRejReasonModal() {
+  showModal(`
+  <div class="p-5 space-y-4">
+    <h3 class="text-lg font-bold text-white flex items-center gap-2">
+      <i class="fas fa-ban text-red-400"></i>Nouveau motif de rejet
+    </h3>
+    <div class="space-y-3">
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">Code unique <span class="text-red-400">*</span></label>
+        <input id="rr-code" type="text" placeholder="ex: doc_blurry" class="form-input w-full font-mono text-sm uppercase"
+               oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9_]/g,'')">
+        <p class="text-[10px] text-gray-600 mt-0.5">Lettres majuscules, chiffres, underscore uniquement</p>
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">Libellé admin <span class="text-red-400">*</span></label>
+        <input id="rr-label" type="text" placeholder="ex: Document flou ou illisible" class="form-input w-full">
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">Message affiché au membre <span class="text-red-400">*</span></label>
+        <textarea id="rr-msg" rows="2" placeholder="ex: Votre document est trop flou. Veuillez soumettre une photo nette." class="form-input w-full resize-none"></textarea>
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">Catégorie</label>
+        <select id="rr-cat" class="form-input w-full">
+          <option value="document">Document</option>
+          <option value="identity">Identité</option>
+          <option value="address">Domicile</option>
+          <option value="other">Autre</option>
+        </select>
+      </div>
+    </div>
+    <div id="rr-err" class="hidden text-red-400 text-sm bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3"></div>
+    <div class="flex gap-3">
+      <button onclick="closeModal()" class="btn-secondary flex-1">Annuler</button>
+      <button onclick="adminKycSaveNewRejReason()" class="btn-primary flex-1">
+        <i class="fas fa-save mr-1"></i>Créer
+      </button>
+    </div>
+  </div>`, true);
+}
+
+async function adminKycSaveNewRejReason() {
+  const code     = document.getElementById('rr-code')?.value?.trim();
+  const label    = document.getElementById('rr-label')?.value?.trim();
+  const msg      = document.getElementById('rr-msg')?.value?.trim();
+  const category = document.getElementById('rr-cat')?.value;
+  const errEl    = document.getElementById('rr-err');
+  if (!code || !label || !msg) {
+    errEl.textContent = 'Code, libellé et message sont requis';
+    errEl.classList.remove('hidden'); return;
+  }
+  try {
+    await apiAdmin('POST','/kyc/rejection-reason',{ code, label, member_msg: msg, category });
+    closeModal();
+    showToast('Motif de rejet créé', 'success');
+    // Recharger la section
+    const body = document.getElementById('kyc-tab-body');
+    if (body) adminKycLoadSettings(body);
+  } catch(e) {
+    errEl.textContent = e.error||'Erreur';
+    errEl.classList.remove('hidden');
+  }
+}
+
+function adminKycEditRejReasonModal(code) {
+  const r = _adminKycRejReasons.find(x => x.code === code);
+  if (!r) return;
+  showModal(`
+  <div class="p-5 space-y-4">
+    <h3 class="text-lg font-bold text-white flex items-center gap-2">
+      <i class="fas fa-edit text-blue-400"></i>Modifier motif — <span class="font-mono text-yellow-400">${r.code}</span>
+    </h3>
+    <div class="space-y-3">
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">Libellé admin <span class="text-red-400">*</span></label>
+        <input id="rr-edit-label" type="text" value="${r.label||''}" class="form-input w-full">
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">Message affiché au membre</label>
+        <textarea id="rr-edit-msg" rows="2" class="form-input w-full resize-none">${r.member_msg||''}</textarea>
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">Catégorie</label>
+        <select id="rr-edit-cat" class="form-input w-full">
+          ${['document','identity','address','other'].map(c => `<option value="${c}" ${r.category===c?'selected':''}>${c.charAt(0).toUpperCase()+c.slice(1)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">Ordre d'affichage</label>
+        <input id="rr-edit-order" type="number" value="${r.sort_order||99}" class="form-input w-28">
+      </div>
+    </div>
+    <div id="rr-edit-err" class="hidden text-red-400 text-sm bg-red-500/10 border border-red-500/30 rounded-xl px-4 py-3"></div>
+    <div class="flex gap-3">
+      <button onclick="closeModal()" class="btn-secondary flex-1">Annuler</button>
+      <button onclick="adminKycUpdateRejReason('${r.code}')" class="btn-primary flex-1">
+        <i class="fas fa-save mr-1"></i>Enregistrer
+      </button>
+    </div>
+  </div>`, true);
+}
+
+async function adminKycUpdateRejReason(code) {
+  const label    = document.getElementById('rr-edit-label')?.value?.trim();
+  const msg      = document.getElementById('rr-edit-msg')?.value?.trim();
+  const category = document.getElementById('rr-edit-cat')?.value;
+  const order    = parseInt(document.getElementById('rr-edit-order')?.value)||99;
+  const errEl    = document.getElementById('rr-edit-err');
+  if (!label) { errEl.textContent='Libellé requis'; errEl.classList.remove('hidden'); return; }
+  try {
+    await apiAdmin('PATCH',`/kyc/rejection-reason/${code}`,{ label, member_msg: msg||'', category, sort_order: order });
+    closeModal();
+    showToast('Motif mis à jour', 'success');
+    const body = document.getElementById('kyc-tab-body');
+    if (body) adminKycLoadSettings(body);
+  } catch(e) { errEl.textContent=e.error||'Erreur'; errEl.classList.remove('hidden'); }
+}
+
+async function adminKycToggleRejReason(code, isActive) {
+  try {
+    await apiAdmin('PATCH',`/kyc/rejection-reason/${code}`,{ is_active: isActive ? 1 : 0 });
+    showToast(`Motif ${isActive?'activé':'désactivé'}`, 'success');
+  } catch(e) { showToast(e.error||'Erreur','error'); }
+}
+
+// ── Conditions KYC par rang ──────────────────────────────────
+
+function _adminKycBuildRankCondsHtml(ranks) {
+  const rows = ranks.length === 0
+    ? '<p class="text-gray-500 text-sm italic py-4 text-center">Aucune condition par rang configurée</p>'
+    : `<div class="overflow-x-auto"><table class="data-table">
+        <thead><tr>
+          <th>Rang</th><th>Niveau KYC requis</th><th>Activé</th>
+        </tr></thead>
+        <tbody>
+          ${ranks.map(r => `
+          <tr>
+            <td class="font-semibold text-white">${r.rank_code||r.rank_name}</td>
+            <td>
+              <select class="form-input text-sm py-1" onchange="adminKycSaveRankCond('${r.rank_code||r.rank_name}',this.value,document.getElementById('rank-en-${r.rank_code||r.rank_name}').checked)">
+                ${[0,1,2,3].map(l => `<option value="${l}" ${(r.required_level||r.kyc_level_required||0)==l?'selected':''}>Niveau ${l}${l===0?' (aucun)':''}</option>`).join('')}
+              </select>
+            </td>
+            <td>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" id="rank-en-${r.rank_code||r.rank_name}" class="sr-only peer" ${r.enabled||r.is_active?'checked':''}
+                       onchange="adminKycSaveRankCond('${r.rank_code||r.rank_name}',
+                         this.closest('tr').querySelector('select').value,this.checked)">
+                <div class="w-9 h-5 bg-dark-500 peer-checked:bg-purple-600 rounded-full transition
+                            after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white
+                            after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+              </label>
+            </td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>`;
+
+  return `
+  <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+    <div class="flex items-center justify-between mb-4">
+      <h3 class="font-semibold text-white flex items-center gap-2">
+        <i class="fas fa-sitemap text-indigo-400"></i>
+        Conditions KYC par rang
+        <span class="text-xs text-gray-500 font-normal">${ranks.length} rang(s)</span>
+      </h3>
+      <div class="text-xs text-gray-500 bg-dark-700 rounded-xl px-3 py-1.5">
+        <i class="fas fa-info-circle text-indigo-400 mr-1"></i>
+        Niveau requis pour accéder à chaque rang
+      </div>
+    </div>
+    <div id="kyc-rank-conds-list">${rows}</div>
+  </div>`;
+}
+
+async function adminKycSaveRankCond(rankCode, level, enabled) {
+  try {
+    await apiAdmin('PATCH',`/kyc/rank-condition/${rankCode}`,{
+      kyc_level_required: parseInt(level)||0,
+      is_active: enabled ? 1 : 0
+    });
+    showToast(`Condition rang "${rankCode}" mise à jour`, 'success');
   } catch(e) { showToast(e.error||'Erreur','error'); }
 }
 
 // ═══════════════════════════════════════════════════════════════
+// ONGLET STATISTIQUES KYC — Rapport complet
+// ═══════════════════════════════════════════════════════════════
 
-// AGENT IA ADMIN — Interface Copilote avec streaming en temps réel
+async function adminKycLoadStats(el) {
+  el.innerHTML = '<div class="flex justify-center py-12"><div class="loader"></div></div>';
+  try {
+    const res = await apiAdmin('GET','/kyc/report');
+
+    const snap     = res.snapshot           || [];
+    const byLevel  = res.by_level           || [];
+    const topRej   = res.top_rej_reasons    || [];
+    const avgRev   = res.avg_review         || {};
+    const flags    = res.flags_summary      || [];
+    const comp     = res.completion_rate    || {};
+    const recApp   = res.recent_approved    || [];
+
+    // Snapshot statuts
+    const statusMap = { draft:'gray', submitted:'blue', in_review:'yellow', approved:'green', rejected:'red' };
+    const statusLabels = { draft:'Brouillons', submitted:'Soumis', in_review:'En révision', approved:'Approuvés', rejected:'Rejetés' };
+    const snapHtml = snap.map(s => `
+    <div class="bg-dark-800 border border-dark-600 rounded-xl p-4 flex items-center gap-3">
+      <div class="w-10 h-10 rounded-full bg-${statusMap[s.status]||'gray'}-500/20 flex items-center justify-center">
+        <span class="text-${statusMap[s.status]||'gray'}-400 font-bold text-lg">${s.cnt}</span>
+      </div>
+      <div>
+        <div class="text-xs text-gray-400">${statusLabels[s.status]||s.status}</div>
+        <div class="text-sm font-semibold text-white">${s.cnt} dossier(s)</div>
+      </div>
+    </div>`).join('');
+
+    // Distribution par niveau
+    const totalMembers = comp.total || 1;
+    const levelHtml = [0,1,2,3].map(lvl => {
+      const entry = byLevel.find(b => b.kyc_level === lvl) || { cnt:0, level_name:null };
+      const pct = Math.round((entry.cnt / totalMembers) * 100);
+      const colors = ['gray','blue','purple','gold'];
+      const col = colors[lvl] || 'gray';
+      return `
+      <div class="flex items-center gap-3">
+        <div class="w-16 text-xs text-gray-400 shrink-0">Niv. ${lvl}</div>
+        <div class="flex-1 bg-dark-600 rounded-full h-3 overflow-hidden">
+          <div class="h-3 bg-${col}-500 rounded-full transition-all" style="width:${pct}%"></div>
+        </div>
+        <div class="text-xs text-gray-300 w-20 text-right">${entry.cnt} mbr (${pct}%)</div>
+      </div>`;
+    }).join('');
+
+    // Top motifs de rejet
+    const rejHtml = topRej.length === 0
+      ? '<p class="text-gray-500 text-sm italic">Aucun rejet enregistré</p>'
+      : topRej.map((r,i) => `
+      <div class="flex items-center justify-between py-2 border-b border-dark-600/50 last:border-0">
+        <div class="flex items-center gap-2">
+          <span class="text-xs w-5 h-5 rounded-full bg-dark-600 flex items-center justify-center text-gray-400 font-bold">${i+1}</span>
+          <span class="text-sm text-gray-300 font-mono">${r.rejection_reason_code||'(inconnu)'}</span>
+        </div>
+        <span class="text-sm font-semibold text-red-400">${r.cnt}×</span>
+      </div>`).join('');
+
+    // Flags
+    const flagHtml = flags.length === 0
+      ? '<p class="text-gray-500 text-sm italic">Aucun flag</p>'
+      : flags.map(f => `
+      <div class="flex items-center justify-between py-2 border-b border-dark-600/50 last:border-0">
+        <div>
+          <span class="text-sm text-gray-300">${f.flag_type}</span>
+          <span class="ml-2 text-[10px] px-1.5 py-0.5 rounded-full ${f.severity==='high'?'bg-red-500/20 text-red-400':f.severity==='medium'?'bg-yellow-500/20 text-yellow-400':'bg-gray-500/20 text-gray-400'}">${f.severity||'—'}</span>
+        </div>
+        <div class="text-xs text-gray-400">
+          ${f.cnt} total · <span class="text-green-400">${f.resolved_cnt||0} résolus</span>
+        </div>
+      </div>`).join('');
+
+    // Derniers approuvés
+    const recHtml = recApp.length === 0
+      ? '<p class="text-gray-500 text-sm italic">Aucune approbation récente</p>'
+      : recApp.map(a => `
+      <div class="flex items-center justify-between py-2 border-b border-dark-600/50 last:border-0">
+        <div>
+          <div class="text-sm text-white">${a.first_name||''} ${a.last_name||''}</div>
+          <div class="text-xs text-gold-400 font-mono">${a.unique_id}</div>
+        </div>
+        <div class="text-right">
+          <span class="text-xs px-2 py-0.5 rounded-full bg-purple-500/10 border border-purple-500/30 text-purple-400">Niv. ${a.level_requested}</span>
+          <div class="text-xs text-gray-500 mt-0.5">${fmtDate(a.approved_at)}</div>
+        </div>
+      </div>`).join('');
+
+    el.innerHTML = `
+    <div class="space-y-5">
+
+      <!-- En-tête -->
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-lg font-bold text-white flex items-center gap-2">
+            <i class="fas fa-chart-bar text-indigo-400"></i>
+            Statistiques KYC
+          </h2>
+          <p class="text-xs text-gray-500">Généré le ${new Date(res.generated_at||Date.now()).toLocaleString('fr-FR')}</p>
+        </div>
+        <button onclick="adminKycSwitchTab('stats')" class="btn-secondary text-xs px-3 py-1.5">
+          <i class="fas fa-refresh mr-1"></i>Actualiser
+        </button>
+      </div>
+
+      <!-- KPIs -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="bg-dark-800 border border-dark-600 rounded-xl p-4 text-center">
+          <div class="text-3xl font-bold text-purple-400">${comp.total||0}</div>
+          <div class="text-xs text-gray-400 mt-1">Membres total</div>
+        </div>
+        <div class="bg-dark-800 border border-dark-600 rounded-xl p-4 text-center">
+          <div class="text-3xl font-bold text-green-400">${comp.pct_level_1||0}%</div>
+          <div class="text-xs text-gray-400 mt-1">Niveau 1+</div>
+        </div>
+        <div class="bg-dark-800 border border-dark-600 rounded-xl p-4 text-center">
+          <div class="text-3xl font-bold text-blue-400">${comp.pct_level_2||0}%</div>
+          <div class="text-xs text-gray-400 mt-1">Niveau 2+</div>
+        </div>
+        <div class="bg-dark-800 border border-dark-600 rounded-xl p-4 text-center">
+          <div class="text-3xl font-bold text-yellow-400">${avgRev.avg_minutes!=null?avgRev.avg_minutes+'min':'—'}</div>
+          <div class="text-xs text-gray-400 mt-1">Révision moy.</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+
+        <!-- Snapshot statuts -->
+        <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+          <h3 class="font-semibold text-white mb-4 flex items-center gap-2">
+            <i class="fas fa-circle-dot text-blue-400"></i>
+            État des dossiers
+          </h3>
+          <div class="grid grid-cols-2 gap-3">${snapHtml}</div>
+        </div>
+
+        <!-- Distribution niveaux -->
+        <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+          <h3 class="font-semibold text-white mb-4 flex items-center gap-2">
+            <i class="fas fa-layer-group text-purple-400"></i>
+            Distribution niveaux membres
+          </h3>
+          <div class="space-y-3 mt-2">${levelHtml}</div>
+          <div class="mt-4 flex gap-4 text-xs text-gray-400">
+            <span><i class="fas fa-arrow-up text-green-400 mr-1"></i>${comp.level_1_plus||0} ont niv.1+</span>
+            <span><i class="fas fa-arrow-up text-blue-400 mr-1"></i>${comp.level_2_plus||0} ont niv.2+</span>
+          </div>
+        </div>
+
+        <!-- Top motifs rejet -->
+        <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+          <h3 class="font-semibold text-white mb-4 flex items-center gap-2">
+            <i class="fas fa-ban text-red-400"></i>
+            Top motifs de rejet
+          </h3>
+          <div>${rejHtml}</div>
+        </div>
+
+        <!-- Temps de révision -->
+        <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+          <h3 class="font-semibold text-white mb-4 flex items-center gap-2">
+            <i class="fas fa-clock text-yellow-400"></i>
+            Temps de révision
+          </h3>
+          <div class="grid grid-cols-3 gap-3 text-center">
+            <div class="bg-dark-700 rounded-xl p-3">
+              <div class="text-2xl font-bold text-yellow-400">${avgRev.avg_minutes!=null?avgRev.avg_minutes:'—'}</div>
+              <div class="text-xs text-gray-500">min. moy.</div>
+            </div>
+            <div class="bg-dark-700 rounded-xl p-3">
+              <div class="text-2xl font-bold text-green-400">${avgRev.min_minutes!=null?avgRev.min_minutes:'—'}</div>
+              <div class="text-xs text-gray-500">min. min.</div>
+            </div>
+            <div class="bg-dark-700 rounded-xl p-3">
+              <div class="text-2xl font-bold text-red-400">${avgRev.max_minutes!=null?avgRev.max_minutes:'—'}</div>
+              <div class="text-xs text-gray-500">min. max.</div>
+            </div>
+          </div>
+
+          <!-- Flags -->
+          <div class="mt-4">
+            <div class="text-xs text-gray-400 uppercase tracking-wider mb-2 font-medium">
+              <i class="fas fa-flag text-orange-400 mr-1"></i>Flags détectés
+            </div>
+            ${flagHtml}
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Dernières approbations -->
+      <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+        <h3 class="font-semibold text-white mb-4 flex items-center gap-2">
+          <i class="fas fa-check-circle text-green-400"></i>
+          Dernières approbations
+        </h3>
+        ${recHtml}
+      </div>
+
+    </div>`;
+
+  } catch(e) {
+    el.innerHTML = `<div class="text-red-400 p-4">Erreur statistiques : ${e.error||e.message||String(e)}</div>`;
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════
 
 let _aiAgentSession = null;
@@ -10233,7 +11826,7 @@ async function adminEmailsPage(el) {
               <label class="block text-xs text-gray-400 mb-1">URL du site</label>
               <div class="flex gap-2">
                 <input type="url" id="cfg-website-url" value="${c.website_url||''}"
-                  placeholder="https://willbeleader.pages.dev"
+                  placeholder="https://willbeleader.com"
                   class="flex-1 bg-dark-700 border border-dark-500 rounded-xl px-4 py-2.5 text-sm text-white focus:border-purple-500 focus:outline-none">
                 <button onclick="adminEmailsSaveConfig('website_url', document.getElementById('cfg-website-url').value)"
                   class="btn-primary px-4 py-2.5 text-sm rounded-xl">
@@ -11010,11 +12603,11 @@ async function brokerLoadConfig() {
           <div class="font-semibold text-orange-400 text-sm flex items-center gap-2"><i class="fas fa-info-circle"></i>URLs Webhook à configurer dans Triomarkets (onglet Webhooks)</div>
           <div>
             <div class="text-xs text-gray-400 mb-1">On Deposit (déclenche l'activation BV) :</div>
-            <code class="text-xs text-green-300 bg-dark-900 px-3 py-2 rounded-lg block break-all">https://willbeleader.pages.dev/api/broker/triomarkets/webhook?click_id={{click_id}}&customer_no={{customer_no}}&amount={{amount}}&currency={{currency}}&is_ftd={{is_ftd}}&tx_id={{tx_id}}</code>
+            <code class="text-xs text-green-300 bg-dark-900 px-3 py-2 rounded-lg block break-all">https://willbeleader.com/api/broker/triomarkets/webhook?click_id={{click_id}}&customer_no={{customer_no}}&amount={{amount}}&currency={{currency}}&is_ftd={{is_ftd}}&tx_id={{tx_id}}</code>
           </div>
           <div>
             <div class="text-xs text-gray-400 mb-1">On Registration (marque le membre comme inscrit) :</div>
-            <code class="text-xs text-green-300 bg-dark-900 px-3 py-2 rounded-lg block break-all">https://willbeleader.pages.dev/api/broker/triomarkets/webhook-registration?click_id={{click_id}}&customer_no={{customer_no}}&fname={{fname}}&lname={{lname}}&email={{email}}</code>
+            <code class="text-xs text-green-300 bg-dark-900 px-3 py-2 rounded-lg block break-all">https://willbeleader.com/api/broker/triomarkets/webhook-registration?click_id={{click_id}}&customer_no={{customer_no}}&fname={{fname}}&lname={{lname}}&email={{email}}</code>
           </div>
         </div>
       </div>`;
@@ -11551,6 +13144,7 @@ async function adminPackageServiceAccess(el) {
         white-space: nowrap;
       }
       .psa-pkg-name { font-weight: 700; color: #fff; font-size: 13px; }
+      .psa-pkg-legacy { display:inline-flex; margin-left:6px; padding:2px 6px; border-radius:999px; background:rgba(245,158,11,.15); color:#fbbf24; font-size:9px; font-weight:800; text-transform:uppercase; vertical-align:middle; }
       .psa-pkg-price { color: rgba(245,240,232,0.35); font-size: 11px; }
 
       .psa-td {
@@ -11763,6 +13357,7 @@ async function adminPackageServiceAccess(el) {
                     <td class="psa-td-pkg">
                       <div class="psa-pkg-name">
                         ${pkg.name}
+                        ${Number(pkg.is_active) === 1 ? '' : '<span class="psa-pkg-legacy">Historique</span>'}
                         <span class="psa-count-badge ${pkgEnabled > 0 ? 'has-access' : ''}" id="badge-${pkg.id}">${pkgEnabled}/${services.length}</span>
                       </div>
                       <div class="psa-pkg-price">$${Number(pkg.price_usd).toLocaleString('en-US')}</div>
@@ -13011,15 +14606,23 @@ async function adminSubscriptionsPage(el) {
   el.innerHTML = '<div class="flex justify-center py-16"><div class="loader"></div></div>';
   const currentPeriod = new Date().toISOString().substring(0, 7);
 
-  // Onglets : Stats | Renouvellements | Liste Trio | Config
+  // Onglets : Stats | Renouvellements | Suspendus | Trio | Actions | Config
   el.innerHTML = `
     <div class="space-y-6">
       <!-- Tabs -->
       <div class="flex flex-wrap gap-2 border-b border-dark-600 pb-3">
-        ${['stats','renewals','trio','config'].map((t,i) => `
-          <button onclick="subTab('${t}')" id="sub-tab-${t}"
-                  class="px-4 py-2 rounded-t-lg text-sm font-semibold transition ${i===0?'bg-dark-700 text-white border border-dark-500':'text-gray-400 hover:text-white'}">
-            ${{stats:'Statistiques',renewals:'Renouvellements',trio:'Liste Trio',config:'Configuration'}[t]}
+        ${[
+          {k:'stats',    label:'Statistiques',       icon:'fa-chart-bar'},
+          {k:'renewals', label:'Renouvellements',     icon:'fa-rotate'},
+          {k:'suspended',label:'Suspendus',            icon:'fa-ban'},
+          {k:'trio',     label:'Liste Trio',           icon:'fa-list'},
+          {k:'actions',  label:'Actions manuelles',   icon:'fa-bolt'},
+          {k:'config',   label:'Configuration',       icon:'fa-sliders'},
+        ].map((t,i) => `
+          <button onclick="subTab('${t.k}')" id="sub-tab-${t.k}"
+                  class="flex items-center gap-1.5 px-4 py-2 rounded-t-lg text-sm font-semibold transition
+                         ${i===0?'bg-dark-700 text-white border border-dark-500':'text-gray-400 hover:text-white'}">
+            <i class="fas ${t.icon} text-xs"></i>${t.label}
           </button>`).join('')}
       </div>
       <div id="sub-panel"></div>
@@ -13027,30 +14630,34 @@ async function adminSubscriptionsPage(el) {
 
   window.subTab = async function(tab) {
     document.querySelectorAll('[id^="sub-tab-"]').forEach(b => {
-      b.className = 'px-4 py-2 rounded-t-lg text-sm font-semibold transition text-gray-400 hover:text-white';
+      b.className = 'flex items-center gap-1.5 px-4 py-2 rounded-t-lg text-sm font-semibold transition text-gray-400 hover:text-white';
     });
     const active = document.getElementById('sub-tab-' + tab);
-    if (active) active.className = 'px-4 py-2 rounded-t-lg text-sm font-semibold transition bg-dark-700 text-white border border-dark-500';
+    if (active) active.className = 'flex items-center gap-1.5 px-4 py-2 rounded-t-lg text-sm font-semibold transition bg-dark-700 text-white border border-dark-500';
     const panel = document.getElementById('sub-panel');
     if (!panel) return;
     panel.innerHTML = '<div class="flex justify-center py-8"><div class="loader"></div></div>';
 
+    // ──────────────────────────────────────────────────────────────────────
+    // ONGLET : STATS
+    // ──────────────────────────────────────────────────────────────────────
     if (tab === 'stats') {
       const [statsRes, configRes] = await Promise.all([
-        apiAdmin('GET', '/broker/subscriptions/stats?period=' + currentPeriod),
-        apiAdmin('GET', '/broker/subscriptions/config')
+        apiAdmin('GET', '/broker/subscriptions/stats?period=' + currentPeriod).catch(()=>({})),
+        apiAdmin('GET', '/subscriptions/config').catch(()=>({})),
       ]);
-      const s = statsRes.renewals || {};
-      const cfg = configRes.config || {};
+      const s   = statsRes.renewals || {};
+      const cfg = configRes || {};
+
       panel.innerHTML = `
         <div class="space-y-6">
           <!-- KPIs -->
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
             ${[
-              {label:'Abonnements actifs', val: statsRes.active_subscriptions, color:'emerald', icon:'fa-crown'},
-              {label:'Prélevés wallet',     val: s.paid_wallet?.count||0,       color:'green',   icon:'fa-wallet'},
-              {label:'Trio en attente',     val: s.trio_pending?.count||0,       color:'yellow',  icon:'fa-clock'},
-              {label:'Suspendus',          val: s.suspended||0,                 color:'red',     icon:'fa-ban'},
+              {label:'Abonnements actifs', val: statsRes.active_subscriptions||0, color:'emerald', icon:'fa-crown'},
+              {label:'Prélevés wallet',    val: s.paid_wallet?.count||0,          color:'green',   icon:'fa-wallet'},
+              {label:'Prélevés CB',        val: s.paid_cb?.count||0,              color:'blue',    icon:'fa-credit-card'},
+              {label:'Suspendus',          val: s.suspended||0,                   color:'red',     icon:'fa-ban'},
             ].map(k => `
               <div class="stat-card">
                 <div class="flex justify-between items-center mb-2">
@@ -13060,6 +14667,7 @@ async function adminSubscriptionsPage(el) {
                 <div class="text-2xl font-bold text-${k.color}-400">${k.val}</div>
               </div>`).join('')}
           </div>
+
           <!-- Revenus du mois -->
           <div class="stat-card">
             <h3 class="font-semibold text-white mb-3">Revenus — ${currentPeriod}</h3>
@@ -13070,52 +14678,116 @@ async function adminSubscriptionsPage(el) {
               <div><div class="text-xs text-gray-400">Trio en attente</div><div class="text-lg font-bold text-yellow-400">${fmt$(s.trio_pending?.revenue||0)}</div></div>
             </div>
           </div>
+
+          <!-- Config rapide -->
+          <div class="bg-dark-800 border border-dark-600 rounded-2xl p-4">
+            <h3 class="font-semibold text-white mb-3 flex items-center gap-2">
+              <i class="fas fa-info-circle text-blue-400"></i>Configuration actuelle
+            </h3>
+            <div class="grid grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
+              <div class="bg-dark-700 rounded-xl p-3">
+                <div class="text-xs text-gray-400 mb-1">Système</div>
+                <span class="${cfg.enabled==='false'?'text-red-400':'text-emerald-400'} font-semibold">
+                  ${cfg.enabled==='false'?'Désactivé':'Activé'}
+                </span>
+              </div>
+              <div class="bg-dark-700 rounded-xl p-3">
+                <div class="text-xs text-gray-400 mb-1">Mode prélèvement</div>
+                <span class="text-white font-semibold">
+                  ${cfg.billing_mode==='rolling'?'Rolling (30j)':'Fixe ('+cfg.billing_day+'e du mois)'}
+                </span>
+              </div>
+              <div class="bg-dark-700 rounded-xl p-3">
+                <div class="text-xs text-gray-400 mb-1">Délai de grâce</div>
+                <span class="text-white font-semibold">${cfg.grace_days||7} jours</span>
+              </div>
+              <div class="bg-dark-700 rounded-xl p-3">
+                <div class="text-xs text-gray-400 mb-1">Priorité paiement</div>
+                <span class="text-white font-mono text-xs">${cfg.payment_priority||'wallet,cb,trio'}</span>
+              </div>
+              <div class="bg-dark-700 rounded-xl p-3">
+                <div class="text-xs text-gray-400 mb-1">Retries CB (jours)</div>
+                <span class="text-white font-mono text-xs">J+${(cfg.retry_days||'1,3,5').split(',').join(' / J+')}</span>
+              </div>
+            </div>
+          </div>
         </div>`;
     }
 
+    // ──────────────────────────────────────────────────────────────────────
+    // ONGLET : RENOUVELLEMENTS
+    // ──────────────────────────────────────────────────────────────────────
     else if (tab === 'renewals') {
       const period = (document.getElementById('sub-period')?.value) || currentPeriod;
       const status = (document.getElementById('sub-status')?.value) || '';
-      const r = await apiAdmin('GET', `/broker/subscriptions/renewals?period=${period}&status=${status}&per_page=100`);
-      const rows = (r.renewals || []);
+      const r = await apiAdmin('GET', `/subscriptions/renewals?period=${period}&status=${status}&per_page=100`).catch(()=>({}));
+      const rows = r.renewals || [];
 
       function sBadge(s) {
-        const m = {paid_wallet:'bg-emerald-500/20 text-emerald-400',paid_cb:'bg-blue-500/20 text-blue-400',trio_confirmed:'bg-emerald-500/20 text-emerald-400',trio_pending:'bg-yellow-500/20 text-yellow-400',suspended:'bg-red-500/20 text-red-400',failed:'bg-red-500/20 text-red-400',pending:'bg-gray-500/20 text-gray-400'};
-        return `<span class="text-xs px-2 py-0.5 rounded-full font-medium ${m[s]||'bg-gray-500/20 text-gray-400'}">${s}</span>`;
+        const m = {
+          paid_wallet:    'bg-emerald-500/20 text-emerald-400',
+          paid_cb:        'bg-blue-500/20 text-blue-400',
+          trio_confirmed: 'bg-emerald-500/20 text-emerald-400',
+          trio_pending:   'bg-yellow-500/20 text-yellow-400',
+          suspended:      'bg-red-500/20 text-red-400',
+          failed:         'bg-red-500/20 text-red-400',
+          cb_failed:      'bg-orange-500/20 text-orange-400',
+          pending:        'bg-gray-500/20 text-gray-400',
+          admin_reactivated: 'bg-indigo-500/20 text-indigo-400',
+        };
+        const labels = {
+          paid_wallet:'Wallet ✓', paid_cb:'CB ✓', trio_confirmed:'Trio ✓',
+          trio_pending:'Trio en attente', suspended:'Suspendu', failed:'Échoué',
+          cb_failed:'CB échouée', pending:'En attente', admin_reactivated:'Réactivé admin',
+        };
+        return `<span class="text-xs px-2 py-0.5 rounded-full font-medium ${m[s]||'bg-gray-500/20 text-gray-400'}">${labels[s]||s}</span>`;
       }
 
       panel.innerHTML = `
         <div class="space-y-4">
-          <div class="flex flex-wrap gap-3">
+          <div class="flex flex-wrap gap-3 items-center">
             <input id="sub-period" type="month" value="${period}" class="form-input w-40" onchange="subTab('renewals')">
-            <select id="sub-status" class="form-input w-44" onchange="subTab('renewals')">
+            <select id="sub-status" class="form-input w-48" onchange="subTab('renewals')">
               <option value="">Tous statuts</option>
-              <option value="paid_wallet">Wallet</option>
-              <option value="trio_pending">Trio en attente</option>
+              <option value="paid_wallet">Wallet ✓</option>
+              <option value="paid_cb">CB ✓</option>
               <option value="trio_confirmed">Trio confirmé</option>
-              <option value="suspended">Suspendu </option>
-              <option value="failed">Échoué </option>
+              <option value="trio_pending">Trio en attente</option>
+              <option value="cb_failed">CB échouée</option>
+              <option value="suspended">Suspendu</option>
+              <option value="failed">Échoué</option>
             </select>
             <span class="text-gray-400 text-sm self-center">${rows.length} résultat(s)</span>
           </div>
           <div class="bg-dark-800 border border-dark-600 rounded-2xl overflow-hidden">
             <div class="overflow-x-auto">
               <table class="data-table">
-                <thead><tr><th>Membre</th><th>Package</th><th>Période</th><th>Montant</th><th>Statut</th><th>Méthode</th><th>Actions</th></tr></thead>
+                <thead><tr>
+                  <th>Membre</th><th>Package</th><th>Période</th>
+                  <th>Montant</th><th>Statut</th><th>Méthode</th><th>Actions</th>
+                </tr></thead>
                 <tbody>
                   ${rows.map(row => `
                     <tr>
-                      <td><div class="font-medium text-sm">${row.first_name} ${row.last_name}</div><div class="text-xs text-gold-400">${row.unique_id||''}</div></td>
-                      <td class="text-xs text-gray-300">${row.package_name||''}</td>
+                      <td>
+                        <div class="font-medium text-sm">${row.first_name} ${row.last_name}</div>
+                        <div class="text-xs text-gray-500">${row.email||''}</div>
+                      </td>
+                      <td class="text-xs text-gray-300">${row.pkg_name||''}</td>
                       <td class="font-mono text-xs">${row.period}</td>
                       <td class="text-emerald-400 font-bold">${fmt$(row.amount_due)}</td>
                       <td>${sBadge(row.status)}</td>
                       <td class="text-xs text-gray-400">${row.payment_method||'—'}</td>
-                      <td>
+                      <td class="flex flex-wrap gap-1">
                         ${['trio_pending','pending'].includes(row.status) ? `
-                          <button onclick="subConfirmTrio('${row.id}')" 
-                                  class="text-xs bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 px-3 py-1.5 rounded-lg hover:bg-emerald-600/30 transition">
-                            <i class="fas fa-check mr-1"></i>Confirmer Trio
+                          <button onclick="subConfirmTrio('${row.id}')"
+                                  class="text-xs bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 px-2 py-1 rounded hover:bg-emerald-600/30 transition">
+                            <i class="fas fa-check mr-1"></i>Trio
+                          </button>` : ''}
+                        ${['cb_failed','failed'].includes(row.status) ? `
+                          <button onclick="subRetryCB('${row.id}')"
+                                  class="text-xs bg-blue-600/20 text-blue-400 border border-blue-500/30 px-2 py-1 rounded hover:bg-blue-600/30 transition">
+                            <i class="fas fa-redo mr-1"></i>Retry CB
                           </button>` : ''}
                       </td>
                     </tr>`).join('') || '<tr><td colspan="7" class="text-center text-gray-500 py-8">Aucun renouvellement</td></tr>'}
@@ -13129,20 +14801,130 @@ async function adminSubscriptionsPage(el) {
         const notes = prompt('Notes (optionnel) :');
         if (notes === null) return;
         try {
-          await apiAdmin('POST', '/broker/subscriptions/trio-confirm/' + id, { notes });
-          showToast('Renouvellement confirmé', 'success');
+          await apiAdmin('POST', '/subscriptions/renewals/' + id + '/confirm-trio', { notes });
+          showToast('Renouvellement Trio confirmé ✓', 'success');
+          subTab('renewals');
+        } catch(e) { showToast(e.error || 'Erreur', 'error'); }
+      };
+
+      window.subRetryCB = async function(id) {
+        if (!confirm('Relancer la CB pour ce renouvellement ?')) return;
+        try {
+          const r = await apiAdmin('POST', '/subscriptions/renewals/' + id + '/retry-cb');
+          showToast(r.message || 'CB débitée avec succès ✓', 'success');
           subTab('renewals');
         } catch(e) { showToast(e.error || 'Erreur', 'error'); }
       };
     }
 
+    // ──────────────────────────────────────────────────────────────────────
+    // ONGLET : SUSPENDUS
+    // ──────────────────────────────────────────────────────────────────────
+    else if (tab === 'suspended') {
+      const search  = (document.getElementById('sub-search')?.value) || '';
+      const page    = parseInt(document.getElementById('sub-susp-page')?.dataset?.page||'1');
+      const r = await apiAdmin('GET', `/subscriptions/suspended?search=${encodeURIComponent(search)}&per_page=25&page=${page}`).catch(()=>({}));
+      const rows  = r.suspended || [];
+      const total = r.total || 0;
+
+      function daysSince(dt) {
+        if (!dt) return '—';
+        const diff = Math.floor((Date.now() - new Date(dt).getTime()) / 86400000);
+        return diff + ' j';
+      }
+      function failBadge(reason) {
+        if (!reason) return '';
+        const short = reason.length > 40 ? reason.substring(0,40)+'…' : reason;
+        return `<span class="text-xs text-red-400 italic" title="${reason.replace(/"/g,'&quot;')}">${short}</span>`;
+      }
+
+      panel.innerHTML = `
+        <div class="space-y-4">
+          <!-- Header + barre de recherche -->
+          <div class="flex flex-wrap gap-3 items-center">
+            <div class="flex-1 min-w-48">
+              <input id="sub-search" type="text" value="${search}"
+                     placeholder="Rechercher par nom / email…"
+                     class="form-input w-full"
+                     onkeydown="if(event.key==='Enter'){document.getElementById('sub-susp-page').dataset.page=1;subTab('suspended')}">
+            </div>
+            <button onclick="document.getElementById('sub-susp-page').dataset.page=1;subTab('suspended')"
+                    class="bg-dark-700 text-gray-300 px-4 py-2 rounded-xl text-sm border border-dark-500 hover:bg-dark-600 transition">
+              <i class="fas fa-search mr-2"></i>Filtrer
+            </button>
+            <span class="text-gray-400 text-sm">${total} membre(s) suspendu(s)</span>
+          </div>
+
+          <!-- Tableau suspendus -->
+          <div class="bg-dark-800 border border-dark-600 rounded-2xl overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="data-table">
+                <thead><tr>
+                  <th>Membre</th><th>Package</th><th>Suspendu depuis</th>
+                  <th>Durée</th><th>Dernière tentative</th><th>Raison</th><th>Action</th>
+                </tr></thead>
+                <tbody id="sub-susp-page" data-page="${page}">
+                  ${rows.map(row => `
+                    <tr class="bg-red-500/5">
+                      <td>
+                        <div class="font-medium text-sm">${row.first_name} ${row.last_name}</div>
+                        <div class="text-xs text-gray-500">${row.email}</div>
+                      </td>
+                      <td class="text-xs text-gray-300">${row.pkg_name||''}</td>
+                      <td class="text-xs text-red-400">${fmtDate(row.subscription_suspended_at)}</td>
+                      <td class="text-xs text-orange-400 font-bold">${daysSince(row.subscription_suspended_at)}</td>
+                      <td>
+                        <div class="text-xs text-gray-400">${fmtDate(row.last_renewal_at)||'—'}</div>
+                        ${row.last_renewal_status ? `<span class="text-xs text-gray-500">${row.last_renewal_status}</span>` : ''}
+                      </td>
+                      <td class="max-w-48">${failBadge(row.last_failure_reason)}</td>
+                      <td>
+                        <button onclick="subReactivate('${row.order_id}','${(row.first_name+' '+row.last_name).replace(/'/g,'\\\'')}')"
+                                class="text-xs bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 px-3 py-1.5 rounded-lg hover:bg-emerald-600/30 transition flex items-center gap-1 whitespace-nowrap">
+                          <i class="fas fa-circle-check"></i>Réactiver
+                        </button>
+                      </td>
+                    </tr>`).join('') || `
+                  <tr><td colspan="7" class="text-center py-12">
+                    <i class="fas fa-check-circle text-emerald-500/40 text-3xl block mb-3"></i>
+                    <div class="text-gray-500">Aucun membre suspendu</div>
+                  </td></tr>`}
+                </tbody>
+              </table>
+            </div>
+            ${total > 25 ? `
+            <div class="px-4 py-3 border-t border-dark-600 flex items-center justify-between">
+              <span class="text-xs text-gray-500">${total} résultats · page ${page}</span>
+              <div class="flex gap-2">
+                ${page>1 ? `<button onclick="document.getElementById('sub-susp-page').dataset.page=${page-1};subTab('suspended')"
+                  class="text-xs bg-dark-700 text-gray-300 border border-dark-500 px-3 py-1 rounded-lg hover:bg-dark-600 transition">← Préc.</button>` : ''}
+                ${rows.length===25 ? `<button onclick="document.getElementById('sub-susp-page').dataset.page=${page+1};subTab('suspended')"
+                  class="text-xs bg-dark-700 text-gray-300 border border-dark-500 px-3 py-1 rounded-lg hover:bg-dark-600 transition">Suiv. →</button>` : ''}
+              </div>
+            </div>` : ''}
+          </div>
+        </div>`;
+
+      window.subReactivate = async function(orderId, memberName) {
+        const reason = prompt(`Réactiver l'abonnement de ${memberName} ?\n\nRaison (optionnel) :`);
+        if (reason === null) return;
+        try {
+          const r = await apiAdmin('POST', `/subscriptions/${orderId}/reactivate`, { reason });
+          showToast(r.message || 'Abonnement réactivé ✓', 'success');
+          subTab('suspended');
+        } catch(e) { showToast(e.error || 'Erreur', 'error'); }
+      };
+    }
+
+    // ──────────────────────────────────────────────────────────────────────
+    // ONGLET : LISTE TRIO
+    // ──────────────────────────────────────────────────────────────────────
     else if (tab === 'trio') {
       const period = currentPeriod;
-      const r = await apiAdmin('GET', `/broker/subscriptions/trio-list?period=${period}&format=json`);
+      const r = await apiAdmin('GET', `/broker/subscriptions/trio-list?period=${period}&format=json`).catch(()=>({}));
       const rows = r.renewals || [];
       const csvReadyCount = r.csv_ready_count || 0;
 
-      // Badge J+2 pour chaque ligne
       function j2Badge(csvReady) {
         return csvReady
           ? `<span class="text-xs px-2 py-0.5 rounded-full font-medium bg-emerald-500/20 text-emerald-400"><i class="fas fa-circle-check mr-1"></i>Prêt J+2</span>`
@@ -13151,58 +14933,45 @@ async function adminSubscriptionsPage(el) {
 
       panel.innerHTML = `
         <div class="space-y-4">
-
-          <!-- Bandeau info J+2 -->
           ${csvReadyCount > 0 ? `
           <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 flex flex-wrap items-center gap-3">
             <i class="fas fa-circle-check text-emerald-400 text-lg"></i>
             <span class="text-emerald-400 font-semibold">${csvReadyCount} prélèvement(s) prêt(s) à exporter</span>
-            <span class="text-gray-400 text-xs">Wallet et CB ont échoué il y a ≥ 2 jours — CSV disponible</span>
+            <span class="text-gray-400 text-xs">Wallet et CB ont échoué il y a ≥ 2 jours</span>
           </div>` : `
           <div class="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-3 flex items-center gap-3">
             <i class="fas fa-clock text-yellow-400"></i>
-            <span class="text-yellow-300 text-sm">Aucun prélèvement prêt J+2 pour l'instant — le CSV sera disponible 2 jours après l'échec wallet + CB.</span>
+            <span class="text-yellow-300 text-sm">Aucun prélèvement prêt J+2 — disponible 2 jours après l'échec wallet + CB.</span>
           </div>`}
 
-          <!-- Barre d'actions -->
           <div class="flex flex-wrap items-center gap-3">
             <span class="text-white font-semibold">Liste Trio — ${period} (${rows.length} en attente)</span>
             <div class="flex-1"></div>
-
-            <!-- Export CSV J+2 uniquement -->
             ${csvReadyCount > 0 ? `
-            <a id="btn-export-trio-csv"
-               href="/api/admin/broker/subscriptions/trio-list?period=${period}&format=csv&ready_only=1"
+            <a href="/api/admin/broker/subscriptions/trio-list?period=${period}&format=csv&ready_only=1"
                class="flex items-center gap-2 text-xs bg-blue-600 text-white border border-blue-400/60 px-3 py-2 rounded-lg hover:bg-blue-500 transition font-medium"
                download="trio-prelevements-${period}.csv">
               <i class="fas fa-file-csv"></i>Exporter CSV Trio (${csvReadyCount} prêts)
             </a>` : ''}
-
-            <!-- Export CSV tout (même non prêts) -->
             ${rows.length > 0 ? `
             <a href="/api/admin/broker/subscriptions/trio-list?period=${period}&format=csv"
                class="flex items-center gap-2 text-xs bg-dark-700 text-gray-300 border border-dark-500 px-3 py-2 rounded-lg hover:bg-dark-600 transition"
                download="trio-prelevements-complet-${period}.csv">
               <i class="fas fa-download"></i>Export complet
             </a>` : ''}
-
-            <!-- Import fichier Trio -->
             <button onclick="subOpenImport()" class="flex items-center gap-2 text-xs bg-purple-600/20 text-purple-400 border border-purple-500/30 px-3 py-2 rounded-lg hover:bg-purple-600/30 transition font-medium">
               <i class="fas fa-file-import"></i>Importer retours Trio
             </button>
           </div>
 
-          <!-- Tableau des renouvellements -->
           <div class="bg-dark-800 border border-dark-600 rounded-2xl overflow-hidden">
             <div class="overflow-x-auto">
               <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Membre</th><th>Email</th><th>ID Backoffice</th>
-                    <th>Package</th><th>Montant</th><th>Date listing</th>
-                    <th>Statut J+2</th><th>Action</th>
-                  </tr>
-                </thead>
+                <thead><tr>
+                  <th>Membre</th><th>Email</th><th>ID Backoffice</th>
+                  <th>Package</th><th>Montant</th><th>Date listing</th>
+                  <th>Statut J+2</th><th>Action</th>
+                </tr></thead>
                 <tbody>
                   ${rows.map(r => `
                     <tr class="${r.csv_ready ? 'bg-emerald-500/5' : ''}">
@@ -13214,7 +14983,7 @@ async function adminSubscriptionsPage(el) {
                       <td class="text-xs text-gray-400">${fmtDate(r.trio_listed_at)}</td>
                       <td>${j2Badge(r.csv_ready)}</td>
                       <td>
-                        <button onclick="subConfirmTrio('${r.id}')"
+                        <button onclick="subConfirmTrioItem('${r.id}')"
                                 class="text-xs bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 px-2 py-1 rounded hover:bg-emerald-600/30 transition">
                           <i class="fas fa-check mr-1"></i>Confirmer
                         </button>
@@ -13226,7 +14995,16 @@ async function adminSubscriptionsPage(el) {
           </div>
         </div>`;
 
-      // ── Import fichier Trio (PDF / CSV / JPG / PNG / autre) ───────────────
+      window.subConfirmTrioItem = async function(id) {
+        const notes = prompt('Notes (optionnel) :');
+        if (notes === null) return;
+        try {
+          await apiAdmin('POST', '/subscriptions/renewals/' + id + '/confirm-trio', { notes });
+          showToast('Renouvellement Trio confirmé ✓', 'success');
+          subTab('trio');
+        } catch(e) { showToast(e.error || 'Erreur', 'error'); }
+      };
+
       window.subOpenImport = function() {
         showModal(`
           <div class="p-6 space-y-5 max-w-lg">
@@ -13239,8 +15017,6 @@ async function adminSubscriptionsPage(el) {
                 <p class="text-gray-400 text-xs">PDF, CSV, JPG, PNG ou tout autre format</p>
               </div>
             </div>
-
-            <!-- Zone de drop fichier -->
             <div id="trio-drop-zone"
                  class="border-2 border-dashed border-dark-500 rounded-2xl p-8 text-center cursor-pointer hover:border-purple-500/50 hover:bg-purple-500/5 transition"
                  onclick="document.getElementById('trio-file-input').click()"
@@ -13255,8 +15031,6 @@ async function adminSubscriptionsPage(el) {
                      accept=".csv,.pdf,.jpg,.jpeg,.png,.txt,.xlsx"
                      onchange="subHandleFileSelect(this.files[0])">
             </div>
-
-            <!-- Aperçu fichier sélectionné -->
             <div id="trio-file-preview" class="hidden bg-dark-700 rounded-xl p-3 flex items-center gap-3">
               <i id="trio-file-icon" class="fas fa-file text-gray-400 text-xl"></i>
               <div class="flex-1 min-w-0">
@@ -13267,22 +15041,16 @@ async function adminSubscriptionsPage(el) {
                 <i class="fas fa-times"></i>
               </button>
             </div>
-
-            <!-- Séparateur -->
             <div class="flex items-center gap-3">
               <div class="flex-1 h-px bg-dark-600"></div>
               <span class="text-gray-500 text-xs">ou import JSON manuel</span>
               <div class="flex-1 h-px bg-dark-600"></div>
             </div>
-
-            <!-- Fallback JSON -->
             <div>
-              <label class="text-xs text-gray-400 block mb-1">JSON batch <span class="text-gray-600">(alternative au fichier)</span></label>
+              <label class="text-xs text-gray-400 block mb-1">JSON batch</label>
               <textarea id="trio-import-json" class="form-input w-full h-24 font-mono text-xs"
                         placeholder='[{"id":"sren-xxxxx","amount_received":49},...]'></textarea>
             </div>
-
-            <!-- Actions -->
             <div class="flex gap-3">
               <button id="trio-import-btn" onclick="subDoFileImport()"
                       class="flex-1 bg-purple-600 text-white font-bold px-6 py-2.5 rounded-xl hover:bg-purple-500 transition text-sm flex items-center justify-center gap-2">
@@ -13290,22 +15058,12 @@ async function adminSubscriptionsPage(el) {
               </button>
               <button onclick="closeModal()" class="text-gray-400 hover:text-white px-4 py-2.5 rounded-xl border border-dark-600 text-sm">Annuler</button>
             </div>
-
-            <!-- Zone résultats -->
             <div id="trio-import-result" class="hidden"></div>
           </div>`);
 
-        // Fichier sélectionné via input
         window._trioFile = null;
-
-        window.subHandleFileSelect = function(file) {
-          if (!file) return;
-          subPreviewFile(file);
-        };
-        window.subHandleFileDrop = function(file) {
-          if (!file) return;
-          subPreviewFile(file);
-        };
+        window.subHandleFileSelect = function(file) { if (file) subPreviewFile(file); };
+        window.subHandleFileDrop   = function(file) { if (file) subPreviewFile(file); };
         window.subPreviewFile = function(file) {
           window._trioFile = file;
           const icons = { pdf:'fa-file-pdf text-red-400', csv:'fa-file-csv text-green-400', jpg:'fa-file-image text-blue-400', jpeg:'fa-file-image text-blue-400', png:'fa-file-image text-blue-400', txt:'fa-file-alt text-gray-400' };
@@ -13322,18 +15080,14 @@ async function adminSubscriptionsPage(el) {
           document.getElementById('trio-drop-zone').classList.remove('border-purple-500/50','bg-purple-500/5');
           document.getElementById('trio-file-input').value = '';
         };
-
         window.subDoFileImport = async function() {
           const btn = document.getElementById('trio-import-btn');
           const resultEl = document.getElementById('trio-import-result');
           btn.disabled = true;
           btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Traitement...';
-
           try {
             let result;
-
             if (window._trioFile) {
-              // ── Import fichier (multipart) ──
               const form = new FormData();
               form.append('file', window._trioFile);
               const token = localStorage.getItem('leader_admin_token');
@@ -13342,53 +15096,28 @@ async function adminSubscriptionsPage(el) {
                 headers: { 'Authorization': 'Bearer ' + token },
                 body: form
               });
-              if (!resp.ok) {
-                const err = await resp.json().catch(() => ({ error: 'Erreur serveur' }));
-                throw err;
-              }
+              if (!resp.ok) throw await resp.json().catch(() => ({ error: 'Erreur serveur' }));
               result = await resp.json();
-
             } else {
-              // ── Import JSON manuel ──
               const raw = document.getElementById('trio-import-json').value.trim();
               if (!raw) { showToast('Sélectionnez un fichier ou collez du JSON', 'error'); btn.disabled=false; btn.innerHTML='<i class="fas fa-check mr-2"></i>Valider les abonnements'; return; }
-              const confirmations = JSON.parse(raw);
-              result = await apiAdmin('POST', '/broker/subscriptions/trio-import', { confirmations });
+              result = await apiAdmin('POST', '/broker/subscriptions/trio-import', { confirmations: JSON.parse(raw) });
             }
-
-            // Afficher résultat
             resultEl.classList.remove('hidden');
             resultEl.innerHTML = `
               <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4 space-y-2">
                 <div class="flex items-center gap-2 text-emerald-400 font-bold">
-                  <i class="fas fa-check-circle"></i>
-                  Import réussi${result.file_name ? ' — ' + result.file_name : ''}
+                  <i class="fas fa-check-circle"></i>Import réussi${result.file_name ? ' — ' + result.file_name : ''}
                 </div>
                 <div class="grid grid-cols-3 gap-3 text-center">
-                  <div class="bg-dark-800 rounded-lg p-2">
-                    <div class="text-2xl font-bold text-emerald-400">${result.confirmed}</div>
-                    <div class="text-xs text-gray-400">Confirmés</div>
-                  </div>
-                  <div class="bg-dark-800 rounded-lg p-2">
-                    <div class="text-2xl font-bold text-yellow-400">${result.skipped || 0}</div>
-                    <div class="text-xs text-gray-400">Ignorés</div>
-                  </div>
-                  ${result.emails_found !== undefined ? `
-                  <div class="bg-dark-800 rounded-lg p-2">
-                    <div class="text-2xl font-bold text-blue-400">${result.emails_found}</div>
-                    <div class="text-xs text-gray-400">Emails détectés</div>
-                  </div>` : `
-                  <div class="bg-dark-800 rounded-lg p-2">
-                    <div class="text-2xl font-bold text-red-400">${(result.errors||[]).length}</div>
-                    <div class="text-xs text-gray-400">Erreurs</div>
-                  </div>`}
+                  <div class="bg-dark-800 rounded-lg p-2"><div class="text-2xl font-bold text-emerald-400">${result.confirmed}</div><div class="text-xs text-gray-400">Confirmés</div></div>
+                  <div class="bg-dark-800 rounded-lg p-2"><div class="text-2xl font-bold text-yellow-400">${result.skipped||0}</div><div class="text-xs text-gray-400">Ignorés</div></div>
+                  <div class="bg-dark-800 rounded-lg p-2"><div class="text-2xl font-bold text-red-400">${(result.errors||[]).length}</div><div class="text-xs text-gray-400">Erreurs</div></div>
                 </div>
                 ${(result.errors||[]).length > 0 ? `<div class="text-xs text-red-400 bg-red-500/10 rounded-lg p-2 font-mono">${result.errors.slice(0,5).join('<br>')}</div>` : ''}
               </div>`;
-
-            showToast(`${result.confirmed} abonnement(s) validé(s) avec succès`, 'success');
+            showToast(`${result.confirmed} abonnement(s) validé(s) ✓`, 'success');
             setTimeout(() => { closeModal(); subTab('trio'); }, 2500);
-
           } catch(e) {
             btn.disabled = false;
             btn.innerHTML = '<i class="fas fa-check mr-2"></i>Valider les abonnements';
@@ -13396,65 +15125,262 @@ async function adminSubscriptionsPage(el) {
           }
         };
       };
-
-      window.subConfirmTrio = async function(id) {
-        const notes = prompt('Notes (optionnel) :');
-        if (notes === null) return;
-        try {
-          await apiAdmin('POST', '/broker/subscriptions/trio-confirm/' + id, { notes });
-          showToast('Renouvellement confirmé ✓', 'success');
-          subTab('trio');
-        } catch(e) { showToast(e.error || 'Erreur', 'error'); }
-      };
     }
 
-    else if (tab === 'config') {
-      const r = await apiAdmin('GET', '/broker/subscriptions/config');
-      const cfg = r.config || {};
+    // ──────────────────────────────────────────────────────────────────────
+    // ONGLET : ACTIONS MANUELLES
+    // ──────────────────────────────────────────────────────────────────────
+    else if (tab === 'actions') {
+      // Lire billing_mode depuis la DB pour adapter les textes dynamiquement
+      const actCfg = await apiAdmin('GET', '/subscriptions/config').catch(() => ({}));
+      const isRolling = (actCfg.billing_mode === 'rolling');
+      const billingDay = actCfg.billing_day || 1;
 
-      function cfgVal(key, def='') { return cfg[key] !== undefined ? cfg[key] : def; }
+      // Textes adaptatifs selon le mode configuré
+      const renewalTitle = isRolling
+        ? 'Prélèvements glissants (rolling)'
+        : `Prélèvements mensuels (fixe — ${billingDay}e du mois)`;
+      const renewalDesc = isRolling
+        ? 'Lance <code>processMonthlySubscriptions()</code> en mode <strong class="text-purple-300">rolling</strong> — débite les membres dont la date individuelle (J+30 depuis activation) est aujourd\'hui ou dépassée.'
+        : `Lance <code>processMonthlySubscriptions()</code> en mode <strong class="text-purple-300">fixe</strong> — débite tous les abonnements actifs le ${billingDay}e de chaque mois. Normalement déclenché automatiquement par Job #8464437.`;
+
+      // Infos cron selon le mode
+      const cronRollingNote = isRolling
+        ? `<div class="mt-3 flex items-start gap-2 bg-purple-500/10 border border-purple-500/20 rounded-xl p-3 text-xs text-purple-300">
+             <i class="fas fa-info-circle mt-0.5 shrink-0"></i>
+             <span>Mode <strong>rolling actif</strong> — le Job quotidien #8464438 (01h00) appelle <code>orchestrateur()</code> qui lit le billing_mode et exécute les prélèvements chaque jour. Job #8464437 (1er du mois) est redondant mais inoffensif.</span>
+           </div>`
+        : '';
 
       panel.innerHTML = `
         <div class="space-y-6 max-w-2xl">
-          <!-- Paramètres généraux -->
+
+          <!-- Badge mode actif -->
+          <div class="flex items-center gap-3 ${isRolling ? 'bg-purple-500/10 border border-purple-500/30' : 'bg-blue-500/10 border border-blue-500/30'} rounded-2xl px-4 py-3">
+            <i class="fas ${isRolling ? 'fa-arrows-rotate text-purple-400' : 'fa-calendar-day text-blue-400'}"></i>
+            <div>
+              <span class="text-xs text-gray-400">Mode de prélèvement actif</span>
+              <div class="font-bold ${isRolling ? 'text-purple-300' : 'text-blue-300'} text-sm">
+                ${isRolling ? 'Rolling — cycles individuels 30 jours' : `Fixe — le ${billingDay}e de chaque mois`}
+              </div>
+            </div>
+            <a href="javascript:void(0)" onclick="subTab('config')"
+               class="ml-auto text-xs text-gray-400 hover:text-white underline underline-offset-2 transition">
+              Modifier →
+            </a>
+          </div>
+
+          <!-- Prélèvements -->
+          <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+            <h3 class="font-bold text-white mb-1 flex items-center gap-2">
+              <i class="fas fa-rotate text-purple-400"></i>${renewalTitle}
+            </h3>
+            <p class="text-gray-400 text-xs mb-4">${renewalDesc}</p>
+            <button onclick="subRunRenewals(this)"
+                    class="bg-purple-700 text-purple-100 font-bold px-5 py-2.5 rounded-xl text-sm hover:bg-purple-600 transition flex items-center gap-2">
+              <i class="fas fa-play"></i>Déclencher les prélèvements maintenant
+            </button>
+            <div id="sub-renewals-result" class="mt-4 hidden"></div>
+          </div>
+
+          <!-- Retries CB -->
+          <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+            <h3 class="font-bold text-white mb-1 flex items-center gap-2">
+              <i class="fas fa-redo text-blue-400"></i>Retries CB automatiques
+            </h3>
+            <p class="text-gray-400 text-xs mb-4">Lance <code>processSubscriptionCBRetries()</code> — re-tente les paiements CB échoués selon la config retry (${actCfg.retry_days || '1,3,5'} jours). Déclenché automatiquement chaque jour via Job #8464438.</p>
+            <button onclick="subRunCBRetries(this)"
+                    class="bg-blue-700 text-blue-100 font-bold px-5 py-2.5 rounded-xl text-sm hover:bg-blue-600 transition flex items-center gap-2">
+              <i class="fas fa-play"></i>Déclencher les retries CB maintenant
+            </button>
+            <div id="sub-cbretries-result" class="mt-4 hidden"></div>
+          </div>
+
+          <!-- Rappels email -->
+          <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5">
+            <h3 class="font-bold text-white mb-1 flex items-center gap-2">
+              <i class="fas fa-envelope text-yellow-400"></i>Rappels d'abonnement
+            </h3>
+            <p class="text-gray-400 text-xs mb-4">Envoie <code>sendSubscriptionReminderEmails()</code> — emails de rappel avant échéance ${isRolling ? 'individuelle (date rolling de chaque membre)' : 'mensuelle (1er du mois)'}. Déclenché automatiquement chaque jour via Job #8464438.</p>
+            <button onclick="subRunReminders(this)"
+                    class="bg-yellow-700 text-yellow-100 font-bold px-5 py-2.5 rounded-xl text-sm hover:bg-yellow-600 transition flex items-center gap-2">
+              <i class="fas fa-play"></i>Envoyer les rappels maintenant
+            </button>
+            <div id="sub-reminders-result" class="mt-4 hidden"></div>
+          </div>
+
+          <!-- Info cron-job.org -->
+          <div class="bg-dark-800 border border-blue-500/20 rounded-2xl p-5">
+            <h3 class="font-bold text-white mb-3 flex items-center gap-2">
+              <i class="fas fa-clock text-blue-400"></i>Crons configurés (cron-job.org)
+            </h3>
+            <div class="space-y-2 text-sm">
+              <div class="flex items-center gap-3 bg-dark-700 rounded-xl p-3">
+                <i class="fas fa-calendar-check text-blue-400 w-5"></i>
+                <div>
+                  <div class="text-white font-medium">Orchestrateur quotidien</div>
+                  <div class="text-gray-400 text-xs">Quotidien · 01h00 (Maurice) · Job #8464438 · POST /api/cron/orchestrateur</div>
+                  <div class="text-xs mt-1 ${isRolling ? 'text-purple-300' : 'text-blue-300'}">
+                    ${isRolling
+                      ? '↳ Exécute les prélèvements rolling + retries CB + rappels email chaque jour'
+                      : '↳ Exécute les retries CB + rappels email chaque jour'}
+                  </div>
+                </div>
+                <span class="ml-auto text-emerald-400 text-xs font-medium shrink-0">Actif</span>
+              </div>
+              <div class="flex items-center gap-3 bg-dark-700 rounded-xl p-3 ${isRolling ? 'opacity-60' : ''}">
+                <i class="fas fa-calendar-day text-purple-400 w-5"></i>
+                <div>
+                  <div class="text-white font-medium">Orchestrateur mensuel</div>
+                  <div class="text-gray-400 text-xs">1er du mois · 02h00 (Maurice) · Job #8464437 · POST /api/cron/orchestrateur</div>
+                  <div class="text-xs mt-1 ${isRolling ? 'text-gray-500' : 'text-purple-300'}">
+                    ${isRolling
+                      ? '↳ Redondant en mode rolling (l\'orchestrateur quotidien suffit)'
+                      : `↳ Déclenche les prélèvements fixe du ${billingDay}e du mois + commissions mensuelles`}
+                  </div>
+                </div>
+                <span class="ml-auto ${isRolling ? 'text-gray-500' : 'text-emerald-400'} text-xs font-medium shrink-0">${isRolling ? 'Redondant' : 'Actif'}</span>
+              </div>
+            </div>
+            ${cronRollingNote}
+          </div>
+        </div>`;
+
+      window.subRunRenewals = async function(btn) {
+        const restore = btnSaving(btn);
+        const resultEl = document.getElementById('sub-renewals-result');
+        try {
+          const r = await apiAdmin('POST', '/subscriptions/run-renewals');
+          resultEl.classList.remove('hidden');
+          resultEl.innerHTML = `
+            <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4">
+              <div class="text-emerald-400 font-bold mb-2"><i class="fas fa-check-circle mr-2"></i>Prélèvements terminés — ${r.period}</div>
+              <div class="grid grid-cols-3 gap-3 text-center text-sm">
+                <div><div class="text-2xl font-bold text-emerald-400">${r.paid||0}</div><div class="text-xs text-gray-400">Payés</div></div>
+                <div><div class="text-2xl font-bold text-yellow-400">${r.pending||0}</div><div class="text-xs text-gray-400">En attente Trio</div></div>
+                <div><div class="text-2xl font-bold text-red-400">${r.suspended||0}</div><div class="text-xs text-gray-400">Suspendus</div></div>
+              </div>
+              ${r.bv_credited > 0 ? `<div class="mt-2 text-xs text-emerald-400"><i class="fas fa-star mr-1"></i>${r.bv_credited} BV crédités au total</div>` : ''}
+            </div>`;
+          btnSaved(btn);
+          showToast('Prélèvements traités ✓', 'success');
+        } catch(e) { restore(); showToast(e.error || 'Erreur', 'error'); }
+      };
+
+      window.subRunCBRetries = async function(btn) {
+        const restore = btnSaving(btn);
+        const resultEl = document.getElementById('sub-cbretries-result');
+        try {
+          const r = await apiAdmin('POST', '/subscriptions/run-cb-retries');
+          resultEl.classList.remove('hidden');
+          resultEl.innerHTML = `
+            <div class="bg-blue-500/10 border border-blue-500/30 rounded-xl p-4">
+              <div class="text-blue-400 font-bold mb-2"><i class="fas fa-check-circle mr-2"></i>Retries CB terminés</div>
+              <div class="grid grid-cols-3 gap-3 text-center text-sm">
+                <div><div class="text-2xl font-bold text-emerald-400">${r.paid||0}</div><div class="text-xs text-gray-400">CB débitées</div></div>
+                <div><div class="text-2xl font-bold text-orange-400">${r.failed||0}</div><div class="text-xs text-gray-400">Échecs</div></div>
+                <div><div class="text-2xl font-bold text-gray-400">${r.skipped||0}</div><div class="text-xs text-gray-400">Ignorés</div></div>
+              </div>
+            </div>`;
+          btnSaved(btn);
+          showToast('Retries CB traités ✓', 'success');
+        } catch(e) { restore(); showToast(e.error || 'Erreur', 'error'); }
+      };
+
+      window.subRunReminders = async function(btn) {
+        const restore = btnSaving(btn);
+        const resultEl = document.getElementById('sub-reminders-result');
+        try {
+          const r = await apiAdmin('POST', '/subscriptions/send-reminders');
+          resultEl.classList.remove('hidden');
+          resultEl.innerHTML = `
+            <div class="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4">
+              <div class="text-yellow-400 font-bold"><i class="fas fa-check-circle mr-2"></i>${r.sent||0} rappel(s) envoyé(s)</div>
+            </div>`;
+          btnSaved(btn);
+          showToast(`${r.sent||0} rappel(s) envoyé(s) ✓`, 'success');
+        } catch(e) { restore(); showToast(e.error || 'Erreur', 'error'); }
+      };
+    }
+
+    // ──────────────────────────────────────────────────────────────────────
+    // ONGLET : CONFIGURATION
+    // ──────────────────────────────────────────────────────────────────────
+    else if (tab === 'config') {
+      const [cfgRes, brokerRes] = await Promise.all([
+        apiAdmin('GET', '/subscriptions/config').catch(()=>({})),
+        apiAdmin('GET', '/broker/subscriptions/config').catch(()=>({})),
+      ]);
+      const cfg       = cfgRes || {};
+      const brokerCfg = brokerRes.config || {};
+
+      function cfgVal(key, def='') { return brokerCfg[key] !== undefined ? brokerCfg[key] : def; }
+
+      panel.innerHTML = `
+        <div class="space-y-6 max-w-3xl">
+
+          <!-- ── Paramètres abonnements ── -->
           <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-4">
-            <h3 class="font-bold text-white flex items-center gap-2"><i class="fas fa-sliders text-rouge-400"></i>Paramètres généraux</h3>
+            <h3 class="font-bold text-white flex items-center gap-2">
+              <i class="fas fa-gear text-gold-400"></i>Paramètres abonnements
+            </h3>
             <div class="grid grid-cols-2 gap-4">
               <label class="block">
                 <span class="text-xs text-gray-400 block mb-1">Système activé</span>
-                <select id="cfg-subscription_enabled" class="form-input w-full">
-                  <option value="1" ${cfgVal('subscription_enabled','1')==='1'?'selected':''}>Oui</option>
-                  <option value="0" ${cfgVal('subscription_enabled','1')==='0'?'selected':''}>Non</option>
+                <select id="sub-cfg-enabled" class="form-input w-full">
+                  <option value="true"  ${cfg.enabled!=='false'?'selected':''}>Oui — Actif</option>
+                  <option value="false" ${cfg.enabled==='false'?'selected':''}>Non — Désactivé</option>
                 </select>
               </label>
               <label class="block">
-                <span class="text-xs text-gray-400 block mb-1">Délai de grâce (jours)</span>
-                <input type="number" id="cfg-subscription_grace_days" value="${cfgVal('subscription_grace_days','7')}" class="form-input w-full" min="1" max="30">
-              </label>
-              <label class="block">
-                <span class="text-xs text-gray-400 block mb-1">Jour de prélèvement (1-28)</span>
-                <input type="number" id="cfg-subscription_billing_day" value="${cfgVal('subscription_billing_day','1')}" class="form-input w-full" min="1" max="28">
-              </label>
-              <label class="block">
-                <span class="text-xs text-gray-400 block mb-1">Ordre de priorité</span>
-                <input type="text" id="cfg-subscription_payment_priority" value="${cfgVal('subscription_payment_priority','wallet,cb,trio')}" class="form-input w-full" placeholder="wallet,cb,trio">
+                <span class="text-xs text-gray-400 block mb-1">Délai de grâce avant suspension (jours)</span>
+                <input type="number" id="sub-cfg-grace_days" value="${cfg.grace_days||7}"
+                       class="form-input w-full" min="0" max="30">
               </label>
             </div>
-            <div class="grid grid-cols-3 gap-4 pt-2 border-t border-dark-600">
-              ${['wallet','cb','trio'].map(m => `
-                <label class="block">
-                  <span class="text-xs text-gray-400 block mb-1">Méthode ${m} active</span>
-                  <select id="cfg-subscription_method_${m}" class="form-input w-full">
-                    <option value="1" ${cfgVal('subscription_method_'+m,'1')==='1'?'selected':''}>Oui</option>
-                    <option value="0" ${cfgVal('subscription_method_'+m,'1')==='0'?'selected':''}>Non</option>
-                  </select>
-                </label>`).join('')}
+
+            <div class="grid grid-cols-2 gap-4 pt-3 border-t border-dark-600">
+              <label class="block">
+                <span class="text-xs text-gray-400 block mb-1">Mode de prélèvement</span>
+                <select id="sub-cfg-billing_mode" class="form-input w-full"
+                        onchange="document.getElementById('sub-billing-day-wrap').style.display=this.value==='fixed'?'block':'none'">
+                  <option value="fixed"   ${cfg.billing_mode!=='rolling'?'selected':''}>Fixe — 1er du mois (jour configurable)</option>
+                  <option value="rolling" ${cfg.billing_mode==='rolling'?'selected':''}>Rolling — 30 jours après inscription</option>
+                </select>
+              </label>
+              <label class="block" id="sub-billing-day-wrap" style="display:${cfg.billing_mode==='rolling'?'none':'block'}">
+                <span class="text-xs text-gray-400 block mb-1">Jour de prélèvement (1–28)</span>
+                <input type="number" id="sub-cfg-billing_day" value="${cfg.billing_day||1}"
+                       class="form-input w-full" min="1" max="28">
+              </label>
             </div>
+
+            <div class="grid grid-cols-2 gap-4 pt-3 border-t border-dark-600">
+              <label class="block">
+                <span class="text-xs text-gray-400 block mb-1">Priorité de paiement</span>
+                <input type="text" id="sub-cfg-payment_priority" value="${cfg.payment_priority||'wallet,cb,trio'}"
+                       class="form-input w-full" placeholder="wallet,cb,trio">
+                <span class="text-xs text-gray-500 mt-1 block">Ordre séparé par virgules : wallet, cb, trio</span>
+              </label>
+              <label class="block">
+                <span class="text-xs text-gray-400 block mb-1">Jours de retry CB</span>
+                <input type="text" id="sub-cfg-retry_days" value="${cfg.retry_days||'1,3,5'}"
+                       class="form-input w-full" placeholder="1,3,5">
+                <span class="text-xs text-gray-500 mt-1 block">Ex : 1,3,5 → retry J+1, J+3, J+5</span>
+              </label>
+            </div>
+
+            <button onclick="subSaveSubscriptionConfig(this)"
+                    class="bg-gold-500 text-dark-900 font-bold px-6 py-2.5 rounded-xl hover:bg-gold-400 transition flex items-center gap-2">
+              <i class="fas fa-save"></i>Enregistrer la config abonnements
+            </button>
           </div>
 
-          <!-- Config Synex Libre -->
+          <!-- ── Config Synex Libre ── -->
           <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-4">
-            <h3 class="font-bold text-white flex items-center gap-2"><i class="fas fa-globe text-orange-400"></i>Synex Libre</h3>
+            <h3 class="font-bold text-white flex items-center gap-2">
+              <i class="fas fa-globe text-orange-400"></i>Synex Libre
+            </h3>
             <div class="grid grid-cols-2 gap-4">
               <label class="block">
                 <span class="text-xs text-gray-400 block mb-1">Activé</span>
@@ -13468,19 +15394,21 @@ async function adminSubscriptionsPage(el) {
                 <input type="text" id="cfg-broker_synex_libre_name" value="${cfgVal('broker_synex_libre_name','Synex Libre')}" class="form-input w-full">
               </label>
               <label class="col-span-2 block">
-                <span class="text-xs text-gray-400 block mb-1">URL d'affiliation Synex Libre</span>
+                <span class="text-xs text-gray-400 block mb-1">URL d'affiliation</span>
                 <input type="url" id="cfg-broker_synex_libre_url" value="${cfgVal('broker_synex_libre_url','')}" class="form-input w-full" placeholder="https://...">
               </label>
               <label class="col-span-2 block">
-                <span class="text-xs text-gray-400 block mb-1">Description (affichée au membre)</span>
+                <span class="text-xs text-gray-400 block mb-1">Description</span>
                 <input type="text" id="cfg-broker_synex_libre_description" value="${cfgVal('broker_synex_libre_description','')}" class="form-input w-full">
               </label>
             </div>
           </div>
 
-          <!-- Config Kronex -->
+          <!-- ── Config Kronex ── -->
           <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-4">
-            <h3 class="font-bold text-white flex items-center gap-2"><i class="fas fa-chart-line text-purple-400"></i>Kronex</h3>
+            <h3 class="font-bold text-white flex items-center gap-2">
+              <i class="fas fa-chart-line text-purple-400"></i>Kronex
+            </h3>
             <div class="grid grid-cols-2 gap-4">
               <label class="block">
                 <span class="text-xs text-gray-400 block mb-1">Activé</span>
@@ -13494,27 +15422,43 @@ async function adminSubscriptionsPage(el) {
                 <input type="text" id="cfg-broker_kronex_name" value="${cfgVal('broker_kronex_name','Kronex')}" class="form-input w-full">
               </label>
               <label class="col-span-2 block">
-                <span class="text-xs text-gray-400 block mb-1">URL d'affiliation Kronex</span>
+                <span class="text-xs text-gray-400 block mb-1">URL d'affiliation</span>
                 <input type="url" id="cfg-broker_kronex_url" value="${cfgVal('broker_kronex_url','')}" class="form-input w-full" placeholder="https://...">
               </label>
               <label class="col-span-2 block">
-                <span class="text-xs text-gray-400 block mb-1">Description (affichée au membre)</span>
+                <span class="text-xs text-gray-400 block mb-1">Description</span>
                 <input type="text" id="cfg-broker_kronex_description" value="${cfgVal('broker_kronex_description','')}" class="form-input w-full">
               </label>
             </div>
           </div>
 
-          <button onclick="subSaveConfig(this)" class="bg-rouge-500 text-dark-900 font-bold px-8 py-3 rounded-xl hover:bg-rouge-400 transition">
-            <i class="fas fa-save mr-2"></i>Enregistrer toute la configuration
-          </button>
+          <div class="flex gap-3">
+            <button onclick="subSaveBrokerConfig(this)"
+                    class="bg-rouge-500 text-dark-900 font-bold px-6 py-2.5 rounded-xl hover:bg-rouge-400 transition flex items-center gap-2">
+              <i class="fas fa-save"></i>Enregistrer config Synex / Kronex
+            </button>
+          </div>
         </div>`;
 
-      window.subSaveConfig = async function(btn) {
+      window.subSaveSubscriptionConfig = async function(btn) {
+        const restore = btnSaving(btn);
+        try {
+          await apiAdmin('POST', '/subscriptions/config', {
+            enabled:          document.getElementById('sub-cfg-enabled').value,
+            grace_days:       document.getElementById('sub-cfg-grace_days').value,
+            billing_mode:     document.getElementById('sub-cfg-billing_mode').value,
+            billing_day:      document.getElementById('sub-cfg-billing_day').value,
+            payment_priority: document.getElementById('sub-cfg-payment_priority').value,
+            retry_days:       document.getElementById('sub-cfg-retry_days').value,
+          });
+          btnSaved(btn);
+          showToast('Configuration abonnements sauvegardée ✓', 'success');
+        } catch(e) { restore(); showToast(e.error || 'Erreur', 'error'); }
+      };
+
+      window.subSaveBrokerConfig = async function(btn) {
         const restore = btnSaving(btn);
         const keys = [
-          'subscription_enabled','subscription_grace_days','subscription_billing_day',
-          'subscription_payment_priority',
-          'subscription_method_wallet','subscription_method_cb','subscription_method_trio',
           'broker_synex_libre_enabled','broker_synex_libre_url',
           'broker_synex_libre_name','broker_synex_libre_description',
           'broker_kronex_enabled','broker_kronex_url',
@@ -13528,7 +15472,7 @@ async function adminSubscriptionsPage(el) {
         try {
           await apiAdmin('PUT', '/broker/subscriptions/config', body);
           btnSaved(btn);
-          showToast('Configuration sauvegardée ', 'success');
+          showToast('Configuration broker sauvegardée ✓', 'success');
         } catch(e) { restore(); showToast(e.error || 'Erreur', 'error'); }
       };
     }
@@ -13537,6 +15481,7 @@ async function adminSubscriptionsPage(el) {
   // Charger le premier onglet
   subTab('stats');
 }
+
 
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -14007,3 +15952,307 @@ function admTreeNodeClick(id, name, uid) {
   ].join('\n');
   document.head.appendChild(style);
 })();
+// cache-bust: 1789335288
+
+// ============================================================
+// PAGE ADMIN — Intégration LeadX (ajouté dynamiquement)
+// ============================================================
+async function adminLeadXConfig(container) {
+  container.innerHTML = `
+    <div class="max-w-3xl mx-auto space-y-6">
+      <div class="flex items-center gap-3 mb-2">
+        <div class="w-10 h-10 rounded-xl bg-violet-900/40 flex items-center justify-center">
+          <i class="fas fa-store text-violet-400"></i>
+        </div>
+        <div>
+          <h2 class="text-xl font-bold text-white">Intégration LeadX</h2>
+          <p class="text-sm text-gray-400">Paramètres des actions déclenchées par les webhooks marketplace</p>
+        </div>
+      </div>
+      <div id="leadx-cfg-alert"></div>
+      <div id="leadx-cfg-body" class="space-y-4">
+        <div class="flex items-center justify-center py-10 text-gray-400">
+          <i class="fas fa-spinner fa-spin mr-2"></i> Chargement...
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Guard : vérifie que le container est toujours dans le DOM après chaque await
+  // (évite que adminI18nLanguages ou une autre page précédente encore en flight écrase le contenu)
+  const isStillActive = () => document.getElementById('leadx-cfg-body') !== null && container.isConnected;
+
+  const alert = document.getElementById('leadx-cfg-alert');
+  const body  = document.getElementById('leadx-cfg-body');
+
+  function showAlert(msg, type = 'success') {
+    const a = document.getElementById('leadx-cfg-alert');
+    if (!a) return;
+    const colors = { success: 'bg-green-900/40 border-green-500/30 text-green-300', error: 'bg-red-900/40 border-red-500/30 text-red-300' };
+    a.innerHTML = `<div class="border rounded-xl px-4 py-3 text-sm ${colors[type]}">${msg}</div>`;
+    setTimeout(() => { const a2 = document.getElementById('leadx-cfg-alert'); if(a2) a2.innerHTML = ''; }, 4000);
+  }
+
+  // Charger la config depuis l'API
+  let cfg;
+  try {
+    cfg = await apiAdmin('GET', '/config/leadx');
+  } catch(e) {
+    // Si la page a changé pendant le fetch, ne rien écrire (container détaché)
+    if (!isStillActive()) return;
+    const b = document.getElementById('leadx-cfg-body');
+    if (b) b.innerHTML = `<div class="text-red-400 text-sm p-4">Erreur chargement config LeadX : ${e.error || e.message || 'Erreur inconnue'}</div>`;
+    return;
+  }
+
+  // Si la page a changé pendant le fetch → abandonner silencieusement
+  if (!isStillActive()) return;
+
+  const bool = v => v === '1' || v === true || v === 1;
+  const pct  = v => Math.round(parseFloat(v || '0') * 100);
+  const rate = v => parseFloat(v || '1.0');
+
+  // Re-récupérer les refs après le await (le DOM a pu changer)
+  const bodyEl = document.getElementById('leadx-cfg-body');
+  if (!bodyEl) return;
+  bodyEl.innerHTML = `
+    <!-- ── order.paid ───────────────────────────────────── -->
+    <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-4">
+      <h3 class="text-sm font-semibold text-violet-300 uppercase tracking-wider flex items-center gap-2">
+        <i class="fas fa-circle-check"></i> order.paid — Commande payée
+      </h3>
+
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="text-sm font-medium text-white">Créditer des BV au membre</div>
+          <div class="text-xs text-gray-400">Crédite des BV personnels selon le taux configuré</div>
+        </div>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="cfg-bv-credit" class="sr-only peer" ${bool(cfg.leadx_bv_credit_enabled) ? 'checked' : ''}>
+          <div class="w-11 h-6 bg-gray-600 rounded-full peer peer-checked:bg-violet-500 peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+        </label>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <label class="text-sm text-gray-300 w-48 shrink-0">Taux de conversion USD → BV</label>
+        <div class="flex items-center gap-2">
+          <input type="number" id="cfg-bv-rate" min="0.1" max="10" step="0.1" value="${rate(cfg.leadx_bv_rate)}"
+            class="w-24 bg-dark-700 border border-dark-500 rounded-lg px-3 py-1.5 text-sm text-white text-center">
+          <span class="text-xs text-gray-400">USD = 1 BV (ex: 2.0 = 2 BV par dollar)</span>
+        </div>
+      </div>
+
+      <div class="border-t border-dark-600 pt-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-medium text-white">Créer une commission pour le parrain</div>
+            <div class="text-xs text-gray-400">Commission directe sur l'achat — mise en pending jusqu'à livraison</div>
+          </div>
+          <label class="relative inline-flex items-center cursor-pointer">
+            <input type="checkbox" id="cfg-comm-enabled" class="sr-only peer" ${bool(cfg.leadx_commission_enabled) ? 'checked' : ''}>
+            <div class="w-11 h-6 bg-gray-600 rounded-full peer peer-checked:bg-violet-500 peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+          </label>
+        </div>
+        <div class="flex items-center gap-3">
+          <label class="text-sm text-gray-300 w-48 shrink-0">Taux de commission parrain</label>
+          <div class="flex items-center gap-2">
+            <input type="number" id="cfg-comm-rate" min="0" max="100" step="1" value="${pct(cfg.leadx_commission_rate)}"
+              class="w-20 bg-dark-700 border border-dark-500 rounded-lg px-3 py-1.5 text-sm text-white text-center">
+            <span class="text-xs text-gray-400">% du montant de la commande</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="border-t border-dark-600 pt-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-medium text-white">Notifier le membre acheteur</div>
+            <div class="text-xs text-gray-400">Notification in-app de confirmation de commande</div>
+          </div>
+          <label class="relative inline-flex items-center cursor-pointer">
+            <input type="checkbox" id="cfg-notify-member" class="sr-only peer" ${bool(cfg.leadx_notify_member_enabled) ? 'checked' : ''}>
+            <div class="w-11 h-6 bg-gray-600 rounded-full peer peer-checked:bg-violet-500 peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+          </label>
+        </div>
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-sm font-medium text-white">Notifier le parrain direct</div>
+            <div class="text-xs text-gray-400">Notification in-app au parrain lors d'un achat de son filleul (si commission activée)</div>
+          </div>
+          <label class="relative inline-flex items-center cursor-pointer">
+            <input type="checkbox" id="cfg-notify-sponsor" class="sr-only peer" ${bool(cfg.leadx_notify_sponsor_enabled) ? 'checked' : ''}>
+            <div class="w-11 h-6 bg-gray-600 rounded-full peer peer-checked:bg-violet-500 peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── order.delivered ──────────────────────────────── -->
+    <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-4">
+      <h3 class="text-sm font-semibold text-blue-300 uppercase tracking-wider flex items-center gap-2">
+        <i class="fas fa-truck"></i> order.delivered — Livraison confirmée
+      </h3>
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="text-sm font-medium text-white">Valider les commissions pending → approved</div>
+          <div class="text-xs text-gray-400">N'a d'effet que si la création de commissions est activée ci-dessus</div>
+        </div>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="cfg-validate-delivery" class="sr-only peer" ${bool(cfg.leadx_commission_validate_on_delivery) ? 'checked' : ''}>
+          <div class="w-11 h-6 bg-gray-600 rounded-full peer peer-checked:bg-blue-500 peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+        </label>
+      </div>
+    </div>
+
+    <!-- ── order.refunded / order.cancelled ─────────────── -->
+    <div class="bg-dark-800 border border-dark-600 rounded-2xl p-5 space-y-4">
+      <h3 class="text-sm font-semibold text-red-300 uppercase tracking-wider flex items-center gap-2">
+        <i class="fas fa-rotate-left"></i> order.refunded / order.cancelled — Remboursement
+      </h3>
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="text-sm font-medium text-white">Retirer les BV crédités</div>
+          <div class="text-xs text-gray-400">N'a d'effet que si le crédit BV est activé ci-dessus</div>
+        </div>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="cfg-bv-refund" class="sr-only peer" ${bool(cfg.leadx_bv_debit_on_refund) ? 'checked' : ''}>
+          <div class="w-11 h-6 bg-gray-600 rounded-full peer peer-checked:bg-red-500 peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+        </label>
+      </div>
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="text-sm font-medium text-white">Annuler les commissions pending</div>
+          <div class="text-xs text-gray-400">N'a d'effet que si la création de commissions est activée ci-dessus</div>
+        </div>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="cfg-comm-refund" class="sr-only peer" ${bool(cfg.leadx_commission_cancel_on_refund) ? 'checked' : ''}>
+          <div class="w-11 h-6 bg-gray-600 rounded-full peer peer-checked:bg-red-500 peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+        </label>
+      </div>
+    </div>
+
+    <!-- ── Bouton Sauvegarder ────────────────────────────── -->
+    <div class="flex justify-end pt-2">
+      <button id="leadx-cfg-save" onclick="saveLeadXConfig()"
+        class="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium transition">
+        <i class="fas fa-save"></i> Sauvegarder les paramètres
+      </button>
+    </div>
+
+    <!-- ── Info état actuel ──────────────────────────────── -->
+    <div class="bg-dark-800 border border-dark-600 rounded-2xl p-4">
+      <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
+        <i class="fas fa-info-circle mr-1"></i> État en production
+      </h3>
+      <div class="grid grid-cols-2 md:grid-cols-3 gap-2 text-xs">
+        ${[
+          ['BV Credit', bool(cfg.leadx_bv_credit_enabled)],
+          ['Taux BV', rate(cfg.leadx_bv_rate) + 'x'],
+          ['Commission parrain', bool(cfg.leadx_commission_enabled) ? pct(cfg.leadx_commission_rate)+'%' : '—'],
+          ['Notif membre', bool(cfg.leadx_notify_member_enabled)],
+          ['Notif parrain', bool(cfg.leadx_notify_sponsor_enabled)],
+          ['Valider sur livraison', bool(cfg.leadx_commission_validate_on_delivery)],
+          ['Retirer BV sur remb.', bool(cfg.leadx_bv_debit_on_refund)],
+          ['Annuler comm. remb.', bool(cfg.leadx_commission_cancel_on_refund)],
+        ].map(([label, val]) => `
+          <div class="flex items-center justify-between bg-dark-700 rounded-lg px-3 py-2">
+            <span class="text-gray-400">${label}</span>
+            <span class="${typeof val === 'boolean' ? (val ? 'text-green-400' : 'text-gray-500') : 'text-white'} font-medium">
+              ${typeof val === 'boolean' ? (val ? '✓ ON' : '✗ OFF') : val}
+            </span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+async function saveLeadXConfig() {
+  const btn = document.getElementById('leadx-cfg-save');
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> Sauvegarde...'; }
+
+  const commRatePct = parseFloat(document.getElementById('cfg-comm-rate')?.value || '0');
+
+  const payload = {
+    leadx_bv_credit_enabled:               document.getElementById('cfg-bv-credit')?.checked,
+    leadx_bv_rate:                          parseFloat(document.getElementById('cfg-bv-rate')?.value || '1'),
+    leadx_commission_enabled:              document.getElementById('cfg-comm-enabled')?.checked,
+    leadx_commission_rate:                  commRatePct / 100,
+    leadx_notify_member_enabled:           document.getElementById('cfg-notify-member')?.checked,
+    leadx_notify_sponsor_enabled:          document.getElementById('cfg-notify-sponsor')?.checked,
+    leadx_commission_validate_on_delivery: document.getElementById('cfg-validate-delivery')?.checked,
+    leadx_bv_debit_on_refund:              document.getElementById('cfg-bv-refund')?.checked,
+    leadx_commission_cancel_on_refund:     document.getElementById('cfg-comm-refund')?.checked,
+  };
+
+  try {
+    const res = await apiAdmin('PUT', '/config/leadx', payload);
+    const alert = document.getElementById('leadx-cfg-alert');
+    if (alert) {
+      const updated = res.updated?.length || 0;
+      alert.innerHTML = `<div class="border rounded-xl px-4 py-3 text-sm bg-green-900/40 border-green-500/30 text-green-300">
+        <i class="fas fa-check-circle mr-2"></i>${updated} paramètre(s) sauvegardé(s) avec succès.
+        ${res.warnings?.length ? '<br><span class="text-yellow-300">⚠️ ' + res.warnings.join(', ') + '</span>' : ''}
+      </div>`;
+      setTimeout(() => { alert.innerHTML = ''; }, 5000);
+    }
+  } catch(e) {
+    const alert = document.getElementById('leadx-cfg-alert');
+    if (alert) {
+      alert.innerHTML = `<div class="border rounded-xl px-4 py-3 text-sm bg-red-900/40 border-red-500/30 text-red-300">
+        <i class="fas fa-exclamation-triangle mr-2"></i>Erreur : ${e.message}
+      </div>`;
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save mr-2"></i>Sauvegarder les paramètres'; }
+  }
+}
+
+async function requestMemberPasswordRecovery(memberId,button){
+  const original=button.textContent;button.disabled=true;button.textContent='Demande en cours…';
+  try{const result=await apiAdmin('POST','/members/'+encodeURIComponent(memberId)+'/password-recovery',{});showToast(result.message);}
+  catch(error){showToast(error.error||'Demande impossible pour le moment.','error');}
+  finally{button.disabled=false;button.textContent=original;}
+}
+
+function renderAdminMemberPasswordControls(memberId) {
+  const id=String(memberId).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return `<fieldset data-admin-member-password data-member-id="${id}" class="bg-dark-700 border border-gold-500/30 rounded-xl p-4 space-y-3">
+    <legend class="text-sm font-semibold text-gold-400 px-1">Changer le mot de passe du membre</legend>
+    <p class="text-xs text-gray-400">Définissez un nouveau mot de passe. Le membre devra se reconnecter avec celui-ci.</p>
+    <div><label for="amp-new" class="form-label">Nouveau mot de passe du membre</label>
+      <input id="amp-new" type="password" autocomplete="new-password" minlength="15" maxlength="128" class="form-input w-full" aria-describedby="amp-hint"></div>
+    <p id="amp-hint" class="text-xs text-gray-400">15 à 128 caractères. Les espaces sont autorisés.</p>
+    <div><label for="amp-confirm" class="form-label">Confirmer le nouveau mot de passe</label>
+      <input id="amp-confirm" type="password" autocomplete="new-password" minlength="15" maxlength="128" class="form-input w-full"></div>
+    <div><label for="amp-admin" class="form-label">Votre mot de passe administrateur</label>
+      <input id="amp-admin" type="password" autocomplete="current-password" maxlength="1024" class="form-input w-full">
+      <p class="text-xs text-gray-400 mt-1">Confirmez votre identité pour appliquer ce changement.</p></div>
+    <p data-password-feedback role="status" aria-live="polite" class="text-sm" hidden></p>
+    <button type="button" onclick="changeMemberPasswordFromAdmin(this)" class="btn-primary w-full">Modifier le mot de passe du membre</button>
+  </fieldset>`;
+}
+
+async function changeMemberPasswordFromAdmin(button) {
+  if(button.disabled)return;
+  const panel=button.closest('[data-admin-member-password]');
+  if(!panel)return;
+  const next=panel.querySelector('#amp-new'),confirm=panel.querySelector('#amp-confirm'),admin=panel.querySelector('#amp-admin');
+  const feedback=panel.querySelector('[data-password-feedback]');
+  const show=(message,error=false)=>{feedback.textContent=message;feedback.className='text-sm '+(error?'text-red-400':'text-green-400');feedback.hidden=false;};
+  const size=[...next.value].length;
+  if(size<15||size>128)return show('Choisissez un mot de passe de 15 à 128 caractères.',true);
+  if(next.value!==confirm.value)return show('Les deux mots de passe du membre ne correspondent pas.',true);
+  if(!admin.value)return show('Saisissez votre mot de passe administrateur pour confirmer.',true);
+  const original=button.textContent;button.disabled=true;button.textContent='Modification en cours…';feedback.hidden=true;
+  try {
+    const result=await apiAdmin('PUT','/members/'+encodeURIComponent(panel.dataset.memberId)+'/password',{
+      new_password:next.value,confirm_password:confirm.value,admin_password:admin.value,
+    });
+    next.value='';confirm.value='';show(result.message);showToast(result.message);
+  } catch(error) {
+    show(error.error||error.message||'Impossible de modifier le mot de passe.',true);
+  } finally {
+    admin.value='';button.disabled=false;button.textContent=original;
+  }
+}

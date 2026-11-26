@@ -132,6 +132,7 @@ kyc.get('/config-public', async (c) => {
       FROM kyc_level_docs kld
       JOIN kyc_doc_types kdt ON kdt.id = kld.doc_type_id
       WHERE kdt.is_active = 1
+        AND (kld.visible IS NULL OR kld.visible = 1)
       ORDER BY kld.level_id, kld.sort_order
     `).all(),
   ])
@@ -501,7 +502,7 @@ kyc.post('/submit', async (c) => {
       templateId: 'kyc_submitted',
       variables: {
         prenom:        mbrKyc.first_name || '',
-        dashboard_url: 'https://willbeleader.pages.dev',
+        dashboard_url: 'https://willbeleader.com',
       }
     }).catch(() => {})
   }
@@ -758,7 +759,7 @@ NE JAMAIS répondre autre chose que "approve" ou "manual_review" dans le champ r
           niveau_nom:       levelRow?.name || `Niveau ${app.level_requested}`,
           date_approbation: new Date().toLocaleDateString('fr-FR'),
           date_expiration:  'Illimitée',
-          dashboard_url:    'https://willbeleader.pages.dev',
+          dashboard_url:    'https://willbeleader.com',
         }
       }).catch(() => {})
     }
@@ -870,7 +871,7 @@ async function _submitToAdmin(
         templateId: 'kyc_submitted',
         variables: {
           prenom:        mbrKyc.first_name || '',
-          dashboard_url: 'https://willbeleader.pages.dev',
+          dashboard_url: 'https://willbeleader.com',
         }
       }).catch(() => {})
     }
@@ -977,7 +978,7 @@ kyc.get('/admin/queue', requireAdmin, async (c) => {
              SUM(CASE WHEN kd.status='accepted' THEN 1 ELSE 0 END) as docs_accepted,
              SUM(CASE WHEN kd.status='pending' THEN 1 ELSE 0 END) as docs_pending,
              SUM(CASE WHEN kd.status='rejected' THEN 1 ELSE 0 END) as docs_rejected,
-             au.first_name || ' ' || au.last_name as assigned_to_name
+             au.name as assigned_to_name
       FROM kyc_applications ka
       JOIN members m ON m.id = ka.member_id
       LEFT JOIN kyc_documents kd ON kd.application_id = ka.id
@@ -1015,7 +1016,7 @@ kyc.get('/admin/application/:id', requireAdmin, async (c) => {
              m.kyc_level as member_kyc_level,
              ka.level_requested as target_level,
              CASE ka.status WHEN 'in_review' THEN 'under_review' ELSE ka.status END as status,
-             au.first_name || ' ' || au.last_name as assigned_to_name
+             au.name as assigned_to_name
       FROM kyc_applications ka
       JOIN members m ON m.id = ka.member_id
       LEFT JOIN admin_users au ON au.id = ka.assigned_admin_id
@@ -1030,7 +1031,7 @@ kyc.get('/admin/application/:id', requireAdmin, async (c) => {
     `).bind(appId).all(),
     db.prepare(`SELECT * FROM kyc_flags WHERE application_id=? ORDER BY created_at DESC`).bind(appId).all(),
     db.prepare(`
-      SELECT kal.*, au.first_name || ' ' || au.last_name as admin_name
+      SELECT kal.*, au.name as admin_name
       FROM kyc_audit_log kal
       LEFT JOIN admin_users au ON au.id = kal.admin_id
       WHERE kal.application_id=?

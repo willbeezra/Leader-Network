@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "willbeleader-rank-scheduler",
+  "main": "src/rank-scheduler.ts",
+  "compatibility_date": "2026-04-13",
+  "workers_dev": false,
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  }
+}

@@ -2,13 +2,55 @@
 // LEADER — Routes Membres
 // ============================================================
 import { Hono } from 'hono'
+import { hashMemberPassword, passwordPolicy } from '../lib/password-hash.js'
+import { defer,passwordChangedEmail,rateLimit } from '../lib/password-recovery.js'
+import { nextLicenseExpiry } from '../lib/license-entitlement.js'
+import { getActiveWbcLeaderCoverage, isWbc, validWbcOrder } from '../lib/wbc.js'
 import { verifyJWT } from '../lib/auth.js'
 import { hashPassword, verifyPassword, generateId, generateUniqueId } from '../lib/auth.js'
-import { calculateMemberRank, propagateBV, checkFastStart, getRankIndex, RANK_ORDER, placeMemberFromHoldingTank, processBVQueue, getCCBalance, activateAndReward, createNotification, walletOperation } from '../lib/mlm.js'
+import { calculateMemberRank, propagateBV, checkFastStart, getRankIndex, RANK_ORDER, placeMemberFromHoldingTank, processBVQueue, getCCBalance, activateAndReward, createNotification, walletOperation, getPeriodLegBV, checkMonthlyQualification, getMauritiusDateStr } from '../lib/mlm.js'
 import { sendEmail } from '../lib/mailer.js'
+import { handleLuxiaSync } from './luxia-sync.js'
+import { assertDreamilesLegacy } from '../lib/dreamiles.js'
+import { newDreamilesMember, newMemberDreamilesWallet, assertLegacyDreamilesMember, acquisitionPackageOffers } from '../lib/dreamiles-acquisition.js'
+import { memberDreamilesStore, purchaseWithDreamiles } from '../lib/dreamiles-store.js'
+import { canonicalWbcUpgradeBv, isExpiredManualUpgrade, isGovernedPackageCategory } from '../lib/package-upgrade.js'
 import type { Bindings } from '../types/index.js'
 
 const members = new Hono<{ Bindings: Bindings }>()
+
+async function getExistingMemberWithdrawalState(
+  db: D1Database,
+  memberId: string,
+  currentBalance: number
+) {
+  const row = await db.prepare(`
+    SELECT h.new_commission_available,
+           c.value AS unlock_at,
+           CASE WHEN datetime('now') < datetime(c.value) THEN 1 ELSE 0 END AS hold_active
+    FROM existing_member_withdrawal_holds h
+    JOIN compensation_config c ON c.key='existing_member_balance_unlock_at'
+    WHERE h.member_id=?
+  `).bind(memberId).first() as any
+
+  const balance = Math.max(0, Math.round(Number(currentBalance || 0) * 100) / 100)
+  if (!row) {
+    return { cohort: false, active: false, withdrawable: balance, unlockAt: null, newCommissionAvailable: balance }
+  }
+
+  const newCommissionAvailable = Math.max(
+    0,
+    Math.round(Number(row.new_commission_available || 0) * 100) / 100
+  )
+  const active = row.hold_active === 1
+  return {
+    cohort: true,
+    active,
+    withdrawable: active ? Math.min(balance, newCommissionAvailable) : balance,
+    unlockAt: row.unlock_at || null,
+    newCommissionAvailable,
+  }
+}
 
 // ── Routes PUBLIQUES (avant le middleware auth) ───────────────────────────────
 // GET /api/members/paypal/config — Client ID public pour le SDK frontend
@@ -53,6 +95,7 @@ members.use('/*', async (c, next) => {
   const payload = await verifyJWT(token, c.env.JWT_SECRET)
   if (!payload || payload.role !== 'member') return c.json({ error: 'Token invalide' }, 401)
   c.set('memberId' as any, payload.sub)
+  c.set('isImpersonating' as any, !!(payload as any).impersonated_by)
   await next()
 })
 
@@ -74,7 +117,7 @@ members.get('/me', async (c) => {
               in_holding_tank, wallet_balance, credit_croissance, reserve_strategique,
               avatar_url, paypal_email, registration_method,
               preferred_lang, profile_photo, vdi_consent, vdi_consent_at,
-              whatsapp_number, messenger_id,
+              whatsapp_number, messenger_id, legacy_password_notice_pending,
               created_at, updated_at
        FROM members WHERE id = ?`
     ).bind(memberId).first(),
@@ -85,15 +128,30 @@ members.get('/me', async (c) => {
               p.pricing_type, p.payment_mode, p.duration_years
        FROM package_orders po
        JOIN packages p ON p.id = po.package_id
-       WHERE po.member_id = ? AND po.status = 'active'
+       WHERE po.member_id = ? AND (po.status = 'active' OR
+         (p.id LIKE 'pkg-wbc-%' AND ${validWbcOrder}) OR
+         (po.payment_method='admin_grant' AND po.status='validated' AND po.activation_done=1
+          AND datetime(po.activated_at)<=datetime('now')
+          AND (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
          AND (p.pricing_type != 'monthly' OR p.pricing_type IS NULL)
        ORDER BY po.validated_at DESC LIMIT 1`
     ).bind(memberId).first(),
   ])
 
   if (!member) return c.json({ error: 'Membre introuvable' }, 404)
+  // Ne jamais exposer ni consommer la notice pendant une impersonation admin.
+  // Le navigateur l'acquitte via /me/password-notice/ack après rendu réel.
+  const showPasswordNotice = !c.get('isImpersonating' as any)
+    && (member as any).legacy_password_notice_pending === 1
+  delete (member as any).legacy_password_notice_pending
+  const period = getMauritiusDateStr().substring(0,7)
+  if (period >= '2026-10') {
+    const legs = await getPeriodLegBV(c.env.DB,memberId,period)
+    ;(member as any).left_bv_monthly = legs.left
+    ;(member as any).right_bv_monthly = legs.right
+  }
 
-  return c.json({ member, wallet, activePackage: activePackage || null })
+  return c.json({ member, wallet, activePackage: activePackage || null, show_password_notice: showPasswordNotice })
 })
 
 // PUT /api/members/me — Mise à jour profil (champs de base)
@@ -179,6 +237,53 @@ members.get('/profile/completeness', async (c) => {
   return c.json({ complete, missing, license_active })
 })
 
+// POST /api/members/me/password-notice/ack — Acquittement après rendu réel de la popup
+members.post('/me/password-notice/ack', async (c) => {
+  if (c.get('isImpersonating' as any)) {
+    return c.json({ error: 'Action interdite en mode impersonation' }, 403)
+  }
+  const memberId = c.get('memberId' as any)
+  const result = await c.env.DB.prepare(`
+    UPDATE members
+    SET legacy_password_notice_pending=0,
+        legacy_password_notice_displayed_at=datetime('now')
+    WHERE id=? AND legacy_password_notice_pending=1
+    RETURNING id
+  `).bind(memberId).first()
+  return c.json({ success: true, acknowledged: !!result })
+})
+
+// PUT /api/members/me/password — Changement volontaire après le conseil de première connexion
+members.put('/me/password', async (c) => {
+  if (c.get('isImpersonating' as any)) {
+    return c.json({ error: 'Changement de mot de passe interdit en mode impersonation' }, 403)
+  }
+  const memberId = c.get('memberId' as any)
+  const { current_password, new_password } = await c.req.json()
+  if (!current_password || !new_password) {
+    return c.json({ error: 'Mot de passe actuel et nouveau mot de passe requis' }, 400)
+  }
+  const policy = passwordPolicy(new_password)
+  if (policy) return c.json({error:policy},400)
+  if(!await rateLimit(c.env.DB,c.env.JWT_SECRET,'member-password-change',memberId,5)) return c.json({error:'Trop de tentatives. Réessayez dans 15 minutes.'},429)
+  if (current_password === new_password) {
+    return c.json({ error: 'Choisissez un mot de passe différent du mot de passe actuel' }, 400)
+  }
+  const member = await c.env.DB.prepare(
+    `SELECT id,email,first_name,password_hash,auth_version FROM members WHERE id=?`
+  ).bind(memberId).first() as any
+  if (!member || !await verifyPassword(current_password, member.password_hash)) {
+    return c.json({ error: 'Mot de passe actuel incorrect' }, 401)
+  }
+  const passwordHash = await hashMemberPassword(new_password)
+  const changed = await c.env.DB.prepare(
+    `UPDATE members SET password_hash=?,updated_at=datetime('now') WHERE id=? AND password_hash=? AND auth_version=? RETURNING id`
+  ).bind(passwordHash, memberId, member.password_hash, member.auth_version).first()
+  if(!changed) return c.json({error:'Votre session a changé. Reconnectez-vous.'},409)
+  await defer(c,passwordChangedEmail(c.env.DB,member,c.env))
+  return c.json({ success: true, reauthenticate:true })
+})
+
 // PUT /api/members/me/pin — Modifier PIN retrait
 members.put('/me/pin', async (c) => {
   const memberId = c.get('memberId' as any)
@@ -208,12 +313,18 @@ members.get('/dashboard', async (c) => {
      FROM members WHERE id = ?`
   ).bind(memberId).first() as any
   if (!member) return c.json({ error: 'Membre introuvable' }, 404)
+  const period = getMauritiusDateStr().substring(0,7)
+  if (period >= '2026-10') {
+    const legs = await getPeriodLegBV(c.env.DB,memberId,period)
+    member.left_bv_monthly = legs.left
+    member.right_bv_monthly = legs.right
+  }
 
   // ── BATCH 1 : toutes les requêtes indépendantes en parallèle ──────────────
   // Avant : 16 requêtes séquentielles (~16× aller-retour DB)
   // Après : un seul round-trip groupé (~3-4× aller-retour total)
   const now = new Date()
-  const monthStr = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`
+  const monthStr = getMauritiusDateStr().substring(0,7)
   const currentIdx = getRankIndex(member.current_rank)
   const nextRank = currentIdx < RANK_ORDER.length - 1 ? RANK_ORDER[currentIdx + 1] : null
 
@@ -248,15 +359,23 @@ members.get('/dashboard', async (c) => {
          SELECT po.id,
                 CASE WHEN po.product_type='upgrade' THEN 'package_upgrade' ELSE 'package_purchase' END,
                 'purchase', -po.amount_usd,
-                CASE WHEN po.product_type='upgrade' THEN 'Upgrade → '||COALESCE(p.name,'Package')
-                     ELSE 'Achat package : '||COALESCE(p.name,'Package') END,
-                po.status, po.created_at, p.name, po.product_type
-         FROM package_orders po LEFT JOIN packages p ON p.id=po.package_id
+                CASE WHEN po.product_type='upgrade' THEN 'Upgrade → '||COALESCE(lpe.legacy_package_name,p.name,'Package')
+                     ELSE 'Achat package : '||COALESCE(lpe.legacy_package_name,p.name,'Package') END,
+                po.status, po.created_at, COALESCE(lpe.legacy_package_name,p.name), po.product_type
+         FROM package_orders po
+         LEFT JOIN packages p ON p.id=po.package_id
+         LEFT JOIN legacy_package_entitlements lpe
+           ON lpe.member_id=po.member_id
+          AND lpe.package_id=po.package_id
+          AND lpe.legacy_price_usd=po.amount_usd
+          AND lpe.source IN ('legacy_backoffice_permission_300','master_historical_bv_permission_300')
          WHERE po.member_id = ?
          UNION ALL
          SELECT id, 'license_purchase', 'purchase', -price_usd,
                 'Achat licence annuelle', status, created_at, 'Licence', 'license'
-         FROM finstrategia_licenses WHERE member_id = ?
+         FROM finstrategia_licenses fl WHERE fl.member_id = ?
+           AND NOT EXISTS(SELECT 1 FROM hidden_member_transactions h
+             WHERE h.source_type='license' AND h.source_id=fl.id)
          UNION ALL
          SELECT id, 'withdrawal', 'withdrawal', -net_amount,
                 'Retrait — '||COALESCE(paypal_email,'PayPal'),
@@ -295,11 +414,20 @@ members.get('/dashboard', async (c) => {
     c.env.DB.prepare(`SELECT value FROM compensation_config WHERE key = 'fast_start_days'`).first(),
     // package actif
     c.env.DB.prepare(
-      `SELECT po.package_expires_at, po.validated_at, p.name AS package_name,
+      `SELECT po.package_expires_at, po.validated_at,
+              COALESCE(lpe.legacy_package_name,p.name) AS package_name,
               p.pricing_type, p.payment_mode, p.duration_years
        FROM package_orders po
        JOIN packages p ON p.id = po.package_id
-       WHERE po.member_id = ? AND po.status = 'active'
+       LEFT JOIN legacy_package_entitlements lpe
+         ON lpe.member_id=po.member_id
+        AND lpe.package_id=po.package_id
+        AND lpe.legacy_price_usd=po.amount_usd
+        AND lpe.source IN ('legacy_backoffice_permission_300','master_historical_bv_permission_300')
+       WHERE po.member_id = ? AND (po.status = 'active' OR
+         (po.payment_method='admin_grant' AND po.status='validated' AND po.activation_done=1
+          AND datetime(po.activated_at)<=datetime('now')
+          AND (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
          AND (p.pricing_type IS NULL OR p.pricing_type != 'monthly')
        ORDER BY po.validated_at DESC LIMIT 1`
     ).bind(memberId).first(),
@@ -331,7 +459,7 @@ members.get('/dashboard', async (c) => {
     else dailyReleaseByType.push({ type: e.commission_type, label: COMM_TYPE_LABELS_DASH[e.commission_type] || e.commission_type, amount_per_day: e.amount_per_day || 0 })
   }
 
-  const useTotal = nextRankConfig ? ((nextRankConfig as any).bv_rank_use_total !== 0) : true
+  const useTotal = true // titre toujours calculé depuis les BV à vie
   const leftBV  = useTotal ? (member.left_bv_total  || 0) : (member.left_bv_monthly  || 0)
   const rightBV = useTotal ? (member.right_bv_total || 0) : (member.right_bv_monthly || 0)
   const minLeg  = Math.min(leftBV, rightBV)
@@ -351,24 +479,14 @@ members.get('/dashboard', async (c) => {
     const rcNext = nextRankConfig as any
     const rcCurr = rankConfig as any
 
-    // Directs qualifiés (Bloc A)
+    // Directs avec package validé explicitement sélectionné pour le prochain titre.
     if (rcNext) {
-      const threshold = rcNext.min_monthly_package_value || 0
-      if (threshold > 0) {
-        batch2Promises.push(c.env.DB.prepare(
-          `SELECT COUNT(DISTINCT m.id) as cnt FROM members m
-           JOIN package_orders po ON po.member_id = m.id
-           JOIN packages p ON p.id = po.package_id
-           WHERE m.sponsor_id = ? AND po.status = 'validated' AND p.price_usd >= ?`
-        ).bind(memberId, threshold).first())
-      } else {
-        batch2Promises.push(c.env.DB.prepare(
-          `SELECT COUNT(DISTINCT m.id) as cnt FROM members m
-           JOIN package_orders po ON po.member_id = m.id
-           JOIN packages p ON p.id = po.package_id
-           WHERE m.sponsor_id = ? AND po.status = 'validated' AND p.bv_value > 0`
-        ).bind(memberId).first())
-      }
+      batch2Promises.push(c.env.DB.prepare(
+        `SELECT COUNT(DISTINCT m.id) as cnt FROM members m
+         JOIN package_orders po ON po.member_id=m.id AND po.status='validated'
+         JOIN rank_eligible_packages ep ON ep.package_id=po.package_id AND ep.rank_name=?
+         WHERE m.sponsor_id=? AND m.member_status IN ('Partenaire','AMI','Membre','Client')`
+      ).bind(rcNext.rank_name,memberId).first())
     } else {
       batch2Promises.push(Promise.resolve(null))
     }
@@ -377,8 +495,8 @@ members.get('/dashboard', async (c) => {
     if (rcCurr) {
       monthlyBvLegCurrent    = Math.min(member.left_bv_monthly || 0, member.right_bv_monthly || 0)
       monthlyBvLegRequired   = rcCurr.min_monthly_bv_leg    || 0
-      monthlyRecruitsRequired = rcCurr.min_monthly_directs  || 0
-      monthlyPkgMinValue     = rcCurr.min_monthly_package_value || 0
+      monthlyRecruitsRequired = 0 // les recrues mensuelles ne conditionnent plus Leadership
+      monthlyPkgMinValue     = 0
       monthlyFloorRanks      = rcCurr.monthly_floor_ranks   || 0
       if (monthlyPkgMinValue > 0) {
         batch2Promises.push(c.env.DB.prepare(
@@ -404,14 +522,8 @@ members.get('/dashboard', async (c) => {
     directActiveCount = (directActiveRow as any)?.cnt || 0
     monthlyRecruitsCurrent = (recruitRow as any)?.cnt || 0
 
-    if (rcCurr && ranksForEffective) {
-      const realRankOrder = rcCurr.rank_order || 0
-      for (const r of ((ranksForEffective as any).results || []) as any[]) {
-        if (r.rank_order > realRankOrder) continue
-        const bvOk = (r.min_monthly_bv_leg || 0) === 0 || monthlyBvLegCurrent >= (r.min_monthly_bv_leg || 0)
-        const recOk = (r.min_monthly_directs || 0) === 0 || monthlyRecruitsCurrent >= (r.min_monthly_directs || 0)
-        if (bvOk && recOk) { monthlyEffectiveRank = r.rank_name; break }
-      }
+    if (rcCurr && period >= '2026-10') {
+      monthlyEffectiveRank = await checkMonthlyQualification(c.env.DB,memberId,member,period) || ''
     }
   } catch (_e: any) { /* non-bloquant */ }
 
@@ -730,6 +842,11 @@ members.get('/wallet', async (c) => {
 
   // ── Solde CC v2 depuis le nouveau système ──────────────────
   const ccBalance = await getCCBalance(c.env.DB, memberId)
+  const withdrawalState = await getExistingMemberWithdrawalState(
+    c.env.DB,
+    memberId,
+    Number((wallet as any)?.balance ?? (member as any)?.wallet_balance ?? 0)
+  )
 
   // ── Config retrait dynamique (tout depuis DB, rien hardcodé) ───────────
   const kycLevel = member?.kyc_level ?? 0
@@ -795,6 +912,7 @@ members.get('/wallet', async (c) => {
       // Divers
       processing_time:        wdCfg['withdrawal_processing_time'] ?? '24-48h',
       kyc_min_level:          parseInt(wdCfg['withdrawal_kyc_min_level'] ?? '1', 10),
+      withdrawable_balance:   withdrawalState.withdrawable,
     }
   })
 })
@@ -806,35 +924,72 @@ members.get('/services', async (c) => {
   const memberId = c.get('memberId' as any)
 
   // Toutes les requêtes indépendantes en parallèle
-  const [allServices, accessibleRows, activePackage] = await Promise.all([
-    // Tous les services non-inactifs — logo_data_uri travaillés
+  const [allServices, accessibleRows, activePackage, ezraTutorialsRow] = await Promise.all([
+    // Métadonnées et accès depuis `services`, mais logos officiels depuis la Landing Page.
+    // Les sous-requêtes évitent tout doublon si l'administration contient plusieurs lignes d'un même slug.
     c.env.DB.prepare(`
-      SELECT id, name, slug, description, url, logo_url, logo_data_uri,
-             status, display_order, category, bg_color, text_color
-      FROM landing_services
-      WHERE status != 'inactive'
-      ORDER BY display_order ASC, name ASC
+      SELECT s.id, s.name, s.slug, s.description, s.url,
+             COALESCE(
+               (SELECT NULLIF(ls.logo_url, '') FROM landing_services ls
+                WHERE ls.slug = s.slug ORDER BY ls.display_order ASC, ls.id ASC LIMIT 1),
+               s.logo_url
+             ) AS logo_url,
+             COALESCE(
+               (SELECT NULLIF(ls.logo_data_uri, '') FROM landing_services ls
+                WHERE ls.slug = s.slug ORDER BY ls.display_order ASC, ls.id ASC LIMIT 1),
+               s.logo_data_uri
+             ) AS logo_data_uri,
+             s.status, s.display_order, s.category, s.bg_color, s.text_color
+      FROM services s
+      WHERE s.status != 'inactive'
+      ORDER BY s.display_order ASC, s.name ASC
     `).all(),
 
-    // Services accessibles via package validé
+    // Services accessibles via package validé ou dérogation membre explicite.
+    // Les dérogations restent isolées : elles ne modifient jamais la matrice globale du package.
     c.env.DB.prepare(`
-      SELECT DISTINCT psa.service_id
-      FROM package_service_access psa
-      JOIN package_orders po ON po.package_id = psa.package_id
-      WHERE po.member_id = ?
-        AND po.status = 'validated'
-        AND psa.is_enabled = 1
-    `).bind(memberId).all(),
+      SELECT DISTINCT service_id
+      FROM (
+        SELECT psa.service_id
+        FROM package_service_access psa
+        JOIN package_orders po ON po.package_id = psa.package_id
+        WHERE po.member_id = ?
+          AND po.status = 'validated'
+          AND (psa.package_id NOT LIKE 'pkg-wbc-%' OR (${validWbcOrder}))
+          AND (COALESCE(po.payment_method,'')!='admin_grant' OR
+            (po.activation_done=1 AND datetime(po.activated_at)<=datetime('now')
+             AND (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
+          AND psa.is_enabled = 1
+        UNION ALL
+        SELECT mso.service_id
+        FROM member_service_access_overrides mso
+        WHERE mso.member_id = ? AND mso.is_enabled = 1
+      )
+    `).bind(memberId, memberId).all(),
 
     // Package actif (couvert par idx_po_member_status)
     c.env.DB.prepare(`
-      SELECT p.name as package_name, p.id as package_id
+      SELECT COALESCE(lpe.legacy_package_name,p.name) as package_name,
+             p.id as package_id,p.leader_entitlements
       FROM package_orders po
       JOIN packages p ON p.id = po.package_id
+      LEFT JOIN legacy_package_entitlements lpe
+        ON lpe.member_id=po.member_id
+       AND lpe.package_id=po.package_id
+       AND lpe.legacy_price_usd=po.amount_usd
+       AND lpe.source IN ('legacy_backoffice_permission_300','master_historical_bv_permission_300')
       WHERE po.member_id = ? AND po.status = 'validated'
+        AND (p.id NOT LIKE 'pkg-wbc-%' OR (${validWbcOrder}))
+          AND (COALESCE(po.payment_method,'')!='admin_grant' OR
+            (po.activation_done=1 AND datetime(po.activated_at)<=datetime('now')
+             AND (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
       ORDER BY po.validated_at DESC
       LIMIT 1
     `).bind(memberId).first() as Promise<any>,
+
+    c.env.DB.prepare(
+      `SELECT value FROM system_config WHERE key='ezra_tutorial_videos'`
+    ).first<{ value: string }>(),
   ])
 
   const accessibleIds = new Set(
@@ -847,10 +1002,57 @@ members.get('/services', async (c) => {
     is_accessible: accessibleIds.has(s.id),
   }))
 
+  // Le lien historique de services.url n'est pas une confirmation de l'URL EZRA.
+  // Une clé dédiée, définie après validation de l'adresse officielle, active le bouton web.
+  let ezraOfficialUrl: string | null = null
+  if (services.some((s: any) => s.slug === 'ezra' && s.status === 'active' && s.is_accessible)) {
+    const row = await c.env.DB.prepare(
+      `SELECT value FROM system_config WHERE key = 'ezra_official_web_url'`
+    ).first<{ value: string }>()
+    try {
+      const url = new URL(row?.value?.trim() || '')
+      if (url.protocol === 'https:' && url.hostname && !url.username && !url.password) {
+        ezraOfficialUrl = url.href
+      }
+    } catch { /* Pas d'URL officielle configurée : ne pas ouvrir de lien historique. */ }
+  }
+
+  let ezraTutorials: Array<{ title: string, embed_url: string }> = []
+  if (services.some((s: any) => s.slug === 'ezra' && s.status === 'active' && s.is_accessible)) {
+    try {
+      const parsed = JSON.parse(ezraTutorialsRow?.value || '[]')
+      ezraTutorials = (Array.isArray(parsed) ? parsed : []).slice(0, 3).flatMap((item: any, index: number) => {
+        const title = String(item?.title || `Tutoriel ${index + 1}`).trim().slice(0, 120)
+        const embedUrl = String(item?.url || '').trim()
+        if (!/^https:\/\/player\.vimeo\.com\/video\/\d+(?:\?h=[a-zA-Z0-9]+)?$/.test(embedUrl)) return []
+        return [{ title, embed_url: embedUrl }]
+      })
+    } catch { /* Configuration absente ou invalide : aucun carrousel n'est affiché. */ }
+  }
+
+  // FINSTRATEGIA initialise state sur son propre domaine, puis revient vers LEADER
+  // avec ce state. LEADER ne génère jamais state et le renvoie ensuite inchangé.
+  let finstrategiaSsoStartUrl: string | null = null
+  if (String(c.env.FINSTRATEGIA_SSO_ENABLED || '').toLowerCase() === 'true' &&
+      services.some((s: any) => s.slug === 'finstrategia' && s.status === 'active' && s.is_accessible)) {
+    try {
+      const startUrl = new URL(c.env.FINSTRATEGIA_SSO_START_URL || '')
+      if (startUrl.protocol === 'https:' && startUrl.hostname === 'finstrategia.com' && !startUrl.username && !startUrl.password) {
+        finstrategiaSsoStartUrl = startUrl.href
+      }
+    } catch { /* Configuration absente : le bouton SSO reste indisponible. */ }
+  }
+
   return c.json({
     success: true,
     services,
+    ezra_official_url: ezraOfficialUrl,
+    ezra_tutorials: ezraTutorials,
+    finstrategia_sso_start_url: finstrategiaSsoStartUrl,
+    finstrategia_app_url: finstrategiaSsoStartUrl ? 'https://finstrategia.com/mon-espace' : null,
     active_package: (activePackage as any)?.package_name || null,
+    leader_entitlements: (activePackage as any)?.leader_entitlements
+      ? JSON.parse((activePackage as any).leader_entitlements) : null,
     accessible_count: accessibleIds.size,
     total_count: services.length,
   })
@@ -953,9 +1155,11 @@ members.get('/transactions', async (c) => {
         -po.amount_usd   AS amount,        -- débit (sortie d'argent)
         NULL             AS balance_before,
         NULL             AS balance_after,
-        CASE WHEN po.product_type = 'upgrade'
-             THEN 'Upgrade → ' || COALESCE(p.name, 'Package')
-             ELSE 'Achat package : ' || COALESCE(p.name, 'Package')
+        CASE WHEN po.payment_method = 'admin_grant'
+             THEN 'Attribution gratuite : ' || COALESCE(p.name, 'Package')
+             WHEN po.product_type = 'upgrade'
+             THEN 'Upgrade → ' || COALESCE(lpe.legacy_package_name, p.name, 'Package')
+             ELSE 'Achat package : ' || COALESCE(lpe.legacy_package_name, p.name, 'Package')
         END              AS description,
         'external'       AS wallet_type,
         po.created_at,
@@ -963,12 +1167,21 @@ members.get('/transactions', async (c) => {
         NULL AS source_name,
         NULL AS source_unique_id,
         NULL AS comm_period,
-        p.name           AS package_name,
+        COALESCE(lpe.legacy_package_name, p.name) AS package_name,
         po.product_type  AS product_type,
         po.payment_method AS payment_method
       FROM package_orders po
       LEFT JOIN packages p ON p.id = po.package_id
+      LEFT JOIN legacy_package_entitlements lpe
+        ON lpe.member_id=po.member_id
+       AND lpe.package_id=po.package_id
+       AND lpe.legacy_price_usd=po.amount_usd
+       AND lpe.source IN ('legacy_backoffice_permission_300','master_historical_bv_permission_300')
       WHERE po.member_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM hidden_member_transactions hmt
+          WHERE hmt.source_type = 'package' AND hmt.source_id = po.id
+        )
 
       UNION ALL
 
@@ -980,7 +1193,8 @@ members.get('/transactions', async (c) => {
         -fl.price_usd      AS amount,
         NULL AS balance_before,
         NULL AS balance_after,
-        'Achat licence annuelle' AS description,
+        CASE WHEN fl.payment_method='admin_grant' THEN 'Licence incluse dans une attribution gratuite'
+             ELSE 'Achat licence annuelle' END AS description,
         'external'         AS wallet_type,
         fl.created_at,
         fl.status,
@@ -992,6 +1206,10 @@ members.get('/transactions', async (c) => {
         fl.payment_method  AS payment_method
       FROM finstrategia_licenses fl
       WHERE fl.member_id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM hidden_member_transactions hmt
+          WHERE hmt.source_type = 'license' AND hmt.source_id = fl.id
+        )
 
       UNION ALL
 
@@ -1083,13 +1301,47 @@ members.get('/transactions', async (c) => {
     WHERE cco.member_id = ?
   `
 
+  // Requête séparée pour les corrections historiques : D1 limite cette requête
+  // composée à cinq termes. La fusion et la pagination restent faites ci-dessous.
+  const legacySQL = `
+    SELECT
+      lmt.id,
+      lmt.tx_type,
+      'purchase'         AS category,
+      lmt.amount,
+      NULL AS balance_before,
+      NULL AS balance_after,
+      lmt.description,
+      'external'         AS wallet_type,
+      lmt.created_at,
+      lmt.status,
+      NULL AS source_name,
+      NULL AS source_unique_id,
+      NULL AS comm_period,
+      lmt.package_name,
+      lmt.product_type,
+      lmt.payment_method
+    FROM legacy_member_transactions lmt
+    WHERE lmt.member_id = ?
+  `
+
   const countSQL = `
     SELECT (
       SELECT COUNT(*) FROM wallet_transactions      WHERE member_id = ?
     ) + (
-      SELECT COUNT(*) FROM package_orders           WHERE member_id = ?
+      SELECT COUNT(*) FROM package_orders po
+      WHERE po.member_id = ? AND NOT EXISTS (
+        SELECT 1 FROM hidden_member_transactions hmt
+        WHERE hmt.source_type='package' AND hmt.source_id=po.id
+      )
     ) + (
-      SELECT COUNT(*) FROM finstrategia_licenses    WHERE member_id = ?
+      SELECT COUNT(*) FROM finstrategia_licenses fl
+      WHERE fl.member_id = ? AND NOT EXISTS (
+        SELECT 1 FROM hidden_member_transactions hmt
+        WHERE hmt.source_type='license' AND hmt.source_id=fl.id
+      )
+    ) + (
+      SELECT COUNT(*) FROM legacy_member_transactions WHERE member_id = ?
     ) + (
       SELECT COUNT(*) FROM withdrawals              WHERE member_id = ?
     ) + (
@@ -1099,17 +1351,20 @@ members.get('/transactions', async (c) => {
     ) AS total
   `
 
-  const [rows, campusRows, countRow] = await Promise.all([
-    // unifiedSQL charge offset+limit lignes depuis le début, sans offset SQL
-    // La pagination finale se fait côté JS après fusion avec campus
+  const [rows, campusRows, legacyRows, countRow] = await Promise.all([
+    // unifiedSQL charge offset+limit lignes depuis le début, sans offset SQL.
+    // La pagination finale se fait côté JS après fusion avec Campus et l'historique.
     c.env.DB.prepare(unifiedSQL)
       .bind(memberId, memberId, memberId, memberId, memberId, offset + limit)
       .all(),
     c.env.DB.prepare(campusSQL)
       .bind(memberId)
       .all(),
+    c.env.DB.prepare(legacySQL)
+      .bind(memberId)
+      .all(),
     c.env.DB.prepare(countSQL)
-      .bind(memberId, memberId, memberId, memberId, memberId, memberId)
+      .bind(memberId, memberId, memberId, memberId, memberId, memberId, memberId)
       .first() as any,
   ])
 
@@ -1117,6 +1372,7 @@ members.get('/transactions', async (c) => {
   const allRaw = [
     ...(rows.results || []),
     ...(campusRows.results || []),
+    ...(legacyRows.results || []),
   ].sort((a: any, b: any) =>
     new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
   ).slice(offset, offset + limit)
@@ -1428,6 +1684,8 @@ members.get('/wallet-history', async (c) => {
   }
 
   if (type === 'luxia') {
+    const prospective = await newMemberDreamilesWallet(c.env.DB, memberId, Math.floor(offset / limit) + 1, limit)
+    if (prospective) return c.json({ type, ...prospective })
     // Wallet Luxia = dreamiles_transactions
     const [rows, total] = await Promise.all([
       c.env.DB.prepare(`
@@ -1552,13 +1810,14 @@ members.get('/commissions/:pweId/calendar', async (c) => {
 members.post('/withdraw', async (c) => {
   const memberId = c.get('memberId' as any)
   const body = await c.req.json()
-  const { amount, pin } = body
+  const { amount: rawAmount, pin } = body
+  const amount = Math.round(Number(rawAmount) * 100) / 100
 
   // Méthode de paiement (défaut: paypal pour compatibilité ascendante)
   const payoutMethod: string = body.payout_method || 'paypal'
 
-  if (!amount || !pin)
-    return c.json({ error: 'Champs requis manquants (amount, pin)' }, 400)
+  if (!Number.isFinite(amount) || amount <= 0 || !pin)
+    return c.json({ error: 'Champs requis manquants ou montant invalide (amount, pin)' }, 400)
 
   // Valider la méthode de paiement
   const validMethods = ['paypal', 'bank_transfer', 'crypto']
@@ -1718,6 +1977,22 @@ members.post('/withdraw', async (c) => {
   if (member.wallet_balance < amount)
     return c.json({ error: `Solde insuffisant. Solde disponible : $${member.wallet_balance.toFixed(2)}` }, 400)
 
+  // Cohorte existante : pendant le gel, seules les commissions créditées après
+  // le snapshot peuvent financer un retrait. Les nouveaux membres n'ont aucune ligne.
+  const withdrawalState = await getExistingMemberWithdrawalState(
+    c.env.DB,
+    memberId,
+    Number(member.wallet_balance || 0)
+  )
+  if (amount > withdrawalState.withdrawable) {
+    return c.json({
+      error: `Montant retirable actuellement : $${withdrawalState.withdrawable.toFixed(2)}`
+    }, 400)
+  }
+  const newCommissionAllocation = withdrawalState.cohort
+    ? Math.min(amount, withdrawalState.newCommissionAvailable)
+    : 0
+
   // ── CALCUL DES FRAIS ─────────────────────────────────────────────────────
   const feePct   = parseFloat(wdCfg['withdrawal_fee_pct']   ?? '0')
   const feeFixed = parseFloat(wdCfg['withdrawal_fee_fixed'] ?? '0')
@@ -1731,10 +2006,11 @@ members.post('/withdraw', async (c) => {
   const legacyPaypalEmail = payoutMethod === 'paypal' ? (payoutDetails.email || '') : ''
   await c.env.DB.prepare(
     `INSERT INTO withdrawals (id, member_id, amount, fee, net_amount, paypal_email,
-                             pin_verified, status, payment_method, payout_method, payout_details)
-     VALUES (?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?, ?)`
+                             pin_verified, status, payment_method, payout_method, payout_details,
+                             existing_member_new_commission_amount)
+     VALUES (?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?, ?, ?)`
   ).bind(id, memberId, amount, fee, netAmount, legacyPaypalEmail,
-         payoutMethod, payoutMethod, JSON.stringify(payoutDetails)).run()
+         payoutMethod, payoutMethod, JSON.stringify(payoutDetails), newCommissionAllocation).run()
 
   // W1 — Déduire du wallet_balance et incrémenter pending_withdrawal
   await c.env.DB.prepare(
@@ -1767,7 +2043,7 @@ members.post('/withdraw', async (c) => {
         devise:           'USD',
         frais:            String(fee),
         delai_traitement: processingTime,
-        dashboard_url:    'https://willbeleader.pages.dev',
+        dashboard_url:    'https://willbeleader.com',
       }
     }).catch(() => {})
   }
@@ -1795,37 +2071,60 @@ function getNextAllowedDay(allowedDays: number[]): string {
 members.get('/packages', async (c) => {
   const memberId = c.get('memberId' as any)
 
-  // Packages actifs avec catégorie — exclure la licence (gérée via /license)
-  // exclure direct_commission_rate (confidentiel admin, non visible membre)
+  // Packages actifs + aperçu des neuf Will Be Coaching inactifs (non commandables).
+  // Exclure la licence et direct_commission_rate (confidentiel admin).
   const packages = await c.env.DB.prepare(
-    `SELECT p.id, p.name, p.slug, p.price_usd, p.bv_value, p.description, p.features,
+    `SELECT p.id, p.name, p.slug, p.price_usd, p.price_eur, p.bv_value, p.description, p.features,
             p.is_active, p.type, p.category_id, p.pricing_type, p.price_monthly,
             p.display_order, p.currency, p.title, p.includes_license,
-            p.payment_mode, p.dreamiles_per_payment, p.bv_per_payment,
+            p.payment_mode, p.dreamiles_per_payment, p.dreamiles_rate, p.bv_per_payment,
+            p.duration_value, p.duration_unit, p.leader_entitlements,
             pc.name as category_name, pc.icon as category_icon,
             pc.description as category_description, pc.tag as category_tag
      FROM packages p
      LEFT JOIN package_categories pc ON pc.id = p.category_id
-     WHERE p.is_active = 1
+     WHERE (p.is_active = 1 OR p.id IN (
+       'pkg-wbc-1000', 'pkg-wbc-1500', 'pkg-wbc-2000',
+       'pkg-wbc-2500', 'pkg-wbc-3000', 'pkg-wbc-3500',
+       'pkg-wbc-4000', 'pkg-wbc-4500', 'pkg-wbc-5000'
+     ))
        AND p.deleted_at IS NULL
        AND p.slug != 'licence'
-     ORDER BY p.display_order ASC, p.price_usd ASC`
+     ORDER BY p.display_order ASC, COALESCE(p.price_eur, p.price_usd) ASC`
   ).all()
 
   // Commandes du membre — aliases alignés sur ce qu'attend renderPkgCard côté frontend
   // Frontend attend : status, package_id, category, bv_value, price_usd, package_name, validated_at
   const myOrders = await c.env.DB.prepare(
-    `SELECT po.id, po.member_id, po.status, po.amount_usd, po.created_at,
+    `SELECT po.id, po.member_id, po.status, po.amount_usd, po.amount_eur, po.currency,po.payment_method,
+            po.activated_at, po.package_expires_at, po.created_at,
             po.validated_at, po.proof_url, po.upgrade_from_package_id,
             po.package_id,
-            p.name       AS package_name,
+            COALESCE(lpe.legacy_package_name, p.name) AS package_name,
+            CASE WHEN lpe.id IS NOT NULL THEN 1 ELSE 0 END AS is_legacy_entitlement,
             p.type       AS pkg_type,
             p.category_id AS category,
-            p.bv_value   AS bv_value,
-            p.price_usd  AS price_usd
+            CASE WHEN po.payment_method='admin_grant' THEN po.bv_value ELSE p.bv_value END AS bv_value,
+            COALESCE(po.price_usd,p.price_usd) AS price_usd,
+            COALESCE(po.price_eur,po.amount_eur,p.price_eur) AS price_eur
      FROM package_orders po
      JOIN packages p ON p.id = po.package_id
+     LEFT JOIN legacy_package_entitlements lpe
+       ON lpe.member_id = po.member_id
+      AND lpe.package_id = po.package_id
+      AND lpe.legacy_price_usd = po.amount_usd
+      AND lpe.source IN ('legacy_backoffice_permission_300','master_historical_bv_permission_300')
      WHERE po.member_id = ? ORDER BY po.created_at DESC LIMIT 20`
+  ).bind(memberId).all()
+
+  // Droits historiques visibles uniquement par leur propriétaire ; jamais vendables.
+  const legacyEntitlements = await c.env.DB.prepare(
+    `SELECT lpe.id,lpe.legacy_package_name,lpe.legacy_price_usd,lpe.granted_at,
+            lpe.package_id,p.name AS corresponding_package_name
+     FROM legacy_package_entitlements lpe
+     JOIN packages p ON p.id=lpe.package_id
+     WHERE lpe.member_id=?
+     ORDER BY lpe.granted_at ASC`
   ).bind(memberId).all()
 
   // Infos frais admin (CDC v2 A10) — afficher dans le checkout
@@ -1855,7 +2154,7 @@ members.get('/packages', async (c) => {
 
   const licCfgPkg = await getLicenseConfig(c.env.DB)
 
-  return c.json({ packages: packages.results, myOrders: myOrders.results, gateways, adminFee, licensePrice: licCfgPkg.price })
+  return c.json({ packages: await acquisitionPackageOffers(c.env.DB, memberId as string, packages.results), myOrders: myOrders.results, legacyEntitlements: legacyEntitlements.results, gateways, adminFee, licensePrice: licCfgPkg.price })
 })
 
 // POST /api/members/packages/order — Commander un package
@@ -1864,9 +2163,48 @@ members.post('/packages/order', async (c) => {
   const { package_id, payment_method: _pm = 'manual', product_type = 'package', add_license = false } = await c.req.json()
   // Normaliser v2_manual → manual (compatibilité wizard v2 avec contrainte CHECK DB)
   const payment_method = (_pm === 'v2_manual') ? 'manual' : _pm
+  if (payment_method === 'admin_grant') return c.json({ error: 'Méthode réservée aux attributions administratives' }, 400)
 
-  const pkg = await c.env.DB.prepare(`SELECT * FROM packages WHERE id = ? AND is_active = 1`).bind(package_id).first() as any
+  const pkg = await c.env.DB.prepare(`SELECT * FROM packages WHERE id = ? AND is_active = 1 AND deleted_at IS NULL`).bind(package_id).first() as any
   if (!pkg) return c.json({ error: 'Package introuvable' }, 404)
+  if (/^pkg-leader-.*-v2$/.test(pkg.id) && await getActiveWbcLeaderCoverage(c.env.DB,memberId,pkg.id)) {
+    return c.json({ error: 'Ce niveau LEADER est déjà prépayé par votre package Will Be Coaching' }, 409)
+  }
+  if (isWbc(pkg.id) &&
+      (pkg.currency !== 'EUR' || !Number.isFinite(Number(pkg.price_eur)) ||
+       Number(pkg.price_eur) <= 0 || add_license || product_type !== 'package' ||
+       payment_method !== 'manual')) {
+    return c.json({ error: 'Will Be Coaching : dépôt de justificatif requis, sans frais annexes' }, 400)
+  }
+
+  // Les trois écosystèmes sont indépendants. Un achat complet ne contourne jamais
+  // l'upgrade intra-catégorie et un autre écosystème exige un nouveau compte.
+  if (isGovernedPackageCategory(pkg.category_id)) {
+    const activeCategories = await c.env.DB.prepare(`SELECT DISTINCT p.category_id,
+        CASE WHEN po.payment_method='admin_grant' THEN 0 ELSE 1 END AS is_paid_source
+      FROM package_orders po JOIN packages p ON p.id=po.package_id
+      WHERE po.member_id=? AND po.status='validated' AND po.activation_done=1
+        AND (COALESCE(po.payment_method,'')!='admin_grant' OR
+          (datetime(po.activated_at)<=datetime('now') AND
+           (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
+        AND p.category_id IN ('cat-synex','cat-will-be-coaching','cat-leader')`
+    ).bind(memberId).all() as any
+    const categories = (activeCategories.results || []).map((row: any) => row.category_id)
+    if (categories.some((category: string) => category !== pkg.category_id)) {
+      return c.json({
+        error: 'Cette catégorie nécessite un nouveau compte indépendant.',
+        code: 'NEW_ACCOUNT_REQUIRED',
+      }, 409)
+    }
+    // An access grant is not a paid purchase and supplies no upgrade discount.
+    if ((activeCategories.results || []).some((row: any) =>
+      row.category_id === pkg.category_id && Number(row.is_paid_source) === 1)) {
+      return c.json({
+        error: 'Un package est déjà actif dans cette catégorie. Utilisez la fonction Upgrade.',
+        code: 'UPGRADE_REQUIRED',
+      }, 409)
+    }
+  }
 
   // ── GUARD ANTI-DOUBLON ─────────────────────────────────────────────────────
   // On récupère aussi payment_method, paypal_order_id et linked_license_id
@@ -1879,6 +2217,11 @@ members.post('/packages/order', async (c) => {
   ).bind(memberId).first() as any
 
   if (existingActive) {
+    // A submitted or pending manual request must never be cancelled by a retry.
+    if (isWbc(pkg.id)) return c.json({
+      error: 'Une commande est déjà en cours de traitement.',
+      existing_order_id: existingActive.id, existing_status: existingActive.status,
+    }, 409)
     // ── CAS PASSERELLE ÉLECTRONIQUE ÉCHOUÉE : commande pending jamais capturée ──
     // PayPal, Stripe, CoinPayments créent une commande pending AVANT le paiement.
     // Si le paiement échoue ou est abandonné, la commande reste bloquée en 'pending'.
@@ -1919,14 +2262,15 @@ members.post('/packages/order', async (c) => {
     }
   }
 
-  // ── GUARD MÊME CATÉGORIE ───────────────────────────────────────────────────
-  if (pkg.category_id) {
+  // ── GUARD MÊME CATÉGORIE (catégories historiques hors écosystèmes gouvernés) ──
+  if (pkg.category_id && !isGovernedPackageCategory(pkg.category_id)) {
     const bestInCat = await c.env.DB.prepare(
       `SELECT MAX(p.bv_value) as best_bv
        FROM package_orders po
        JOIN packages p ON p.id = po.package_id
        WHERE po.member_id = ?
          AND po.status IN ('validated', 'active')
+         AND COALESCE(po.payment_method,'')!='admin_grant'
          AND p.category_id = ?
          AND p.slug != 'licence'`
     ).bind(memberId, pkg.category_id).first() as any
@@ -1947,7 +2291,7 @@ members.post('/packages/order', async (c) => {
     c.env.DB.prepare(`SELECT value FROM compensation_config WHERE key = 'admin_fee_active'`).first() as any,
     c.env.DB.prepare(`SELECT value FROM compensation_config WHERE key = 'admin_fee_amount'`).first() as any,
     c.env.DB.prepare(`SELECT value FROM compensation_config WHERE key = 'admin_fee_mode'`).first() as any,
-    c.env.DB.prepare(`SELECT admin_fee_paid FROM members WHERE id = ?`).bind(memberId).first() as any,
+    c.env.DB.prepare(`SELECT admin_fee_paid, license_active, license_expires_at FROM members WHERE id = ?`).bind(memberId).first() as any,
   ])
   const feeActive  = (feeActiveRow?.value || 'true') === 'true'
   const feeAmount  = parseFloat(feeAmountRow?.value || '49')
@@ -1955,15 +2299,28 @@ members.post('/packages/order', async (c) => {
   // Mode 'once'     : facturer seulement si pas encore payé
   // Mode 'multiple' : facturer à chaque commande (admin_fee_paid ignoré)
   const shouldCharge = feeActive && (feeMode === 'multiple' || !memberRow?.admin_fee_paid)
-  const adminFeeAmount = shouldCharge ? feeAmount : 0
+  // Package fee: SYNEX only. A separately purchased licence keeps its existing
+  // fee even when attached to another package; do not charge for an ineligible licence.
+  const licenseWillBeAdded = add_license && !memberRow?.license_active && !memberRow?.license_expires_at
+  const adminFeeAmount = !isWbc(pkg.id) && (pkg.category_id === 'cat-synex' || licenseWillBeAdded) && shouldCharge
+    ? feeAmount : 0
 
   // ── CRÉER LA COMMANDE PACKAGE ──────────────────────────────────────────────
   const id = generateId()
-  await c.env.DB.prepare(
-    `INSERT INTO package_orders
-       (id, member_id, package_id, price_usd, amount_usd, bv_value, status, payment_method, product_type, admin_fee_amount)
-     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
-  ).bind(id, memberId, package_id, pkg.price_usd, pkg.price_usd, pkg.bv_value, payment_method, product_type, adminFeeAmount).run()
+  if (isWbc(pkg.id)) {
+    await c.env.DB.prepare(
+      `INSERT INTO package_orders
+         (id, member_id, package_id, price_usd, price_eur, amount_usd, amount_eur, currency,
+          bv_value, status, payment_method, product_type, admin_fee_amount)
+       VALUES (?, ?, ?, 0, ?, 0, ?, 'EUR', ?, 'pending', 'manual', 'package', 0)`
+    ).bind(id, memberId, package_id, pkg.price_eur, pkg.price_eur, pkg.bv_value).run()
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO package_orders
+         (id, member_id, package_id, price_usd, amount_usd, bv_value, status, payment_method, product_type, admin_fee_amount)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
+    ).bind(id, memberId, package_id, pkg.price_usd, pkg.price_usd, pkg.bv_value, payment_method, product_type, adminFeeAmount).run()
+  }
 
   // ── LICENCE ADDITIONNELLE (add_license=true) ───────────────────────────────
   // Si le membre a coché "Ajouter la licence", créer une finstrategia_license
@@ -1975,11 +2332,7 @@ members.post('/packages/order', async (c) => {
   if (add_license) {
     // Vérifier que la licence n'a JAMAIS été achetée sur ce compte
     // (ni active, ni expirée) — une fois achetée, seul le renouvellement est permis
-    const memberLic = await c.env.DB.prepare(
-      `SELECT license_active, license_expires_at FROM members WHERE id = ?`
-    ).bind(memberId).first() as any
-    const licenceJamaisAchetee = !memberLic?.license_active && !memberLic?.license_expires_at
-    if (licenceJamaisAchetee) {
+    if (licenseWillBeAdded) {
       // Lire le prix depuis compensation_config (pas de hardcode)
       const licCfgForOrder = await getLicenseConfig(c.env.DB)
       licenseId = generateId()
@@ -1999,11 +2352,12 @@ members.post('/packages/order', async (c) => {
 
   return c.json({
     order_id:       id,
-    amount:         pkg.price_usd,
+    amount:         isWbc(pkg.id) ? pkg.price_eur : pkg.price_usd,
+    currency:       isWbc(pkg.id) ? 'EUR' : pkg.currency,
     admin_fee:      adminFeeAmount,
     license_added:  !!licenseId,
     license_amount: licenseAmount,
-    total_amount:   pkg.price_usd + adminFeeAmount + licenseAmount,
+    total_amount:   (isWbc(pkg.id) ? pkg.price_eur : pkg.price_usd) + adminFeeAmount + licenseAmount,
     package:        pkg,
   })
 })
@@ -2015,38 +2369,85 @@ members.post('/packages/upgrade', async (c) => {
   const { target_package_id, payment_method: _pm2 = 'manual' } = await c.req.json()
   // Normaliser v2_manual → manual (compatibilité wizard v2 avec contrainte CHECK DB)
   const payment_method = (_pm2 === 'v2_manual') ? 'manual' : _pm2
+  if (payment_method === 'admin_grant') return c.json({ error: 'Méthode réservée aux attributions administratives' }, 400)
 
   // 1. Vérifier que le package cible existe et est actif
   const targetPkg = await c.env.DB.prepare(
-    `SELECT * FROM packages WHERE id = ? AND is_active = 1`
+    `SELECT * FROM packages WHERE id = ? AND is_active = 1 AND deleted_at IS NULL`
   ).bind(target_package_id).first() as any
   if (!targetPkg) return c.json({ error: 'Package cible introuvable' }, 404)
+  if (!isGovernedPackageCategory(targetPkg.category_id)) {
+    return c.json({ error: 'Aucun parcours d’upgrade défini pour cette catégorie' }, 400)
+  }
+  const isWbcUpgrade = isWbc(targetPkg.id)
+  if (isWbcUpgrade && payment_method !== 'manual') {
+    return c.json({ error: 'Will Be Coaching : upgrade manuel avec justificatif requis' }, 400)
+  }
 
-  // 2. Trouver le dernier package actif du membre (commande validée/active, non-licence)
+  // 2. Trouver le dernier package actif du membre dans la catégorie cible
   // status='validated' = validé par admin, status='active' = activé via activateAndReward
   const currentOrder = await c.env.DB.prepare(
-    `SELECT po.*, p.bv_value as pkg_bv, p.price_usd as pkg_price, p.name as pkg_name, p.id as pkg_id
+    `SELECT po.*, COALESCE(po.price_usd,po.amount_usd) as source_price_snapshot,
+            COALESCE(po.price_eur,po.amount_eur) as source_price_eur_snapshot,
+            p.name as pkg_name, p.id as pkg_id, p.category_id as pkg_category_id
      FROM package_orders po
      JOIN packages p ON p.id = po.package_id
      WHERE po.member_id = ?
-       AND po.status IN ('validated', 'active')
+       AND po.status = 'validated'
+       AND po.activation_done = 1
        AND p.slug != 'licence'
        AND po.product_type != 'license'
+       AND COALESCE(po.payment_method,'')!='admin_grant'
+       AND p.category_id = ?
+       AND (p.category_id != 'cat-will-be-coaching' OR
+            (po.package_expires_at IS NOT NULL AND datetime(po.package_expires_at)>datetime('now')))
      ORDER BY po.validated_at DESC, po.created_at DESC LIMIT 1`
-  ).bind(memberId).first() as any
+  ).bind(memberId, targetPkg.category_id).first() as any
 
-  if (!currentOrder) return c.json({ error: 'Aucun package actif à upgrader' }, 400)
+  if (!currentOrder) {
+    const grant = await c.env.DB.prepare(`SELECT po.id FROM package_orders po
+      JOIN packages p ON p.id=po.package_id
+      WHERE po.member_id=? AND p.category_id=? AND po.status='validated'
+        AND po.activation_done=1 AND po.payment_method='admin_grant' LIMIT 1`)
+      .bind(memberId,targetPkg.category_id).first()
+    if (grant) return c.json({
+      error: 'Votre attribution gratuite ne donne pas droit à un upgrade différentiel. Vous pouvez effectuer un achat complet au prix du catalogue.',
+      code: 'ADMIN_GRANT_NOT_PAID_SOURCE',
+    }, 409)
+    return c.json({
+      error: 'Aucun package actif dans cette catégorie. Utilisez un nouveau compte indépendant.',
+      code: 'NEW_ACCOUNT_REQUIRED',
+    }, 409)
+  }
+  if (!currentOrder.pkg_category_id || currentOrder.pkg_category_id !== targetPkg.category_id) {
+    return c.json({ error: 'L’upgrade doit rester dans la même catégorie de packages' }, 400)
+  }
+  if (currentOrder.package_id === targetPkg.id) {
+    return c.json({ error: 'Ce package est déjà actif' }, 409)
+  }
 
-  // 3. Valider que le package cible est supérieur (en BV ou en prix)
-  const currentBV  = currentOrder.pkg_bv || 0
-  const targetBV   = targetPkg.bv_value  || 0
+  // 3. Calculer depuis le snapshot historique, sauf pour les anciens WBC qui
+  // utilisaient une échelle BV remplacée : leur identifiant fixe le niveau source.
+  const canonicalCurrentWbcBv = isWbcUpgrade
+    ? canonicalWbcUpgradeBv(currentOrder.package_id)
+    : null
+  if (isWbcUpgrade && canonicalCurrentWbcBv === null) {
+    return c.json({ error: 'Package WBC source hors grille d’upgrade' }, 409)
+  }
+  const currentBV  = Number(
+    isWbcUpgrade
+      ? canonicalCurrentWbcBv
+      : currentOrder.bv_value || 0
+  )
+  const currentPrice = Number(isWbcUpgrade ? currentOrder.source_price_eur_snapshot : currentOrder.source_price_snapshot)
+  const targetBV   = Number(targetPkg.bv_value || 0)
+  const targetPrice = Number(isWbcUpgrade ? targetPkg.price_eur : targetPkg.price_usd)
   const diffBV     = targetBV - currentBV
-  const diffAmount = targetPkg.price_usd - (currentOrder.pkg_price || 0)
+  const diffAmount = targetPrice - currentPrice
 
-  // Pour les packages sans BV (ex: abonnements subscription à 0 BV),
-  // on accepte l'upgrade si le prix cible est supérieur
-  if (diffBV <= 0 && diffAmount <= 0) {
-    return c.json({ error: 'Le package cible doit être supérieur au package actuel (prix ou BV)' }, 400)
+  if (![currentBV, currentPrice, targetBV, targetPrice].every(Number.isFinite) ||
+      diffAmount <= 0 || diffBV < 0) {
+    return c.json({ error: 'Le package cible doit être strictement supérieur au package actuel' }, 400)
   }
 
   // 4. Calculer frais admin selon admin_fee_mode (once/multiple)
@@ -2060,14 +2461,15 @@ members.post('/packages/upgrade', async (c) => {
   const feeAmount      = parseFloat(feeAmountRow?.value || '49')
   const feeMode        = feeModeRow?.value || 'once'
   const shouldCharge   = feeActive && (feeMode === 'multiple' || !memberRow?.admin_fee_paid)
-  const adminFeeAmount = shouldCharge ? feeAmount : 0
+  const adminFeeAmount = targetPkg.category_id === 'cat-synex' && shouldCharge ? feeAmount : 0
 
   // ── GUARD ANTI-DOUBLON upgrade ────────────────────────────────────────────
   const existingActiveUpgrade = await c.env.DB.prepare(
     `SELECT id, status, payment_method, paypal_order_id, linked_license_id, created_at, proof_url
      FROM package_orders
-     WHERE member_id = ? AND status IN ('pending','proof_submitted') AND activation_done = 0
-     LIMIT 1`
+     WHERE member_id = ? AND product_type = 'upgrade'
+       AND status IN ('pending','proof_submitted') AND activation_done = 0
+     ORDER BY created_at DESC LIMIT 1`
   ).bind(memberId).first() as any
 
   if (existingActiveUpgrade) {
@@ -2078,8 +2480,8 @@ members.post('/packages/upgrade', async (c) => {
     // Seul 'proof_submitted' bloque réellement (preuve déjà envoyée, en attente de validation)
     const isStaleUpgradeWithoutProof = existingActiveUpgrade.status === 'pending' &&
       !existingActiveUpgrade.proof_url &&
-      new Date(existingActiveUpgrade.created_at).getTime() < Date.now() - 72 * 3600 * 1000
-    if (existingActiveUpgrade.status === 'pending' || isStaleUpgradeWithoutProof) {
+      isExpiredManualUpgrade({ ...existingActiveUpgrade, product_type: 'upgrade' })
+    if (isStaleUpgradeWithoutProof) {
       await c.env.DB.prepare(
         `UPDATE package_orders SET status = 'cancelled', rejection_reason = 'Commande abandonnée — annulée automatiquement', updated_at = datetime('now') WHERE id = ?`
       ).bind(existingActiveUpgrade.id).run()
@@ -2101,34 +2503,62 @@ members.post('/packages/upgrade', async (c) => {
 
   // 5. Créer la commande d'upgrade avec les colonnes différentielles
   const id = generateId()
-  await c.env.DB.prepare(
-    `INSERT INTO package_orders
-       (id, member_id, package_id, price_usd, amount_usd, bv_value, status, payment_method,
-        product_type, upgrade_from_package_id, upgrade_diff_amount, upgrade_diff_bv, admin_fee_amount)
-     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'upgrade', ?, ?, ?, ?)`
-  ).bind(
-    id, memberId, target_package_id,
-    targetPkg.price_usd,       // price_usd (NOT NULL)
-    Math.max(0, diffAmount),   // amount_usd = montant réellement à payer (différentiel)
-    targetBV,                  // bv_value = BV total du nouveau package (stocké pour référence)
-    payment_method,
-    currentOrder.id,           // upgrade_from_package_id
-    Math.max(0, diffAmount),
-    Math.max(0, diffBV),           // upgrade_diff_bv = BV différentiel (0 pour packages sans BV)
-    adminFeeAmount
-  ).run()
+  if (isWbcUpgrade) {
+    await c.env.DB.prepare(
+      `INSERT INTO package_orders
+        (id,member_id,package_id,price_usd,price_eur,amount_usd,amount_eur,currency,bv_value,
+         status,payment_method,product_type,upgrade_from_package_id,upgrade_diff_amount,
+         upgrade_diff_bv,admin_fee_amount)
+       VALUES (?,?,?,0,?,0,?,'EUR',?,'pending','manual','upgrade',?,?,?,0)`
+    ).bind(id,memberId,target_package_id,targetPrice,diffAmount,targetBV,currentOrder.id,diffAmount,diffBV).run()
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO package_orders
+         (id, member_id, package_id, price_usd, amount_usd, bv_value, status, payment_method,
+          product_type, upgrade_from_package_id, upgrade_diff_amount, upgrade_diff_bv, admin_fee_amount)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'upgrade', ?, ?, ?, ?)`
+    ).bind(id,memberId,target_package_id,targetPrice,diffAmount,targetBV,payment_method,
+      currentOrder.id,diffAmount,diffBV,adminFeeAmount).run()
+  }
 
   return c.json({
     order_id:          id,
-    amount:            Math.max(0, diffAmount),
+    amount:            diffAmount,
+    currency:          isWbcUpgrade ? 'EUR' : 'USD',
     admin_fee:         adminFeeAmount,
-    total_amount:      Math.max(0, diffAmount) + adminFeeAmount,
+    total_amount:      diffAmount + adminFeeAmount,
     bv_diff:           diffBV,
     current_package:   currentOrder.pkg_name,
     target_package:    targetPkg.name,
+    current_price:     currentPrice,
+    target_price:      targetPrice,
     current_bv:        currentBV,
     target_bv:         targetBV,
   })
+})
+
+// Proof for Will Be Coaching stays private in R2, never an arbitrary URL supplied by a client.
+members.post('/packages/order/:id/capture', async (c) => {
+  const memberId = c.get('memberId' as any)
+  const orderId = c.req.param('id')
+  const order = await c.env.DB.prepare(`SELECT po.id,po.package_id,po.status,po.activation_done
+    FROM package_orders po WHERE po.id=? AND po.member_id=?`).bind(orderId,memberId).first() as any
+  if (!order || !isWbc(order.package_id)) return c.json({ error: 'Commande introuvable' }, 404)
+  if (order.status !== 'pending' || order.activation_done) return c.json({ error: 'Commande déjà soumise ou traitée' }, 409)
+  const form = await c.req.formData()
+  const file = form.get('file')
+  if (!(file instanceof File) || !['image/jpeg','image/png','image/webp'].includes(file.type) ||
+      !file.size || file.size > 3 * 1024 * 1024) {
+    return c.json({ error: 'Capture JPG, PNG ou WebP requise (maximum 3 Mo)' }, 400)
+  }
+  const key = `wbc-proofs/${orderId}`
+  await c.env.KYC_DOCS.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } })
+  const saved = await c.env.DB.prepare(`UPDATE package_orders
+    SET proof_url=?,status='proof_submitted',updated_at=datetime('now')
+    WHERE id=? AND member_id=? AND status='pending' AND activation_done=0`
+  ).bind(`wbc-proof:${orderId}`,orderId,memberId).run()
+  if (!saved.meta.changes) return c.json({ error: 'Commande déjà traitée' }, 409)
+  return c.json({ success:true, order_id:orderId, status:'proof_submitted' })
 })
 
 // POST /api/members/packages/order/:id/proof — Soumettre preuve de paiement
@@ -2139,6 +2569,7 @@ members.post('/packages/order/:id/proof', async (c) => {
 
   const order = await c.env.DB.prepare(`SELECT * FROM package_orders WHERE id = ? AND member_id = ?`).bind(orderId, memberId).first() as any
   if (!order) return c.json({ error: 'Commande introuvable' }, 404)
+  if (isWbc(order.package_id)) return c.json({ error: 'Capture requise via le dépôt sécurisé Will Be Coaching' }, 400)
 
   // ── GUARD : refuser si déjà activée ou déjà annulée ─────────────────────
   if ((order as any).activation_done) return c.json({ error: 'Cette commande est déjà activée.' }, 409)
@@ -2170,7 +2601,7 @@ members.post('/packages/order/:id/proof', async (c) => {
         package_nom:  memberForEmail.package_name || '',
         montant:      String(memberForEmail.amount_usd || ''),
         devise:       'USD',
-        dashboard_url: 'https://willbeleader.pages.dev',
+        dashboard_url: 'https://willbeleader.com',
       }
     }).catch(() => {})
   }
@@ -2193,6 +2624,7 @@ members.post('/packages/submit-proof', async (c) => {
     `SELECT * FROM package_orders WHERE id = ? AND member_id = ?`
   ).bind(order_id, memberId).first() as any
   if (!order) return c.json({ error: 'Commande introuvable' }, 404)
+  if (isWbc(order.package_id)) return c.json({ error: 'Capture requise via le dépôt sécurisé Will Be Coaching' }, 400)
   if (order.activation_done) return c.json({ error: 'Cette commande est déjà activée.' }, 409)
   if (['cancelled','rejected','validated'].includes(order.status)) {
     return c.json({ error: `Commande en statut "${order.status}" — non modifiable.` }, 409)
@@ -2229,7 +2661,7 @@ members.post('/packages/submit-proof', async (c) => {
           package_nom: memberForEmail.package_name || '',
           montant: String(memberForEmail.amount_usd || ''),
           devise: 'USD',
-          dashboard_url: 'https://willbeleader.pages.dev',
+          dashboard_url: 'https://willbeleader.com',
         }
       }).catch(() => {})
     }
@@ -2243,7 +2675,10 @@ members.get('/license', async (c) => {
   const memberId = c.get('memberId' as any)
   const [license, member, licCfg] = await Promise.all([
     c.env.DB.prepare(
-      `SELECT * FROM finstrategia_licenses WHERE member_id = ? ORDER BY created_at DESC LIMIT 1`
+      `SELECT * FROM finstrategia_licenses fl WHERE member_id = ?
+       AND NOT EXISTS(SELECT 1 FROM legacy_license_import_reviews r
+         WHERE r.license_id=fl.id AND r.review_status='pending')
+       ORDER BY created_at DESC LIMIT 1`
     ).bind(memberId).first(),
     c.env.DB.prepare(
       `SELECT license_active, license_expires_at FROM members WHERE id = ?`
@@ -2368,20 +2803,7 @@ members.post('/license/order', async (c) => {
     // Activer via activateAndReward (ne s'applique qu'aux packages) — on utilise directement activateLicense via mlm
     // Activation manuelle : passer la licence en active + mettre à jour le membre
     const renewalDays = licCfg.renewalDays ?? 365
-    const now = new Date()
-    const existingActiveLic = await c.env.DB.prepare(
-      `SELECT expires_at FROM finstrategia_licenses WHERE member_id = ? AND status = 'active' ORDER BY expires_at DESC LIMIT 1`
-    ).bind(memberId).first() as any
-    let finalExpiry: Date
-    if (existingActiveLic?.expires_at) {
-      const existingExpiry = new Date(existingActiveLic.expires_at)
-      const baseDate = existingExpiry > now ? existingExpiry : now
-      finalExpiry = new Date(baseDate)
-      finalExpiry.setDate(finalExpiry.getDate() + renewalDays)
-    } else {
-      finalExpiry = new Date(now)
-      finalExpiry.setDate(finalExpiry.getDate() + renewalDays)
-    }
+    const finalExpiry = await nextLicenseExpiry(c.env.DB, memberId, renewalDays)
     await c.env.DB.prepare(
       `UPDATE finstrategia_licenses SET status = 'active', starts_at = datetime('now'), expires_at = ?, updated_at = datetime('now') WHERE id = ?`
     ).bind(finalExpiry.toISOString(), licId).run()
@@ -2484,7 +2906,7 @@ members.post('/kyc/submit', async (c) => {
       templateId: 'kyc_submitted',
       variables: {
         prenom:        mbrKyc.first_name || '',
-        dashboard_url: 'https://willbeleader.pages.dev',
+        dashboard_url: 'https://willbeleader.com',
       }
     }).catch(() => {})
   }
@@ -2907,6 +3329,8 @@ members.put('/payout-info', async (c) => {
 // GET /api/members/dreamiles — Solde + infos wallet Luxia
 members.get('/dreamiles', async (c) => {
   const memberId = c.get('memberId' as any)
+  const prospective = await newMemberDreamilesWallet(c.env.DB, memberId)
+  if (prospective) return c.json(prospective)
 
   // Créer le wallet si inexistant (lazy init)
   const existing = await c.env.DB.prepare(
@@ -2949,48 +3373,63 @@ members.get('/dreamiles', async (c) => {
   })
 })
 
+// GET /api/members/dreamiles/store — Catalogue explicitement activé par l'admin.
+members.get('/dreamiles/store', async (c) => {
+  const memberId = c.get('memberId' as any)
+  if (!await newDreamilesMember(c.env.DB, memberId)) return c.json({ error: 'Boutique réservée au programme DreamMiles décimal' }, 409)
+  return c.json(await memberDreamilesStore(c.env.DB, memberId))
+})
+
+// POST /api/members/dreamiles/store/purchase — Débit exact et fulfillment idempotent.
+members.post('/dreamiles/store/purchase', async (c) => {
+  const memberId = c.get('memberId' as any)
+  return c.json(await purchaseWithDreamiles(c.env.DB, memberId, await c.req.json(), c.env))
+})
+
 // POST /api/members/dreamiles/convert — Convertir Dreamiles en USD disponible
 members.post('/dreamiles/convert', async (c) => {
+  await assertDreamilesLegacy(c.env.DB)
   const memberId = c.get('memberId' as any)
-  const { dreamiles } = await c.req.json()
-  if (!dreamiles || dreamiles <= 0) return c.json({ error: 'Nombre de dreamiles invalide' }, 400)
+  await assertLegacyDreamilesMember(c.env.DB, memberId)
+  let body: any
+  try { body = await c.req.json() } catch { return c.json({ error: 'JSON invalide' }, 400) }
+  const dreamiles = body?.dreamiles
+  if (typeof dreamiles !== 'number' || !Number.isSafeInteger(dreamiles) || dreamiles <= 0)
+    return c.json({ error: 'Nombre de Dreamiles entier et positif requis' }, 400)
 
-  const wallet = await c.env.DB.prepare(
-    `SELECT * FROM dreamiles_wallet WHERE member_id = ?`
-  ).bind(memberId).first() as any
+  const db = c.env.DB
+  const wallet = await db.prepare(`SELECT dreamiles FROM dreamiles_wallet WHERE member_id = ?`).bind(memberId).first() as any
   if (!wallet || wallet.dreamiles < dreamiles)
     return c.json({ error: `Solde insuffisant (${wallet?.dreamiles || 0} Dreamiles disponibles)` }, 400)
 
-  // 1 Dreamile = 1 USD
-  const usdAmount = dreamiles
-
-  // Déduire les dreamiles et ajouter au wallet principal
-  await c.env.DB.prepare(
-    `UPDATE dreamiles_wallet SET dreamiles = dreamiles - ?, total_converted = total_converted + ?, updated_at = datetime('now') WHERE member_id = ?`
-  ).bind(dreamiles, dreamiles, memberId).run()
-
-  await c.env.DB.prepare(
-    `UPDATE wallets SET balance = balance + ?, total_earned = total_earned + ?, updated_at = datetime('now') WHERE member_id = ?`
-  ).bind(usdAmount, usdAmount, memberId).run()
-
-  await c.env.DB.prepare(
-    `UPDATE members SET wallet_balance = wallet_balance + ?, updated_at = datetime('now') WHERE id = ?`
-  ).bind(usdAmount, memberId).run()
-
-  // Log transaction dreamiles
-  await c.env.DB.prepare(
-    `INSERT INTO dreamiles_transactions (id, member_id, type, dreamiles, usd_amount, description, status)
-     VALUES (lower(hex(randomblob(16))), ?, 'conversion', ?, ?, 'Conversion Dreamiles → Wallet Principal', 'completed')`
-  ).bind(memberId, -dreamiles, usdAmount).run()
-
-  // Log wallet operation
-  await c.env.DB.prepare(
-    `INSERT INTO wallet_operations (id, member_id, type, amount, description, created_at)
-     VALUES (lower(hex(randomblob(16))), ?, 'credit', ?, 'Conversion Dreamiles Luxia', datetime('now'))`
-  ).bind(memberId, usdAmount).run().catch(() => {})
-
-  return c.json({ success: true, usd_credited: usdAmount, dreamiles_remaining: wallet.dreamiles - dreamiles })
+  // D1 batch is transactional: the guarded debit, USD credit, journal and the
+  // outbox trigger all commit together, or none commit. The trigger rejects a
+  // concurrent debit that would overdraw the wallet after the initial read.
+  const txId = generateId()
+  try {
+    await db.batch([
+      db.prepare(`UPDATE dreamiles_wallet SET dreamiles=dreamiles-?, total_converted=total_converted+?, updated_at=datetime('now') WHERE member_id=?`).bind(dreamiles, dreamiles, memberId),
+      db.prepare(`INSERT INTO wallets (id,member_id,balance,total_earned,total_withdrawn) VALUES (lower(hex(randomblob(16))),?,0,0,0) ON CONFLICT(member_id) DO NOTHING`).bind(memberId),
+      db.prepare(`UPDATE wallets SET balance=balance+?, total_earned=total_earned+?, updated_at=datetime('now') WHERE member_id=?`).bind(dreamiles, dreamiles, memberId),
+      db.prepare(`UPDATE members SET wallet_balance=wallet_balance+?, updated_at=datetime('now') WHERE id=?`).bind(dreamiles, memberId),
+      db.prepare(`INSERT INTO dreamiles_transactions (id,member_id,type,dreamiles,usd_amount,description,status,idempotency_key)
+        VALUES (?,?,'conversion',?,?,'Conversion Dreamiles → Wallet Principal','completed',?)`).bind(txId, memberId, -dreamiles, dreamiles, `ln_conversion_${txId}`),
+      db.prepare(`INSERT INTO wallet_transactions
+        (id,member_id,wallet_type,transaction_type,amount,balance_before,balance_after,description,reference_id)
+        SELECT lower(hex(randomblob(16))), ?, 'principal','dreamiles_conversion',?,
+          balance-?, balance,'Conversion Dreamiles Luxia',? FROM wallets WHERE member_id=?`)
+        .bind(memberId, dreamiles, dreamiles, txId, memberId)
+    ])
+  } catch (err) {
+    console.error('[dreamiles/convert] Conversion annulée:', err)
+    return c.json({ error: 'Conversion impossible : solde insuffisant ou écriture non confirmée' }, 409)
+  }
+  const updated = await db.prepare(`SELECT dreamiles FROM dreamiles_wallet WHERE member_id=?`).bind(memberId).first() as any
+  return c.json({ success: true, usd_credited: dreamiles, dreamiles_remaining: updated?.dreamiles ?? 0, sync_status: 'pending' })
 })
+
+// Legacy alias retains its member authentication; never advertised as public.
+members.post('/sync-dreamiles', handleLuxiaSync)
 
 // ── GET /api/members/cc-wallet ────────────────────────────────────────────────
 // Journal CC + solde du membre connecté
@@ -3564,9 +4003,10 @@ members.post('/paypal/create-order', async (c) => {
   // Vérifier que la commande appartient bien au membre
   if (order_id) {
     const ord = await c.env.DB.prepare(
-      `SELECT id, member_id, status FROM package_orders WHERE id = ? AND member_id = ?`
+      `SELECT id, member_id, status, package_id FROM package_orders WHERE id = ? AND member_id = ?`
     ).bind(order_id, memberId).first() as any
     if (!ord) return c.json({ error: 'Commande introuvable' }, 404)
+    if (isWbc(ord.package_id)) return c.json({ error: 'Will Be Coaching : aucun paiement intégré, dépôt de capture et validation manuelle requis' }, 400)
     if (!['pending', 'proof_submitted'].includes(ord.status)) {
       return c.json({ error: 'Cette commande ne peut plus être payée' }, 409)
     }
@@ -3625,8 +4065,8 @@ members.post('/paypal/create-order', async (c) => {
         landing_page: 'NO_PREFERENCE',   // affiche carte ET PayPal
         shipping_preference: 'NO_SHIPPING',
         user_action: 'PAY_NOW',
-        return_url: 'https://willbeleader.pages.dev/payment-success',
-        cancel_url: 'https://willbeleader.pages.dev/payment-cancel',
+        return_url: 'https://willbeleader.com/payment-success',
+        cancel_url: 'https://willbeleader.com/payment-cancel',
       },
     }
 
@@ -3788,7 +4228,7 @@ members.post('/paypal/capture-order', async (c) => {
       ).bind(paypal_order_id, `paypal:capture:${captureId}`, internalOrderId).run()
 
       // Activer le package et créditer le BV
-      await activateAndReward(c.env.DB, internalOrderId, 'system-paypal')
+      await activateAndReward(c.env.DB, internalOrderId, 'system-paypal', c.env)
 
       // Frais admin : marquer comme payé si inclus dans le montant
       const adminFeeAmount = ord.admin_fee_amount || 0
@@ -3951,10 +4391,10 @@ async function getStripeConfig(db: D1Database, env: {
     }
   } catch {}
 
-  const publicKey     = cfg['public_key']     || v2PublicKey     || env.STRIPE_PUBLIC_KEY     || ''
-  const secretKey     = cfg['secret_key']      || v2SecretKey     || env.STRIPE_SECRET_KEY     || ''
-  const webhookSecret = cfg['webhook_secret']  || v2WebhookSecret || env.STRIPE_WEBHOOK_SECRET || ''
-  const mode          = cfg['mode']            || v2Mode          || (publicKey.startsWith('pk_live') ? 'live' : 'test')
+  const publicKey     = (cfg['public_key']?.trim()    || '') !== '' ? cfg['public_key']!.trim()    : (v2PublicKey     || env.STRIPE_PUBLIC_KEY     || '')
+  const secretKey     = (cfg['secret_key']?.trim()     || '') !== '' ? cfg['secret_key']!.trim()     : (v2SecretKey     || env.STRIPE_SECRET_KEY     || '')
+  const webhookSecret = (cfg['webhook_secret']?.trim() || '') !== '' ? cfg['webhook_secret']!.trim() : (v2WebhookSecret || env.STRIPE_WEBHOOK_SECRET || '')
+  const mode          = (cfg['mode']?.trim()           || '') !== '' ? cfg['mode']!.trim()           : (v2Mode          || (publicKey.startsWith('pk_live') ? 'live' : 'test'))
   const enabled       = (cfg['enabled'] ?? 'true') !== 'false' && !!(publicKey && secretKey)
 
   const result = { publicKey, secretKey, webhookSecret, mode, enabled }
@@ -3974,14 +4414,26 @@ members.post('/stripe/create-payment-intent', async (c) => {
   if (!order_id && !license_id && !physical_card_order_id) return c.json({ error: 'Référence commande manquante' }, 400)
   if (!amount || amount <= 0)    return c.json({ error: 'Montant invalide' }, 400)
 
-  // Vérifier que la commande/licence appartient bien au membre
+  // Vérifier propriété et montant des nouveaux packages depuis la commande, jamais depuis le client.
   if (order_id) {
     const ord = await c.env.DB.prepare(
-      `SELECT id, status FROM package_orders WHERE id = ? AND member_id = ?`
+      `SELECT id, status, package_id, amount_usd, admin_fee_amount, linked_license_id
+       FROM package_orders WHERE id = ? AND member_id = ?`
     ).bind(order_id, memberId).first() as any
     if (!ord) return c.json({ error: 'Commande introuvable' }, 404)
+    if (isWbc(ord.package_id)) return c.json({ error: 'Will Be Coaching : aucun paiement intégré, dépôt de capture et validation manuelle requis' }, 400)
     if (!['pending', 'proof_submitted'].includes(ord.status)) {
       return c.json({ error: 'Cette commande ne peut plus être payée' }, 409)
+    }
+    if (/^pkg-leader-.*-v2$/.test(ord.package_id)) {
+      const linked = ord.linked_license_id ? await c.env.DB.prepare(
+        `SELECT price_usd FROM finstrategia_licenses WHERE id=? AND member_id=?`
+      ).bind(ord.linked_license_id, memberId).first() as any : null
+      if (ord.linked_license_id && !linked) return c.json({ error: 'Licence liée introuvable' }, 409)
+      const expected = Math.round((Number(ord.amount_usd) + Number(ord.admin_fee_amount || 0) + Number(linked?.price_usd || 0)) * 100)
+      if (!Number.isFinite(expected) || Math.round(Number(amount) * 100) !== expected || String(currency).toLowerCase() !== 'usd') {
+        return c.json({ error: 'Montant de la commande invalide' }, 400)
+      }
     }
   }
   if (license_id) {
@@ -4100,7 +4552,7 @@ members.post('/stripe/confirm-payment', async (c) => {
 
   if (!res.ok) return c.json({ error: 'Impossible de vérifier le paiement Stripe' }, 502)
 
-  const pi = await res.json() as { id: string; status: string; amount: number; currency: string }
+  const pi = await res.json() as { id: string; status: string; amount: number; currency: string; metadata?: Record<string,string> }
 
   // Refuser toute activation si le paiement n'est pas confirmé par Stripe
   if (pi.status !== 'succeeded') {
@@ -4116,6 +4568,19 @@ members.post('/stripe/confirm-payment', async (c) => {
       `SELECT * FROM package_orders WHERE id = ? AND member_id = ?`
     ).bind(order_id, memberId).first() as any
     if (!ord) return c.json({ error: 'Commande introuvable' }, 404)
+    if (isWbc(ord.package_id)) return c.json({ error: 'Will Be Coaching : aucun paiement intégré, dépôt de capture et validation manuelle requis' }, 400)
+    if (/^pkg-leader-.*-v2$/.test(ord.package_id)) {
+      const linked = ord.linked_license_id ? await c.env.DB.prepare(
+        `SELECT price_usd FROM finstrategia_licenses WHERE id=? AND member_id=?`
+      ).bind(ord.linked_license_id, memberId).first() as any : null
+      if (ord.linked_license_id && !linked) return c.json({ error: 'Licence liée introuvable' }, 409)
+      const dueCents = Math.round((Number(ord.amount_usd) + Number(ord.admin_fee_amount || 0) + Number(linked?.price_usd || 0)) * 100)
+      if (pi.metadata?.member_id !== memberId || pi.metadata?.order_id !== order_id ||
+          pi.currency !== 'usd' || !Number.isFinite(dueCents) || pi.amount !== dueCents ||
+          ord.paypal_order_id !== stripeRef) {
+        return c.json({ error: 'Paiement Stripe non lié au montant et à la commande attendus' }, 409)
+      }
+    }
     if (ord.activation_done) {
       return c.json({ success: true, already_activated: true, order_id })
     }
@@ -4131,7 +4596,7 @@ members.post('/stripe/confirm-payment', async (c) => {
        WHERE id = ?`
     ).bind(stripeRef, stripeRef, order_id).run()
 
-    await activateAndReward(c.env.DB, order_id, 'system-stripe')
+    await activateAndReward(c.env.DB, order_id, 'system-stripe', c.env)
 
     const adminFeeAmount = ord.admin_fee_amount || 0
     if (adminFeeAmount > 0) {
@@ -4422,7 +4887,7 @@ members.post('/coinpayments/create-transaction', async (c) => {
       custom:           custom1,
       custom1,
       custom2,
-      ipn_url:          'https://willbeleader.pages.dev/api/webhooks/coinpayments',
+      ipn_url:          'https://willbeleader.com/api/webhooks/coinpayments',
     })
 
     const txnId      = result.txn_id
@@ -4616,7 +5081,7 @@ members.post('/coinpayments/confirm-payment', async (c) => {
        WHERE id = ?`
     ).bind(cpRef, cpRef, order_id).run()
 
-    await activateAndReward(c.env.DB, order_id, 'system-coinpayments')
+    await activateAndReward(c.env.DB, order_id, 'system-coinpayments', c.env)
 
     await createNotification(
       c.env.DB, memberId, 'success',
@@ -5256,31 +5721,80 @@ members.get('/subscription', async (c) => {
   const memberId = c.get('memberId' as any)
   const db = c.env.DB
 
-  // Abonnements actifs (ou suspendus) du membre
-  const orders = await db.prepare(
-    `SELECT po.id, po.package_id, po.created_at, po.subscription_suspended_at,
-            p.name as pkg_name, p.price_monthly, p.price_usd, p.features,
-            p.description
-     FROM package_orders po
-     JOIN packages p ON p.id = po.package_id
-     WHERE po.member_id = ? AND po.status = 'validated' AND po.activation_done = 1
-       AND p.payment_mode = 'subscription' AND p.pricing_type = 'monthly'
-     ORDER BY po.created_at DESC`
-  ).bind(memberId).all()
+  // Abonnements mensuels et couvertures LEADER prépayées par WBC. Les lignes
+  // WBC sont séparées du moteur de prélèvement et n'ont aucune échéance mensuelle.
+  const [orders,prepaid,grants] = await Promise.all([
+    db.prepare(
+      `SELECT po.id, po.package_id, po.created_at, po.subscription_suspended_at,
+              po.subscription_next_billing_date, po.subscription_last_billed_date,
+              p.name as pkg_name, p.price_monthly, p.price_usd, p.features,
+              p.description, 'monthly' AS funding_source, NULL AS coverage_ends_at,
+              NULL AS source_package_name,NULL AS source_entitlements
+       FROM package_orders po
+       JOIN packages p ON p.id = po.package_id
+       WHERE po.member_id = ? AND po.status = 'validated' AND po.activation_done = 1
+         AND p.payment_mode = 'subscription'
+         AND COALESCE(po.payment_method,'')!='admin_grant'
+       ORDER BY po.created_at DESC`
+    ).bind(memberId).all(),
+    db.prepare(
+      `SELECT c.id,c.leader_package_id AS package_id,c.starts_at AS created_at,
+              NULL AS subscription_suspended_at,NULL AS subscription_next_billing_date,
+              NULL AS subscription_last_billed_date,p.name AS pkg_name,0 AS price_monthly,
+              p.price_usd,p.features,p.description,'wbc_prepaid' AS funding_source,
+              c.ends_at AS coverage_ends_at,w.name AS source_package_name,
+              w.leader_entitlements AS source_entitlements
+       FROM wbc_leader_subscription_coverage c
+       JOIN package_orders po ON po.id=c.source_order_id
+       JOIN packages p ON p.id=c.leader_package_id
+       JOIN packages w ON w.id=c.wbc_package_id
+       WHERE c.member_id=? AND c.status='active' AND po.status='validated'
+         AND po.activation_done=1 AND po.wbc_leader_coverage_expected=1
+       ORDER BY datetime(c.starts_at) DESC`
+    ).bind(memberId).all(),
+    db.prepare(
+      `SELECT g.id,COALESCE(g.leader_package_id,g.package_id) AS package_id,
+              g.effective_at AS created_at,NULL AS subscription_suspended_at,
+              NULL AS subscription_next_billing_date,NULL AS subscription_last_billed_date,
+              p.name AS pkg_name,0 AS price_monthly,p.price_usd,p.features,p.description,
+              'admin_grant' AS funding_source,g.expires_at AS coverage_ends_at,
+              g.package_id AS source_package_id,source.name AS source_package_name,source.leader_entitlements AS source_entitlements
+       FROM admin_package_grants g
+       JOIN package_orders po ON po.id=g.order_id AND po.member_id=g.member_id
+       JOIN packages p ON p.id=COALESCE(g.leader_package_id,g.package_id)
+       JOIN packages source ON source.id=g.package_id
+       WHERE g.member_id=? AND g.status='active' AND po.status='validated'
+         AND po.activation_done=1 AND po.payment_method='admin_grant'
+         AND (g.leader_package_id IS NOT NULL OR p.payment_mode='subscription')
+       ORDER BY datetime(g.effective_at) DESC`
+    ).bind(memberId).all(),
+  ])
 
-  const subscriptions = (orders.results || []) as any[]
+  const subscriptions = [...(orders.results || []),...(prepaid.results || []),...(grants.results || [])] as any[]
 
   // Pour chaque abonnement, calculer le statut d'accès et le dernier renouvellement
   const currentPeriod = new Date().toISOString().substring(0, 7)
 
   const enriched = await Promise.all(subscriptions.map(async (sub) => {
+    if (sub.funding_source === 'admin_grant') {
+      const now = Date.now()
+      const starts = Date.parse(sub.created_at)
+      const ends = sub.coverage_ends_at ? Date.parse(sub.coverage_ends_at) : Infinity
+      return {...sub,access_status:Number.isFinite(starts)&&starts<=now&&now<ends?'active':'suspended',last_renewal:null}
+    }
+    if (sub.funding_source === 'wbc_prepaid') {
+      const now = Date.now()
+      const starts = Date.parse(sub.created_at)
+      const ends = Date.parse(sub.coverage_ends_at)
+      return {...sub,access_status:Number.isFinite(starts)&&Number.isFinite(ends)&&starts<=now&&now<ends?'active':'suspended',last_renewal:null}
+    }
     const lastRenewal = await db.prepare(
       `SELECT period, status, payment_method, amount_due,
               wallet_result, trio_listed_at, trio_confirmed_at, grace_expires_at,
               suspended_at, created_at
        FROM subscription_renewals
        WHERE member_id = ? AND package_id = ?
-       ORDER BY period DESC LIMIT 1`
+       ORDER BY COALESCE(billing_date, period) DESC, created_at DESC LIMIT 1`
     ).bind(memberId, sub.package_id).first() as any
 
     const isSuspended = !!sub.subscription_suspended_at
@@ -5290,6 +5804,19 @@ members.get('/subscription', async (c) => {
     let accessStatus = 'active'
     if (isSuspended) {
       accessStatus = 'suspended'
+    } else if (String(sub.package_id).startsWith('pkg-leader-') && String(sub.package_id).endsWith('-v2')) {
+      const today = new Date(Date.now() + 4 * 3600000).toISOString().substring(0,10)
+      const due = sub.subscription_next_billing_date
+      if (!due) accessStatus = 'pending'
+      else if (due > today) accessStatus = 'active'
+      else if (lastRenewal?.billing_date === due && ['paid_wallet','paid_cb','trio_confirmed'].includes(lastRenewal.status)) accessStatus = 'active'
+      else if (lastRenewal?.billing_date === due && ['failed','suspended'].includes(lastRenewal.status)) accessStatus = 'suspended'
+      else {
+        const end = lastRenewal?.billing_date === due && lastRenewal.grace_expires_at
+          ? String(lastRenewal.grace_expires_at).substring(0,10)
+          : (() => { const d=new Date(due+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+7);return d.toISOString().substring(0,10) })()
+        accessStatus = today <= end ? 'grace' : 'suspended'
+      }
     } else if (!isJoinMonth && lastRenewal) {
       const paidStatuses = ['paid_wallet', 'paid_cb', 'trio_confirmed']
       if (paidStatuses.includes(lastRenewal.status)) accessStatus = 'active'
@@ -5365,6 +5892,7 @@ members.get('/saved-payment', async (c) => {
             is_default, is_active, created_at
      FROM member_saved_payments
      WHERE member_id = ? AND provider = 'stripe' AND is_active = 1
+       AND off_session_consent_at IS NOT NULL
      ORDER BY is_default DESC, created_at DESC
      LIMIT 1`
   ).bind(memberId).first() as any
@@ -5470,7 +5998,8 @@ members.post('/saved-payment/confirm', async (c) => {
   const memberId = (c as any).get('memberId')
   if (!memberId) return c.json({ error: 'Non authentifié' }, 401)
 
-  const { setup_intent_id, stripe_customer_id } = await c.req.json()
+  const { setup_intent_id, stripe_customer_id, off_session_consent } = await c.req.json()
+  if (off_session_consent !== true) return c.json({ error: 'Consentement explicite requis pour les prélèvements futurs' }, 400)
   if (!setup_intent_id || !stripe_customer_id) {
     return c.json({ error: 'setup_intent_id et stripe_customer_id requis' }, 400)
   }
@@ -5493,6 +6022,10 @@ members.post('/saved-payment/confirm', async (c) => {
 
   if (siJson.error) return c.json({ error: `Erreur Stripe: ${siJson.error.message}` }, 500)
   if (siJson.status !== 'succeeded') return c.json({ error: `SetupIntent non confirmé (status: ${siJson.status})` }, 400)
+  // Le client ne peut fournir ni le Customer d'un autre membre ni un SetupIntent étranger.
+  if (siJson.customer !== stripe_customer_id || siJson.metadata?.member_id !== memberId) {
+    return c.json({ error: 'Carte non associée à ce membre' }, 403)
+  }
 
   const pmId = siJson.payment_method
   if (!pmId) return c.json({ error: 'payment_method absent du SetupIntent' }, 400)
@@ -5503,6 +6036,9 @@ members.post('/saved-payment/confirm', async (c) => {
   })
   const pmJson = await pmRes.json() as any
   if (pmJson.error) return c.json({ error: `Erreur Stripe PM: ${pmJson.error.message}` }, 500)
+  if (pmJson.customer !== stripe_customer_id || pmJson.type !== 'card') {
+    return c.json({ error: 'Carte non attachée au client Stripe attendu' }, 403)
+  }
 
   const card = pmJson.card || {}
   const cardBrand    = card.brand    || null
@@ -5523,9 +6059,9 @@ members.post('/saved-payment/confirm', async (c) => {
     `INSERT INTO member_saved_payments
        (id, member_id, provider, stripe_customer_id, stripe_pm_id,
         card_brand, card_last4, card_exp_month, card_exp_year,
-        stripe_setup_intent_id, is_default, is_active,
+        stripe_setup_intent_id, is_default, is_active, off_session_consent_at,
         created_at, updated_at)
-     VALUES (?, ?, 'stripe', ?, ?, ?, ?, ?, ?, ?, 1, 1, datetime('now'), datetime('now'))`
+     VALUES (?, ?, 'stripe', ?, ?, ?, ?, ?, ?, ?, 1, 1, datetime('now'), datetime('now'), datetime('now'))`
   ).bind(
     newId, memberId, stripe_customer_id, pmId,
     cardBrand, cardLast4, cardExpMonth, cardExpYear,

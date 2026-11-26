@@ -668,6 +668,61 @@ a.bg-rouge-500,
   box-shadow: none !important;
 }
 
+/* Cartes des cinq abonnements LEADER : même densité que les autres packages.
+   Les styles sont volontairement limités à cette seule catégorie. */
+#pkg-view-detail .leader-package-grid > .leader-subscription-card { min-width: 0; }
+.leader-subscription-card > div:first-child { padding: 18px 16px 16px; }
+.leader-subscription-card > div:first-child > div:first-child { display: block; }
+.leader-subscription-card > div:first-child h3 { font-size: 1rem; line-height: 1.3; }
+.leader-subscription-card > div:first-child > div:first-child > span {
+  display: inline-flex;
+  margin-top: 8px;
+  padding: 3px 8px;
+  font-size: 10px;
+  white-space: normal;
+}
+.leader-subscription-card > div:first-child .text-4xl { font-size: 2rem; }
+.leader-subscription-card > div:first-child .w-fit {
+  max-width: 100%;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 4px 7px;
+}
+.leader-subscription-card > div:first-child .w-fit .ml-1 { margin-left: 0; }
+.leader-subscription-card > div:nth-child(2) { padding: 12px 16px 16px; }
+.leader-subscription-card > div:nth-child(3) { padding: 8px 16px 16px; }
+.leader-subscription-card > div:nth-child(3) button { line-height: 1.35; overflow-wrap: anywhere; }
+.leader-subscription-info {
+  margin-top: 12px;
+  border-top: 1px solid rgba(255,255,255,.10);
+  color: #aeb8cb;
+  font-size: 11px;
+}
+.leader-subscription-info summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0 0;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+}
+.leader-subscription-info summary::-webkit-details-marker { display: none; }
+.leader-subscription-info summary:focus-visible { outline: 2px solid #f87171; outline-offset: 3px; }
+.leader-subscription-chevron { margin-left: auto; font-size: 9px; transition: transform .2s; }
+.leader-subscription-info[open] .leader-subscription-chevron { transform: rotate(180deg); }
+.leader-subscription-info ul { margin-top: 8px; display: grid; gap: 6px; }
+.leader-subscription-info li { display: flex; gap: 7px; line-height: 1.4; }
+.leader-subscription-info li i { flex: none; margin-top: 2px; }
+.leader-subscription-info li .fa-ban { color: #f87171; }
+.leader-subscription-info li .fa-check { color: #4ade80; }
+@media (max-width: 767px) {
+  #page-content .grid.leader-package-grid { grid-template-columns: repeat(1, minmax(0, 1fr)); }
+}
+@media (min-width: 1500px) {
+  #page-content .grid.leader-package-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+
 /* Loader petit */
 .loader-sm {
   width: 18px; height: 18px;
@@ -676,4 +731,35 @@ a.bg-rouge-500,
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
   display: inline-block;
+}
+
+/* Guide EZRA : styles éditoriaux utilisables même sans Tailwind CDN. */
+.ezra-guide-content > section {
+  border: 1px solid #12185A;
+  border-radius: 1rem;
+  background: #040B24;
+  padding: 1.5rem;
+}
+.ezra-guide-content h2 {
+  color: #fff;
+  font-size: 1.125rem;
+  font-weight: 700;
+  margin-bottom: .75rem;
+}
+.ezra-guide-content h3 {
+  color: #86efac;
+  font-weight: 600;
+  margin: 1rem 0 .5rem;
+}
+.ezra-guide-content p { margin-bottom: .75rem; }
+.ezra-guide-content ol, .ezra-guide-content ul {
+  padding-left: 1.5rem;
+  margin-bottom: .75rem;
+}
+.ezra-guide-content ol { list-style: decimal; }
+.ezra-guide-content ul { list-style: disc; }
+.ezra-guide-content li { margin-bottom: .375rem; }
+.ezra-guide-content li::marker { color: #86efac; }
+@media (max-width: 480px) {
+  .ezra-guide-content > section { padding: 1.125rem; }
 }

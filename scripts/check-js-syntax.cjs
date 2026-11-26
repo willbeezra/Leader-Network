@@ -19,7 +19,10 @@ const path = require('path')
 
 const FILES_TO_CHECK = [
   'public/static/member-app.js',
+  'public/static/member-tutorials.js',
   'public/static/admin-app.js',
+  'public/static/admin-package-grants.js',
+  'public/static/admin-mass-email.js',
 ]
 
 let hasError = false
@@ -83,7 +86,7 @@ for (const relPath of FILES_TO_CHECK) {
   }
 
   // ── Test 3 : vérifier que doLogin() est présent dans member-app.js ──
-  if (relPath.includes('member-app.js')) {
+  if (relPath.endsWith('/member-app.js')) {
     if (!code.includes('function doLogin(')) {
       console.error(`\n❌ ERREUR CRITIQUE : doLogin() absent de ${relPath}`)
       console.error(`   Le bouton de connexion ne fonctionnera pas !`)

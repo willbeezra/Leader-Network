@@ -1,0 +1,17 @@
+export function passwordRecoveryPage(mode: 'request' | 'reset'): string {
+  const reset=mode==='reset'
+  return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer"><title>${reset?'Nouveau mot de passe':'Mot de passe oublié'} — LEADER</title>
+  <style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#020626;color:#f4f5fa;font:16px/1.55 system-ui,sans-serif;padding:32px 20px}main{width:100%;max-width:460px}.brand{font-size:28px;font-weight:800;letter-spacing:2px;text-align:center;margin-bottom:36px}.accent{width:36px;height:4px;background:#ce3728;margin:12px auto;border-radius:4px}.card{background:#0b1128;border:1px solid #242b49;border-radius:20px;padding:32px}h1{font-size:25px;line-height:1.25;margin:0 0 12px}.intro,.hint{color:#a9b2c9}.intro{margin:0 0 28px}.hint{font-size:13px;margin:8px 0 20px}label{display:block;font-size:14px;margin:18px 0 8px}input{width:100%;font:inherit;color:white;background:#151c34;border:1px solid #3b4561;border-radius:10px;padding:13px}input:focus{outline:2px solid #ed6856;outline-offset:2px}button{font:inherit;cursor:pointer;width:100%;border:0;border-radius:10px;padding:14px;background:#ce3728;color:white;font-weight:700;margin-top:24px}button:hover{background:#e34232}button:disabled{opacity:.65;cursor:wait}.message{padding:14px;border-radius:10px;background:#18372d;color:#c7f6df;margin-top:20px}.message.error{background:#40212b;color:#ffd8dc}a{color:#ff998a;text-underline-offset:4px}.back{text-align:center;margin-top:24px;font-size:14px}[hidden]{display:none!important}@media(max-width:400px){.card{padding:24px}h1{font-size:23px}}</style>
+  <script src="/static/password-recovery.js?v=20261113" defer></script></head>
+  <body data-mode="${mode}"><main><div class="brand">LEADER<div class="accent"></div></div><section class="card">
+  <h1>${reset?'Choisissez votre nouveau mot de passe':'Mot de passe oublié ?'}</h1>
+  <p class="intro">${reset?'Choisissez une phrase de passe personnelle, facile à retenir pour vous.':'Indiquez l’adresse email de votre compte. Vous recevrez un lien pour choisir un nouveau mot de passe.'}</p>
+  <form id="recovery-form">
+  ${reset?`<label for="new-password">Nouveau mot de passe</label><input id="new-password" type="password" autocomplete="new-password" minlength="15" maxlength="128" required aria-describedby="password-hint"><p id="password-hint" class="hint">15 à 128 caractères. Les espaces sont autorisés.</p><label for="confirm-password">Confirmez le nouveau mot de passe</label><input id="confirm-password" type="password" autocomplete="new-password" minlength="15" maxlength="128" required>`:
+  '<label for="recovery-email">Adresse email du compte</label><input id="recovery-email" type="email" autocomplete="email" maxlength="254" placeholder="vous@exemple.com" required><p class="hint">Le lien est personnel et valable 30 minutes.</p>'}
+  <button id="submit-recovery" type="submit">${reset?'Enregistrer mon mot de passe':'Recevoir le lien'}</button></form>
+  <div id="recovery-message" class="message" role="status" aria-live="polite" tabindex="-1" hidden></div>
+  <p id="new-link" hidden><a href="/forgot-password">Demander un nouveau lien</a></p>
+  </section><p class="back"><a href="/login">Retour à la connexion</a></p></main></body></html>`
+}

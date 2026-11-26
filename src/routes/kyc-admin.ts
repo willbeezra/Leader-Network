@@ -422,7 +422,7 @@ kycAdmin.post('/application/:id/approve', requirePermission('kyc.approve'), asyn
         niveau_nom:       levelRow?.name || `Niveau ${app.level_requested}`,
         date_approbation: new Date().toLocaleDateString('fr-FR'),
         date_expiration:  expiresAt,
-        dashboard_url:    'https://willbeleader.pages.dev',
+        dashboard_url:    'https://willbeleader.com',
       }
     }).catch(() => {})
   }
@@ -491,7 +491,7 @@ kycAdmin.post('/application/:id/reject', requirePermission('kyc.approve'), async
         prenom:        memberForReject.first_name || '',
         niveau:        String(app.level_requested),
         raison_rejet:  rejection_custom_msg || rejection_reason_code || 'Motif non précisé',
-        dashboard_url: 'https://willbeleader.pages.dev',
+        dashboard_url: 'https://willbeleader.com',
       }
     }).catch(() => {})
   }
@@ -690,9 +690,9 @@ kycAdmin.post('/level-doc', requirePermission('kyc.config'), async (c) => {
   if (!level_id || !doc_type_id) return c.json({ error: 'level_id et doc_type_id requis' }, 400)
 
   await db.prepare(
-    `INSERT OR REPLACE INTO kyc_level_docs (level_id, doc_type_id, required, doc_group, sort_order)
-     VALUES (?, ?, ?, ?, ?)`
-  ).bind(level_id, doc_type_id, required!==undefined?required:1, doc_group||null, sort_order||99).run()
+    `INSERT OR REPLACE INTO kyc_level_docs (level_id, doc_type_id, required, doc_group, sort_order, visible)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).bind(level_id, doc_type_id, required!==undefined?required:1, doc_group||null, sort_order||99, 1).run()
 
   return c.json({ success: true })
 })
@@ -713,19 +713,21 @@ kycAdmin.delete('/level-doc', requirePermission('kyc.config'), async (c) => {
 // PATCH /admin/kyc/level-doc — Modifier (required/group) d'un doc dans un niveau
 kycAdmin.patch('/level-doc', requirePermission('kyc.config'), async (c) => {
   const db = c.env.DB
-  const { level_id, doc_type_id, required, doc_group, sort_order } = await c.req.json()
+  const { level_id, doc_type_id, required, doc_group, sort_order, visible } = await c.req.json()
   if (!level_id || !doc_type_id) return c.json({ error: 'level_id et doc_type_id requis' }, 400)
 
   await db.prepare(
     `UPDATE kyc_level_docs SET
        required=COALESCE(?,required),
        doc_group=COALESCE(?,doc_group),
-       sort_order=COALESCE(?,sort_order)
+       sort_order=COALESCE(?,sort_order),
+       visible=COALESCE(?,visible)
      WHERE level_id=? AND doc_type_id=?`
   ).bind(
     required!==undefined?required:null,
     doc_group!==undefined?doc_group:null,
     sort_order!==undefined?sort_order:null,
+    visible!==undefined?visible:null,
     level_id, doc_type_id
   ).run()
 
@@ -981,7 +983,7 @@ kycAdmin.get('/member/:id/download-all', requirePermission('kyc.view'), async (c
 kycAdmin.patch('/level/:id/docs', requirePermission('kyc.config'), async (c) => {
   const db = c.env.DB
   const levelId = parseInt(c.req.param('id'))
-  const { docs } = await c.req.json() as { docs: Array<{doc_type_id: string, enabled: boolean, required?: boolean, doc_group?: string, sort_order?: number}> }
+  const { docs } = await c.req.json() as { docs: Array<{doc_type_id: string, enabled: boolean, required?: boolean, doc_group?: string, sort_order?: number, visible?: boolean}> }
 
   if (!Array.isArray(docs)) return c.json({ error: 'docs doit être un tableau' }, 400)
 
@@ -993,17 +995,19 @@ kycAdmin.patch('/level/:id/docs', requirePermission('kyc.config'), async (c) => 
       ).bind(levelId, d.doc_type_id).run()
     } else {
       await db.prepare(`
-        INSERT INTO kyc_level_docs (level_id, doc_type_id, required, doc_group, sort_order)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO kyc_level_docs (level_id, doc_type_id, required, doc_group, sort_order, visible)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(level_id, doc_type_id) DO UPDATE SET
           required=excluded.required,
           doc_group=excluded.doc_group,
-          sort_order=excluded.sort_order
+          sort_order=excluded.sort_order,
+          visible=excluded.visible
       `).bind(
         levelId, d.doc_type_id,
         d.required !== false ? 1 : 0,
         d.doc_group || null,
-        d.sort_order || 99
+        d.sort_order || 99,
+        d.visible !== false ? 1 : 0
       ).run()
     }
   }

@@ -1,3 +1,4 @@
+import { passwordRecoveryPage } from './views/password-recovery.js'
 // ============================================================
 // LEADER — Application principale
 // ============================================================
@@ -13,20 +14,85 @@ import rolesRouter from './routes/admin-roles.js'
 import kycRouter from './routes/kyc.js'
 import kycAdminRouter from './routes/kyc-admin.js'
 import { paymentRouter, paymentAdminRouter } from './routes/payment.js'
-import { pspRouter, pspAdminRouter } from './routes/psp.js'
-import { emailAdmin } from './routes/email-admin.js'
+import { pspRouter, pspAdminRouter, confirmPSPPayment } from './routes/psp.js'
+import { emailAdmin, emailPublic } from './routes/email-admin.js'
 import brokerRouter, { brokerAdmin as brokerAdminRouter } from './routes/broker.js'
 import { landingPublic, landingAdmin, buildLandingPage } from './routes/landing.js'
 import { i18nPublic, i18nAdmin } from './routes/i18n-admin.js'
 import { campus } from './routes/campus.js'
+import { leadxRouter } from './routes/leadx.js'
+import { starsRouter } from './routes/stars.js'
+import { handleLuxiaSync } from './routes/luxia-sync.js'
+import { dreamilesAuthority } from './routes/dreamiles-authority.js'
+import { finstrategiaSSO } from './routes/finstrategia-sso.js'
+import { readDreamilesControl, DreamilesError } from './lib/dreamiles.js'
+import { processDueWbcDreamiles } from './lib/dreamiles-acquisition.js'
 import type { Bindings } from './types/index.js'
-import { processDailyPayments, getMauritiusDateStr, processBVQueue, processRankQueue, activateAndReward, createNotification, orchestrateur, processSubscriptionCBRetries, sendSubscriptionReminderEmails } from './lib/mlm.js'
+import { processDailyPayments, getMauritiusDateStr, processBVQueue, processRankQueue, activateAndReward, createNotification, orchestrateur, processMonthlySubscriptions, processSubscriptionCBRetries, sendSubscriptionReminderEmails, processLuxiaOutbox } from './lib/mlm.js'
 import { sendEmail } from './lib/mailer.js'
 
 const app = new Hono<{ Bindings: Bindings }>()
 
-// CORS
-app.use('/api/*', cors({ origin: '*', allowMethods: ['GET','POST','PUT','DELETE','OPTIONS'] }))
+app.onError((error, c) => {
+  if (error instanceof DreamilesError) return c.json({ success: false, code: error.code, error: error.message }, error.status)
+  console.error('[HTTP] Request failed')
+  return c.json({ error: 'Erreur interne' }, 500)
+})
+
+// ── Security Headers — appliqués sur toutes les réponses ──────────────
+// Protège contre XSS, clickjacking, MIME sniffing, downgrade HTTP, fuites Referer.
+// Hono ne pose pas ces headers par défaut → ajout manuel requis.
+app.use('*', async (c, next) => {
+  await next()
+  // HSTS : force HTTPS pendant 1 an, inclut les sous-domaines
+  c.res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+  // X-Frame-Options retiré : nos membres ouvrent des iframes tierces (LeadX, STARS)
+  // La protection clickjacking est assurée par frame-ancestors dans la CSP ci-dessous
+  // Bloque le MIME-sniffing (le navigateur respecte le Content-Type déclaré)
+  c.res.headers.set('X-Content-Type-Options', 'nosniff')
+  if (['/forgot-password','/reset-password','/api/auth/forgot-password','/api/auth/reset-password'].includes(c.req.path)) {
+    c.res.headers.set('Referrer-Policy','no-referrer')
+    c.res.headers.set('Cache-Control','no-store')
+    c.res.headers.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+    return
+  }
+  // Ne transmet pas l'URL complète en tant que Referer sur les liens externes
+  c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+  // Limite les APIs accessibles (désactive caméra, micro, géoloc par défaut)
+  c.res.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), storage-access=(self "https://finstrategia.com")')
+  // CSP : sources autorisées explicitement
+  // - self : même domaine
+  // - cdn.tailwindcss.com, jsdelivr.net, cdnjs.cloudflare.com : CDN frontend
+  // - fonts.googleapis.com, fonts.gstatic.com : Google Fonts
+  // - unsafe-inline pour styles/scripts inline existants (Hono JSX + Tailwind CDN)
+  // - connect-src self : API calls uniquement vers willbeleader.com
+  // Empêcher le cache CDN Cloudflare de servir d'anciennes réponses
+  c.res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+  c.res.headers.set('Pragma', 'no-cache')
+
+  c.res.headers.set(
+    'Content-Security-Policy',
+    [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://js.stripe.com",
+      "style-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://fonts.googleapis.com https://cdnjs.cloudflare.com",
+      "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com data:",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self'",
+      "frame-src https:",
+      "frame-ancestors 'self' https://willbeleader.com https://*.willbeleader.com https://*.pages.dev",
+      "base-uri 'self'",
+      "form-action 'self'",
+    ].join('; ')
+  )
+})
+
+// CORS — les routes SSO serveur-à-serveur ne sont jamais exposées au navigateur.
+// Leur authentification repose sur une assertion ES256, pas sur CORS.
+app.use('/api/*', async (c, next) => {
+  if (c.req.path.startsWith('/api/integrations/finstrategia/')) return next()
+  return cors({ origin: '*', allowMethods: ['GET','POST','PUT','DELETE','OPTIONS'] })(c, next)
+})
 
 // ── Rate limiting global — 300 req/minute par IP ─────────────────
 // Augmenté à 300 : le dashboard + ses widgets font ~15 appels au chargement,
@@ -35,6 +101,8 @@ app.use('/api/*', cors({ origin: '*', allowMethods: ['GET','POST','PUT','DELETE'
 // → La requête n'attend plus l'écriture KV avant de continuer
 // → Seul le kv.get (lecture) bloque, pour vérifier la limite
 app.use('/api/*', async (c, next) => {
+  // Les webhooks signés des fournisseurs ne doivent pas être bloqués par le quota IP partagé.
+  if (c.req.path === '/api/email/webhooks/resend') return next()
   try {
     const kv = (c.env as any)?.FILES_KV as KVNamespace | undefined
     if (kv) {
@@ -87,6 +155,25 @@ let _orchCache: {
 app.use('/api/*', async (c, next) => {
   await next()
 
+  // Ces routes de contrôle Stripe/cron ne doivent jamais déclencher en douce
+  // l'orchestrateur ou des paiements journaliers pendant une vérification.
+  if (c.req.path.startsWith('/api/dreamiles/') ||
+      c.req.path === '/api/admin/dreamiles/cutover-preview' ||
+      c.req.path.startsWith('/api/admin/dreamiles/acquisition') ||
+      c.req.path === '/api/sync/dreamiles' ||
+      c.req.path === '/api/members/sync-dreamiles' ||
+      c.req.path.startsWith('/api/email/unsubscribe/') ||
+      c.req.path === '/api/email/webhooks/resend' ||
+      c.req.path === '/api/cron/verify' ||
+      c.req.path === '/api/cron/ranks-queue' ||
+      c.req.path === '/api/cron/bv-commissions-daily' ||
+      c.req.path === '/api/cron/subscriptions-daily' ||
+      c.req.path === '/api/cron/luxia-sync' ||
+      c.req.path === '/api/members/stripe/webhook' ||
+      c.req.path.startsWith('/api/integrations/finstrategia/') ||
+      c.req.path === '/api/webhooks/stripe' ||
+      c.req.path === '/api/psp/webhook/stripe') return
+
   // ── Déclenchement probabiliste : seulement ~5% des requêtes vérifient ──
   // Les 95% restantes sont ignorées → zéro overhead sur la majorité du trafic
   // La granularité est suffisante : avec 100 req/s, l'orchestrateur est
@@ -95,7 +182,13 @@ app.use('/api/*', async (c, next) => {
 
   // Exclure les routes auth (login/register) du déclenchement automatique
   const path = c.req.path
-  if (path.includes('/auth/login') || path.includes('/auth/register')) return
+  if (path.startsWith('/api/auth/') || path.endsWith('/password-recovery') || path.endsWith('/me/password') || /^\/api\/admin\/members\/[^/]+\/password$/.test(path)) return
+
+  // No extra read for the 95% skipped requests. Never start financial work
+  // opportunistically while the coordinated maintenance barrier is active.
+  try {
+    if ((await readDreamilesControl(c.env.DB)).phase !== 'legacy') return
+  } catch { return }
 
   try {
     const db = (c.env as any)?.DB
@@ -168,6 +261,8 @@ app.use('/api/*', async (c, next) => {
         try {
           await processBVQueue(db)
           await processRankQueue(db)
+          // Only new entries in the persistent Luxia outbox; never scan history.
+          await processLuxiaOutbox(c.env, 5)
         } catch (err) {
           console.error('[AUTO-ORCH] Erreur orchestrateur automatique:', err)
         }
@@ -187,8 +282,32 @@ app.use('/api/*', async (c, next) => {
 // Static files
 app.use('/static/*', serveStatic({ root: './' }))
 
+// Blocage transversal des JWT appartenant à des comptes supprimés fonctionnellement.
+// Les routeurs membres vérifient ensuite leurs permissions habituelles, mais ce garde-fou
+// invalide immédiatement les anciens JWT encore valides après l'annulation du compte.
+app.use('/api/*', async (c, next) => {
+  const token = c.req.header('Authorization')?.replace(/^Bearer\s+/i, '') || ''
+  if (token) {
+    const payload = await verifyJWT(token, c.env.JWT_SECRET).catch(() => null)
+    if (payload?.role === 'member') {
+      const member = await c.env.DB.prepare(
+        `SELECT account_status,auth_version FROM members WHERE id = ?`
+      ).bind(payload.sub).first() as any
+      if (!member || member.account_status === 'cancelled' || Number(member.auth_version || 0) !== Number(payload.auth_version || 0)) {
+        return c.json({ error: 'Votre session a expiré. Reconnectez-vous.', code:'SESSION_REVOKED' }, 401)
+      }
+    }
+  }
+  return next()
+})
+
 // Routes API
+app.route('/api/dreamiles', dreamilesAuthority)
+app.route('/api/integrations/finstrategia', finstrategiaSSO)
 app.route('/api/auth', auth)
+// Endpoint réellement configuré sur le compte Stripe live. Il doit précéder
+// le routeur membre, qui exige sinon un JWT membre sur le webhook Stripe.
+app.post('/api/members/stripe/webhook', (c) => handleStripeWebhook(c))
 app.route('/api/members', members)
 // IMPORTANT : rolesRouter doit être monté AVANT admin.
 // admin.use('/*') intercepterait sinon /roles et /admin-users avant que
@@ -208,6 +327,7 @@ app.route('/api/admin/payment', paymentAdminRouter)
 app.route('/api/psp', pspRouter)
 app.route('/api/admin/psp', pspAdminRouter)
 app.route('/api/admin/emails', emailAdmin)
+app.route('/api/email', emailPublic)
 app.route('/api/broker', brokerRouter)
 app.route('/api/admin/broker', brokerAdminRouter)
 
@@ -235,6 +355,10 @@ app.use('/api/campus/*', async (c, next) => {
 })
 app.route('/api/campus', campus)
 
+// ── LeadX Integration (marketplace bidirectionnel) ─────────────
+app.route('/api', leadxRouter)
+app.route('/api', starsRouter)
+
 // ── Landing page routes ────────────────────────────────────────
 app.route('/', landingPublic)
 app.route('/api/admin', landingAdmin)
@@ -246,25 +370,174 @@ app.route('/api/admin/i18n', i18nAdmin)
 // via waitUntil — évite le timeout de 30s de cron-job.org
 app.post('/api/cron/orchestrateur', async (c) => {
   const secret = (c.env as any).CRON_SECRET as string | undefined
-  if (secret) {
-    const authHeader = c.req.header('Authorization') || ''
-    const tokenParam = c.req.query('token') || ''
-    const provided = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : tokenParam
-    if (provided !== secret) {
-      return c.json({ error: 'Unauthorized' }, 401)
-    }
-  }
-  // Répondre immédiatement pour éviter le timeout cron-job.org (30s)
-  // L'orchestrateur tourne en arrière-plan via waitUntil
+  // Fail closed : l'absence du secret ne doit JAMAIS rendre le cron public.
+  if (!secret) return c.json({ error: 'Cron non configuré' }, 503)
+  const authHeader = c.req.header('Authorization') || ''
+  if (authHeader !== `Bearer ${secret}`) return c.json({ error: 'Unauthorized' }, 401)
+  // Les tokens dans l'URL sont refusés (historique navigateur/proxy/logs).
+  // Ne jamais lancer l'orchestrateur sans waitUntil : un 200 masquerait un traitement interrompu.
   const execCtx = (c as any).executionCtx
+  if (!execCtx?.waitUntil) return c.json({ error: 'Exécution en arrière-plan indisponible' }, 503)
+  // Répondre immédiatement pour éviter le timeout cron-job.org (30s)
   const db = c.env.DB
-  const task = orchestrateur(db).catch((err: any) => {
+  const task = orchestrateur(db, c.env).catch((err: any) => {
     console.error('[CRON] Erreur orchestrateur (background):', err)
   })
-  if (execCtx?.waitUntil) {
-    execCtx.waitUntil(task)
-  }
+  execCtx.waitUntil(task)
   return c.json({ ok: true, message: 'Orchestrateur démarré en arrière-plan', ts: new Date().toISOString() })
+})
+
+// Cron dédié BV/rangs et versements de commissions déjà établies.
+// Ne JAMAIS appeler orchestrateur() ici : il traite aussi les abonnements et Stripe.
+// Cette route n'effectue ni reset BV ni clôture mensuelle ; ceux-ci demandent
+// une réconciliation préalable des compteurs et de la période historique.
+app.post('/api/cron/bv-commissions-daily', async (c) => {
+  const secret = (c.env as any).CRON_SECRET as string | undefined
+  if (!secret) return c.json({ error: 'Cron non configuré' }, 503)
+  if (c.req.header('Authorization') !== `Bearer ${secret}`) return c.json({ error: 'Unauthorized' }, 401)
+  const execCtx = (c as any).executionCtx
+  if (!execCtx?.waitUntil) return c.json({ error: 'Exécution en arrière-plan indisponible' }, 503)
+
+  const db = c.env.DB
+  const task = (async () => {
+    try {
+      const bv = await processBVQueue(db)
+      const ranks = await processRankQueue(db)
+      const dailyPaid = await processDailyPayments(db)
+      await db.prepare(`INSERT INTO system_config (key,value,updated_at)
+        VALUES ('bv_commissions_daily_last_success',datetime('now'),datetime('now'))
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run()
+      console.log('[CRON BV] Fin', JSON.stringify({ bv, ranks, dailyPaid }))
+    } catch (err: any) {
+      console.error('[CRON BV] Échec, aucune réussite enregistrée:', err?.message || err)
+    }
+  })()
+  execCtx.waitUntil(task)
+  return c.json({ ok: true, message: 'Traitement BV/commissions quotidiennes démarré', ts: new Date().toISOString() })
+})
+
+// Traitement des seuls rangs : aucun BV, abonnement, paiement quotidien ni Luxia.
+// Le 200 confirme seulement l'acceptation ; la réussite réelle est écrite APRÈS le traitement.
+// Ne pas confondre ces clés avec last_orchestrator_run, écrit AVANT son traitement.
+app.post('/api/cron/ranks-queue', async (c) => {
+  const secret = (c.env as any).CRON_SECRET as string | undefined
+  const rankSecret = (c.env as any).RANK_CRON_SECRET as string | undefined
+  if (!secret && !rankSecret) return c.json({ error: 'Cron non configuré' }, 503)
+  const bearer = c.req.header('Authorization')
+  if ((!secret || bearer !== `Bearer ${secret}`) &&
+      (!rankSecret || bearer !== `Bearer ${rankSecret}`)) return c.json({ error: 'Unauthorized' }, 401)
+  const execCtx = (c as any).executionCtx
+  if (!execCtx?.waitUntil) return c.json({ error: 'Exécution en arrière-plan indisponible' }, 503)
+
+  const db = c.env.DB
+  const record = (key: string, value: string) => db.prepare(
+    `INSERT INTO system_config (key,value,updated_at) VALUES (?,?,datetime('now'))
+     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`
+  ).bind(key,value).run()
+  try {
+    await record('rank_queue_cron_last_started',new Date().toISOString())
+  } catch (err) {
+    console.error('[CRON RANGS] Impossible de tracer le démarrage:',err)
+    return c.json({ error: 'Suivi du cron indisponible' },503)
+  }
+  execCtx.waitUntil((async () => {
+    try {
+      const result = await processRankQueue(db)
+      await record('rank_queue_cron_last_result',JSON.stringify(result))
+      if (result.failed) {
+        await record('rank_queue_cron_last_failure',`${result.failed} membre(s) en erreur lors du passage`)
+        console.error('[CRON RANGS] Échecs individuels:',result.failed)
+      } else {
+        await record('rank_queue_cron_last_success',new Date().toISOString())
+      }
+    } catch (err: any) {
+      console.error('[CRON RANGS] Échec:',err?.message || err)
+      try {
+        await record('rank_queue_cron_last_failure',String(err?.message || err).slice(0,300))
+      } catch (trackingError) {
+        console.error('[CRON RANGS] Impossible de tracer l’échec:',trackingError)
+      }
+    }
+  })())
+  return c.json({ ok: true, message: 'Traitement de la file de rang démarré ; vérifier la fin dans le statut', ts: new Date().toISOString() })
+})
+
+// Lecture seule, protégée par le même Bearer. Ne démarre aucun traitement.
+app.get('/api/cron/ranks-queue', async (c) => {
+  const secret = (c.env as any).CRON_SECRET as string | undefined
+  const rankSecret = (c.env as any).RANK_CRON_SECRET as string | undefined
+  if (!secret && !rankSecret) return c.json({ error: 'Cron non configuré' },503)
+  const bearer = c.req.header('Authorization')
+  if ((!secret || bearer !== `Bearer ${secret}`) &&
+      (!rankSecret || bearer !== `Bearer ${rankSecret}`)) return c.json({ error: 'Unauthorized' },401)
+  const [queue,history] = await Promise.all([
+    c.env.DB.prepare(`SELECT
+      SUM(CASE WHEN status='pending' AND attempts<5 THEN 1 ELSE 0 END) AS pending_eligible,
+      SUM(CASE WHEN status='processing' AND attempts<5 AND COALESCE(processed_at,created_at)<datetime('now','-10 minutes') THEN 1 ELSE 0 END) AS stale_eligible,
+      SUM(CASE WHEN status!='completed' AND attempts>=5 THEN 1 ELSE 0 END) AS exhausted,
+      SUM(CASE WHEN status!='completed' AND NULLIF(last_error,'') IS NOT NULL THEN 1 ELSE 0 END) AS with_error,
+      MIN(CASE WHEN status='pending' AND attempts<5 THEN created_at END) AS oldest_pending_at,
+      MIN(CASE WHEN status='processing' AND attempts<5 AND COALESCE(processed_at,created_at)<datetime('now','-10 minutes') THEN created_at END) AS oldest_stale_at
+      FROM rank_queue`).first(),
+    c.env.DB.prepare(`SELECT key,value FROM system_config WHERE key IN
+      ('rank_queue_cron_last_started','rank_queue_cron_last_success',
+       'rank_queue_cron_last_failure','rank_queue_cron_last_result')`).all(),
+  ])
+  return c.json({ queue, cron: Object.fromEntries((history.results || []).map((row: any) => [row.key,row.value])), observed_at: new Date().toISOString() })
+})
+
+// Cron des abonnements J+30 uniquement : n'appelle ni le calcul des commissions
+// ni le reset BV. À J+30, la facturation essaie wallet, carte consentie,
+// puis suivi manuel Trio, dans l'ordre défini par la configuration D1.
+app.post('/api/cron/subscriptions-daily', async (c) => {
+  const secret = (c.env as any).CRON_SECRET as string | undefined
+  if (!secret) return c.json({ error: 'Cron non configuré' }, 503)
+  if (c.req.header('Authorization') !== `Bearer ${secret}`) return c.json({ error: 'Unauthorized' }, 401)
+  const execCtx = (c as any).executionCtx
+  if (!execCtx?.waitUntil) return c.json({ error: 'Exécution en arrière-plan indisponible' }, 503)
+
+  const db = c.env.DB
+  const task = (async () => {
+    try {
+      const mode = await db.prepare(`SELECT value FROM system_config WHERE key='subscription_billing_mode'`).first() as any
+      if (mode?.value !== 'rolling') throw new Error('Facturation J+30 suspendue : mode rolling non confirmé')
+      const result = await processMonthlySubscriptions(db, c.env)
+      if (result.errors > 0) throw new Error(`${result.errors} échéance(s) en erreur`)
+      const wbcDreamiles = await processDueWbcDreamiles(db,undefined,100)
+      const retries = await processSubscriptionCBRetries(db, c.env)
+      const reminders = await sendSubscriptionReminderEmails(db)
+      await db.prepare(`INSERT INTO system_config (key,value,updated_at)
+        VALUES ('subscription_daily_last_success',datetime('now'),datetime('now'))
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run()
+      console.log('[CRON ABONNEMENTS] Fin', JSON.stringify({ result, wbcDreamiles, retries, reminders }))
+    } catch (err: any) {
+      console.error('[CRON ABONNEMENTS] Échec, aucune réussite enregistrée:', err?.message || err)
+    }
+  })()
+  execCtx.waitUntil(task)
+  return c.json({ ok: true, message: 'Abonnements quotidiens démarrés en arrière-plan', ts: new Date().toISOString() })
+})
+
+// Delivery-only cron: protected independently from payment and BV processing.
+app.post('/api/cron/luxia-sync', async (c) => {
+  const secret = (c.env as any).CRON_SECRET as string | undefined
+  if (!secret) return c.json({ error: 'Cron non configuré' }, 503)
+  if (c.req.header('Authorization') !== `Bearer ${secret}`) return c.json({ error: 'Unauthorized' }, 401)
+  const execCtx = (c as any).executionCtx
+  if (!execCtx?.waitUntil) return c.json({ error: 'Exécution en arrière-plan indisponible' }, 503)
+  execCtx.waitUntil(processLuxiaOutbox(c.env, 10).catch((err: any) => {
+    console.error('[LUXIA OUTBOX] Delivery failed:', err?.message || err)
+  }))
+  return c.json({ ok: true, message: 'Livraison Luxia démarrée ; vérifier les statuts admin' })
+})
+
+// Test du Bearer cron sans exécuter l'orchestrateur ni toucher aux paiements.
+// Utiliser ce chemin uniquement pour un Test Run contrôlé sur cron-job.org.
+app.post('/api/cron/verify', (c) => {
+  const secret = (c.env as any).CRON_SECRET as string | undefined
+  if (!secret) return c.json({ error: 'Cron non configuré' }, 503)
+  if (c.req.header('Authorization') !== `Bearer ${secret}`) return c.json({ error: 'Unauthorized' }, 401)
+  return c.json({ ok: true, authentication: 'valid', payments_started: false })
 })
 
 // ── Route admin : forcer les paiements journaliers ─────────
@@ -317,48 +590,70 @@ app.get('/api/cron/status', async (c) => {
 
   const hasCronSecret = !!((c.env as any).CRON_SECRET)
   const now = new Date()
-  const nextFirst = new Date(now.getFullYear(), now.getMonth() + 1, 1)
-  const msUntil = nextFirst.getTime() - now.getTime()
-  const daysUntil = Math.ceil(msUntil / 86_400_000)
-
-  const lastRun = await c.env.DB.prepare(
-    `SELECT value FROM system_config WHERE key = 'cron_last_run'`
+  const nextDue = await c.env.DB.prepare(
+    `SELECT MIN(subscription_next_billing_date) AS due FROM package_orders
+     WHERE status='validated' AND activation_done=1 AND subscription_suspended_at IS NULL
+       AND subscription_next_billing_date IS NOT NULL`
   ).first() as any
+  const daysUntil = nextDue?.due
+    ? Math.ceil((new Date(nextDue.due + 'T00:00:00Z').getTime() - now.getTime()) / 86_400_000)
+    : null
+
+  const [lastRun, lastBillingStatus] = await Promise.all([
+    c.env.DB.prepare(`SELECT value FROM system_config WHERE key='cron_last_run'`).first() as Promise<any>,
+    c.env.DB.prepare(`SELECT value FROM system_config WHERE key='subscription_last_status'`).first() as Promise<any>,
+  ])
 
   return c.json({
     cron_secret_configured: hasCronSecret,
     cron_url: 'POST /api/cron/orchestrateur',
     recommended_schedule: '0 2 * * *',
-    next_subscription_billing: nextFirst.toISOString().substring(0, 10),
+    next_subscription_billing: nextDue?.due || null,
     days_until_billing: daysUntil,
     last_cron_run: lastRun?.value || null,
-    warning: !hasCronSecret ? 'CRON_SECRET non configuré — la route cron est accessible sans authentification !' : null,
+    last_subscription_status: lastBillingStatus?.value || null,
+    warning: !hasCronSecret ? 'CRON_SECRET non configuré — la route cron est désactivée jusqu’à sécurisation.' : null,
   })
 })
 
 // ── Route publique pour servir les fichiers uploadés ──────────
-// Accessible sans auth — utilisée par les liens admin et membres
-// Le fichier est stocké dans KV (FILES_KV) avec fallback D1 (data_b64)
+// Accessible sans auth — utilisée par les liens admin et membres.
+// Ordre de lecture : R2 pour les assets Marketing, puis KV/D1 historiques.
 app.get('/api/files/:id', async (c) => {
   const id = c.req.param('id')
   const row = await c.env.DB.prepare(
     `SELECT * FROM uploaded_files WHERE id = ?`
   ).bind(id).first() as any
   if (!row) return c.json({ error: 'Fichier introuvable' }, 404)
+  const filename = String(row.filename || 'document').replace(/[\r\n"\\]/g, '_').slice(0, 255)
 
-  // 1. Tenter lecture depuis KV (optionnel — absent en gsk-hosted)
-  const buf = c.env.FILES_KV ? await c.env.FILES_KV.get(`file:${id}`, 'arrayBuffer') : null
+  if (row.storage === 'r2' && row.r2_key && c.env.KYC_DOCS) {
+    const object = await c.env.KYC_DOCS.get(row.r2_key)
+    if (object) {
+      return new Response(object.body, {
+        headers: {
+          'Content-Type': row.mime_type || 'application/octet-stream',
+          'Content-Disposition': `inline; filename="${filename}"`,
+          'Cache-Control': 'public, max-age=86400',
+          'ETag': object.httpEtag,
+        }
+      })
+    }
+  }
+
+  const buf = row.storage === 'kv' && c.env.FILES_KV
+    ? await c.env.FILES_KV.get(`file:${id}`, 'arrayBuffer')
+    : null
   if (buf) {
     return new Response(buf, {
       headers: {
         'Content-Type': row.mime_type || 'application/octet-stream',
-        'Content-Disposition': `inline; filename="${row.filename}"`,
+        'Content-Disposition': `inline; filename="${filename}"`,
         'Cache-Control': 'public, max-age=86400'
       }
     })
   }
 
-  // 2. Fallback : ancien stockage base64 en D1
   if (row.data_b64) {
     const binary = atob(row.data_b64)
     const bytes = new Uint8Array(binary.length)
@@ -366,7 +661,7 @@ app.get('/api/files/:id', async (c) => {
     return new Response(bytes.buffer, {
       headers: {
         'Content-Type': row.mime_type || 'application/octet-stream',
-        'Content-Disposition': `inline; filename="${row.filename}"`,
+        'Content-Disposition': `inline; filename="${filename}"`,
         'Cache-Control': 'public, max-age=86400'
       }
     })
@@ -377,6 +672,9 @@ app.get('/api/files/:id', async (c) => {
 
 // Health check
 app.get('/api/health', (c) => c.json({ status: 'ok', app: 'LEADER', version: '1.0.0' }))
+
+// Luxia inbound: shared atomic handler, no client JWT on the server webhook.
+app.post('/api/sync/dreamiles', handleLuxiaSync)
 
 // ── COINPAYMENTS IPN WEBHOOK ──────────────────────────────────────────────────
 // CoinPayments envoie un POST IPN après chaque changement de statut de transaction.
@@ -473,7 +771,7 @@ app.post('/api/webhooks/coinpayments', async (c) => {
                WHERE id=?`
             ).bind(cpRef, cpRef, orderId).run()
 
-            await activateAndReward(db, orderId, 'system-coinpayments-ipn')
+            await activateAndReward(db, orderId, 'system-coinpayments-ipn', c.env)
 
             if (custom2) {
               await createNotification(
@@ -705,40 +1003,68 @@ app.post('/api/webhooks/paypal', async (c) => {
 //   payment_intent.succeeded    → paiement confirmé → activer commande/licence
 //   payment_intent.payment_failed → échec → laisser le membre réessayer
 //   charge.dispute.created       → litige → notifier l'admin
-app.post('/api/webhooks/stripe', async (c) => {
-  const webhookSecret = c.env.STRIPE_WEBHOOK_SECRET ||
-    (await c.env.DB.prepare(`SELECT value FROM payment_gateway_config WHERE gateway='stripe_api' AND key='webhook_secret'`).first() as any)?.value || ''
+app.post('/api/webhooks/stripe', (c) => handleStripeWebhook(c))
+async function handleStripeWebhook(c: any) {
+  // L'URL /api/members/stripe/webhook est celle réellement enregistrée dans
+  // Stripe pour le checkout du BackOffice. Son secret est dans la config DB ;
+  // le secret Pages peut appartenir à un ancien endpoint distinct.
+  const configuredSecret = (await c.env.DB.prepare(
+    `SELECT value FROM payment_gateway_config WHERE gateway='stripe_api' AND key='webhook_secret'`
+  ).first() as any)?.value || ''
+  const webhookSecret = c.req.path === '/api/members/stripe/webhook'
+    ? (configuredSecret || c.env.STRIPE_WEBHOOK_SECRET || '')
+    : (c.env.STRIPE_WEBHOOK_SECRET || configuredSecret || '')
 
   const body      = await c.req.text()
   const signature = c.req.header('stripe-signature') || ''
 
-  // Vérification de signature Stripe (HMAC-SHA256)
-  if (webhookSecret && signature) {
-    try {
-      const sigParts   = Object.fromEntries(signature.split(',').map((p: string) => p.split('=')))
-      const timestamp  = sigParts['t']
-      const v1         = sigParts['v1']
-      const payload    = `${timestamp}.${body}`
-      const key        = await crypto.subtle.importKey(
-        'raw', new TextEncoder().encode(webhookSecret),
-        { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
-      )
-      const sigBuffer  = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload))
-      const computed   = Array.from(new Uint8Array(sigBuffer)).map(b => b.toString(16).padStart(2, '0')).join('')
-      if (computed !== v1) {
-        console.error('Stripe webhook: signature invalide')
-        return c.text('Invalid signature', 400)
-      }
-    } catch (e) {
-      console.error('Stripe webhook: erreur vérification signature', e)
-      return c.text('Signature error', 400)
+  // Aucun événement Stripe n'est exploitable sans secret, signature valide et
+  // horodatage récent. Une signature absente ne doit jamais devenir un bypass.
+  if (!webhookSecret) return c.text('Stripe webhook non configuré', 503)
+  if (!signature) return c.text('Stripe signature manquante', 401)
+  try {
+    const fields = signature.split(',').map((part: string) => part.trim().split('='))
+    const timestamp = fields.find(([key]) => key === 't')?.[1]
+    const signatures = fields.filter(([key]) => key === 'v1').map(([, value]) => value)
+    const time = Number(timestamp)
+    if (!Number.isSafeInteger(time) || Math.abs(Date.now() / 1000 - time) > 300 || signatures.length === 0) {
+      return c.text('Stripe signature expirée ou absente', 401)
     }
+    const key = await crypto.subtle.importKey(
+      'raw', new TextEncoder().encode(webhookSecret),
+      { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+    )
+    const sigBuffer = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${timestamp}.${body}`))
+    const computed = new Uint8Array(sigBuffer)
+    // Comparaison sans arrêt anticipé ; Stripe peut transmettre plusieurs v1.
+    const valid = signatures.some(value => {
+      if (!/^[0-9a-f]{64}$/i.test(value)) return false
+      const supplied = Uint8Array.from(value.match(/.{2}/g)!, byte => parseInt(byte, 16))
+      let diff = 0
+      for (let i = 0; i < computed.length; i++) diff |= computed[i] ^ supplied[i]
+      return diff === 0
+    })
+    if (!valid) return c.text('Stripe signature invalide', 401)
+  } catch (e) {
+    console.error('Stripe webhook: erreur vérification signature', e)
+    return c.text('Stripe signature invalide', 401)
   }
 
   let event: any
   try { event = JSON.parse(body) } catch { return c.text('Bad JSON', 400) }
 
   const db = c.env.DB
+
+  // Stripe live envoie ici checkout.session.completed : retrouver uniquement
+  // la session payée déjà liée en base à une commande.
+  if (event.type === 'checkout.session.completed') {
+    const session = event.data?.object
+    if (session?.payment_status === 'paid' && session.id &&
+        Number.isInteger(session.amount_total) && session.amount_total > 0) {
+      await confirmPSPPayment(db, session.id, session.amount_total / 100, 'stripe',
+        { stripeSession: session, env: c.env }, c.env)
+    }
+  }
 
   // ── payment_intent.succeeded → activer la commande/licence ────────────────
   if (event.type === 'payment_intent.succeeded') {
@@ -755,6 +1081,24 @@ app.post('/api/webhooks/stripe', async (c) => {
         `SELECT * FROM package_orders WHERE id = ? AND member_id = ?`
       ).bind(orderId, memberId).first() as any
       if (ord && !ord.activation_done) {
+        // Les offres EUR sont payables uniquement par Checkout Session vérifiée
+        // dans confirmPSPPayment, jamais par ce PaymentIntent direct.
+        if (String(ord.package_id).startsWith('pkg-wbc-')) return c.text('Unsupported payment route', 409)
+        // Pour la nouvelle gamme, le webhook ne doit pas contourner les contrôles
+        // de montant, devise et PaymentIntent de la confirmation directe.
+        if (/^pkg-leader-.*-v2$/.test(ord.package_id)) {
+          const lic = ord.linked_license_id ? await db.prepare(
+            `SELECT price_usd FROM finstrategia_licenses WHERE id=? AND member_id=?`
+          ).bind(ord.linked_license_id, memberId).first() as any : null
+          const expected = Math.round((Number(ord.amount_usd) + Number(ord.admin_fee_amount || 0) +
+            Number(lic?.price_usd || 0)) * 100)
+          if ((ord.linked_license_id && !lic) || !Number.isFinite(expected) ||
+              Number(pi.amount_received) !== expected || pi.currency !== 'usd' ||
+              ord.paypal_order_id !== stripeRef) {
+            console.error('[Stripe webhook] Montant ou référence non conforme pour la nouvelle gamme', orderId)
+            return c.text('Payment requires reconciliation', 409)
+          }
+        }
         await db.prepare(
           `UPDATE package_orders
            SET status='validated', payment_method='stripe', paypal_order_id=?,
@@ -762,7 +1106,7 @@ app.post('/api/webhooks/stripe', async (c) => {
            WHERE id=?`
         ).bind(stripeRef, stripeRef, orderId).run()
         try {
-          await activateAndReward(db, orderId, 'system-stripe-webhook')
+          await activateAndReward(db, orderId, 'system-stripe-webhook', c.env)
         } catch (e) { console.error('Stripe webhook activateAndReward error:', e) }
       }
     }
@@ -801,7 +1145,7 @@ app.post('/api/webhooks/stripe', async (c) => {
   }
 
   return c.text('OK', 200)
-})
+}
 
 // ── ROUTE PUBLIQUE CARTE DE MEMBRE — /v/:token ────────────────────────────────
 // Page anti-fraude : vérification statut de la carte en temps réel
@@ -1033,7 +1377,28 @@ app.get('/campus/acheter/:courseId', async (c) => {
 // Toutes les routes → SPA
 app.get('*', async (c) => {
   const path = new URL(c.req.url).pathname
+  if(path==='/forgot-password' || path==='/reset-password') {
+    c.header('Cache-Control','no-store')
+    c.header('Referrer-Policy','no-referrer')
+    c.header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+    return c.html(passwordRecoveryPage(path==='/forgot-password'?'request':'reset'))
+  }
   const branding = await loadBrandingPublic(c.env.DB)
+
+  // Compatibilité SSO : FINSTRATEGIA peut encore revenir temporairement sur la racine.
+  // Ne jamais afficher la landing avec un state ou un retour final SSO.
+  if (path === '/') {
+    const query = new URL(c.req.url).searchParams
+    if (query.get('finstrategia_sso_complete') === '1') {
+      return c.redirect('/api/integrations/finstrategia/sso/complete', 302)
+    }
+    const state = query.get('finstrategia_sso_state')
+    if (state) {
+      const authorize = new URL('/api/integrations/finstrategia/sso/authorize', c.req.url)
+      authorize.searchParams.set('finstrategia_sso_state', state)
+      return c.redirect(authorize.pathname + authorize.search, 302)
+    }
+  }
 
   // ── Landing page → route racine ──────────────────────────────
   // Affichée uniquement sur /  (pas /login, /register, /admin, etc.)
@@ -1053,13 +1418,100 @@ app.get('*', async (c) => {
   }
 
   if (path.startsWith('/admin')) {
-    return c.html(adminHTML(branding))
+    return new Response(adminHTML(branding), {
+      headers: {
+        'Content-Type': 'text/html; charset=UTF-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        'Pragma': 'no-cache',
+        'Expires': '0',
+        'Surrogate-Control': 'no-store',
+        'Vary': '*',
+      }
+    })
   }
   // Route dédiée impersonation — charge UNIQUEMENT le backoffice membre
   // sans l'app admin, pour éviter que le token admin en localStorage prenne le dessus
   if (path === '/member-view') {
     return c.html(memberOnlyHTML())
   }
+  // ── /payment-success → page de confirmation paiement PayPal ──
+  if (path === '/payment-success') {
+    const networkName = branding.networkName || 'LEADER'
+    return c.html(`<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Paiement confirmé — ${networkName}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+  <style>
+    body { background: #0f1117; color: #fff; font-family: system-ui, sans-serif; }
+    @keyframes pop { 0%{transform:scale(0.5);opacity:0} 70%{transform:scale(1.1)} 100%{transform:scale(1);opacity:1} }
+    .anim-pop { animation: pop 0.5s ease forwards; }
+  </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+  <div class="max-w-md w-full text-center space-y-6">
+    <div class="w-24 h-24 rounded-full bg-green-500/20 border-2 border-green-500/40 flex items-center justify-center mx-auto anim-pop">
+      <i class="fas fa-check text-green-400 text-4xl"></i>
+    </div>
+    <div>
+      <h1 class="text-2xl font-bold text-white mb-2">Paiement confirmé !</h1>
+      <p class="text-gray-400 text-sm">Votre paiement a été reçu et traité avec succès.<br>Votre commande sera activée sous peu.</p>
+    </div>
+    <div class="bg-green-900/20 border border-green-500/30 rounded-xl p-4 text-sm text-green-300">
+      <i class="fas fa-info-circle mr-2"></i>
+      Vous recevrez une confirmation par email. Votre tableau de bord sera mis à jour automatiquement.
+    </div>
+    <a href="/" class="inline-flex items-center gap-2 bg-red-600 hover:bg-red-500 text-white font-bold px-8 py-3 rounded-xl transition text-sm">
+      <i class="fas fa-arrow-left"></i> Retour au tableau de bord
+    </a>
+  </div>
+  <script>setTimeout(() => { window.location.href = '/'; }, 8000);</script>
+</body>
+</html>`)
+  }
+
+  // ── /payment-cancel → page d'annulation paiement PayPal ───────
+  if (path === '/payment-cancel') {
+    const networkName = branding.networkName || 'LEADER'
+    return c.html(`<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Paiement annulé — ${networkName}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" rel="stylesheet">
+  <style>
+    body { background: #0f1117; color: #fff; font-family: system-ui, sans-serif; }
+    @keyframes pop { 0%{transform:scale(0.5);opacity:0} 70%{transform:scale(1.1)} 100%{transform:scale(1);opacity:1} }
+    .anim-pop { animation: pop 0.5s ease forwards; }
+  </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+  <div class="max-w-md w-full text-center space-y-6">
+    <div class="w-24 h-24 rounded-full bg-yellow-500/20 border-2 border-yellow-500/40 flex items-center justify-center mx-auto anim-pop">
+      <i class="fas fa-times text-yellow-400 text-4xl"></i>
+    </div>
+    <div>
+      <h1 class="text-2xl font-bold text-white mb-2">Paiement annulé</h1>
+      <p class="text-gray-400 text-sm">Vous avez annulé le paiement.<br>Aucun montant n'a été débité de votre compte.</p>
+    </div>
+    <div class="bg-yellow-900/20 border border-yellow-500/30 rounded-xl p-4 text-sm text-yellow-300">
+      <i class="fas fa-info-circle mr-2"></i>
+      Vous pouvez reprendre le processus de paiement à tout moment depuis votre tableau de bord.
+    </div>
+    <a href="/" class="inline-flex items-center gap-2 bg-red-600 hover:bg-red-500 text-white font-bold px-8 py-3 rounded-xl transition text-sm">
+      <i class="fas fa-arrow-left"></i> Retour au tableau de bord
+    </a>
+  </div>
+  <script>setTimeout(() => { window.location.href = '/'; }, 8000);</script>
+</body>
+</html>`)
+  }
+
   // M3 — /register/:uniqueId  → page d'inscription autonome
   if (path.startsWith('/register/')) {
     const sponsorUid = path.replace('/register/', '').trim().toUpperCase()
@@ -1200,7 +1652,7 @@ function registerHTML(opts: RegisterHTMLOpts): string {
       <div id="slot-error-banner" class="hidden mb-5 bg-red-900/30 border border-red-500/40 rounded-xl px-4 py-4 flex items-start gap-3">
         <i class="fas fa-triangle-exclamation text-red-400 mt-0.5 flex-shrink-0"></i>
         <div>
-          <div class="text-sm font-semibold text-red-300">Lien invalide ou expiré</div>
+          <div class="text-sm font-semibold text-red-300">Inscription indisponible</div>
           <div class="text-xs text-red-400/80 mt-1" id="slot-error-text"></div>
           <a href="/" class="text-xs text-red-300 underline mt-2 inline-block">← Retour à l'accueil</a>
         </div>
@@ -1293,7 +1745,7 @@ function registerHTML(opts: RegisterHTMLOpts): string {
         <div>
           <label class="block text-xs text-gray-400 mb-1.5">Mot de passe <span class="text-red-400">*</span></label>
           <div class="relative">
-            <input id="r-password" type="password" placeholder="Minimum 8 caractères" autocomplete="new-password" class="input-field pr-12">
+            <input id="r-password" type="password" placeholder="Minimum 15 caractères" autocomplete="new-password" class="input-field pr-12">
             <button type="button" onclick="togglePwd('r-password','eye1')" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
               <i id="eye1" class="fas fa-eye text-sm"></i>
             </button>
@@ -1426,6 +1878,7 @@ const REG = window.__REG__ || { mode: 'M1' }
 let _sponsorId = null       // UUID du sponsor (M2/M3)
 let _binaryParentId = null  // UUID du parent binaire (M2)
 let _memberToken = null     // JWT après inscription
+let _registrationReady = false
 
 // ── Utilitaires ──────────────────────────────────
 function showStep(id) {
@@ -1461,6 +1914,10 @@ function acceptCGU() {
 // ── INIT — appelé au chargement ──────────────────
 async function initPage() {
   const mode = REG.mode
+  _sponsorId = null
+  _binaryParentId = null
+  _registrationReady = false
+  document.getElementById('r-submit-btn').disabled = mode !== 'M1'
 
   if (mode === 'M1') {
     // Inscription libre — afficher le formulaire directement
@@ -1478,7 +1935,7 @@ async function initPage() {
     //                absent sur anciens liens → rétrocompat : parent = sponsor
     const sponsor  = REG.sponsor  || ''
     const parent   = REG.parent   || sponsor  // rétrocompat anciens liens
-    const position = REG.position || ''
+    const position = (REG.position || '').trim().toUpperCase()
     try {
       const res = await axios.get(
         '/api/auth/validate-slot?sponsor=' + encodeURIComponent(sponsor) +
@@ -1489,6 +1946,9 @@ async function initPage() {
       if (d.valid) {
         _sponsorId      = d.sponsor_id   // UUID du RECRUTEUR → sponsor_id en DB
         _binaryParentId = d.parent_id    // UUID du NŒUD DE PLACEMENT → binary_parent_id en DB
+        REG.position = d.position
+        _registrationReady = true
+        document.getElementById('r-submit-btn').disabled = false
         document.getElementById('form-title').textContent = 'Inscription — Placement direct'
         document.getElementById('form-subtitle').textContent =
           'Vous serez placé(e) directement dans l\\'arbre binaire sur ce slot.'
@@ -1528,7 +1988,7 @@ async function initPage() {
 
   if (mode === 'M3') {
     // Résoudre le sponsor via son unique_id
-    const sponsorUid = (REG.sponsorUid || '').toUpperCase()
+    const sponsorUid = (REG.sponsorUid || '').trim()
     document.getElementById('sponsor-field').classList.add('hidden')
     document.getElementById('form-title').textContent = 'Inscription — Via lien parrain'
     document.getElementById('form-subtitle').textContent =
@@ -1541,6 +2001,8 @@ async function initPage() {
         const d = res.data
         if (d.found) {
           _sponsorId = d.id
+          _registrationReady = true
+          document.getElementById('r-submit-btn').disabled = false
           const banner = document.getElementById('sponsor-banner')
           banner.classList.remove('hidden')
           document.getElementById('sponsor-banner-name').textContent =
@@ -1548,19 +2010,18 @@ async function initPage() {
           document.getElementById('sponsor-banner-detail').textContent =
             'Vous rejoignez le réseau de ' + d.name + '. Votre compte sera en attente de placement.'
         } else {
-          // Sponsor introuvable → inscription sans parrain
-          const banner = document.getElementById('sponsor-banner')
-          banner.classList.remove('hidden')
-          banner.style.background = 'rgba(107,114,128,0.1)'
-          banner.style.borderColor = 'rgba(107,114,128,0.3)'
-          document.getElementById('sponsor-banner-name').style.color = '#9CA3AF'
-          document.getElementById('sponsor-banner-name').textContent = 'Parrain introuvable'
-          document.getElementById('sponsor-banner-detail').textContent =
-            'Inscription sans parrain — vous serez rattaché à la racine du réseau.'
+          document.getElementById('slot-error-text').textContent =
+            d.message || d.error || 'Parrain introuvable. Vérifiez le lien de parrainage.'
+          document.getElementById('slot-error-banner').classList.remove('hidden')
         }
-      } catch {
-        // Erreur silencieuse — inscription sans parrain
+      } catch (err) {
+        document.getElementById('slot-error-text').textContent =
+          err.response?.data?.error || 'Impossible de vérifier le parrain. Rechargez la page pour réessayer.'
+        document.getElementById('slot-error-banner').classList.remove('hidden')
       }
+    } else {
+      document.getElementById('slot-error-text').textContent = 'Le lien ne contient pas de parrain.'
+      document.getElementById('slot-error-banner').classList.remove('hidden')
     }
     showStep('step-form')
     return
@@ -1680,6 +2141,9 @@ function msApplyRequiredMarkers(fields) {
 // ── SOUMISSION DU FORMULAIRE ─────────────────────
 async function doRegister() {
   hideError()
+  if (REG.mode !== 'M1' && !_registrationReady) {
+    showError('Le parrain et le placement doivent être validés avant de continuer.'); return
+  }
 
   const first_name    = (document.getElementById('r-firstname')?.value||'').trim()
   const last_name     = (document.getElementById('r-lastname')?.value||'').trim()
@@ -1702,7 +2166,7 @@ async function doRegister() {
   // Validations de base (toujours obligatoires)
   if (!first_name || !last_name) { showError('Veuillez renseigner votre prénom et votre nom.'); return }
   if (!email || !email.includes('@')) { showError('Adresse email invalide.'); return }
-  if (password.length < 8) { showError('Le mot de passe doit contenir au moins 8 caractères.'); return }
+  if ([...password].length < 15 || [...password].length > 128) { showError('Le mot de passe doit contenir au moins 15 caractères.'); return }
   if (password !== password2) { showError('Les mots de passe ne correspondent pas.'); return }
   if (!cgu) { showError('Vous devez accepter les conditions générales d\\'utilisation.'); return }
 
@@ -1741,24 +2205,30 @@ async function doRegister() {
 
   if (REG.mode === 'M1') {
     // Résoudre le code parrain optionnel
-    const code = (document.getElementById('r-sponsor-code')?.value || '').trim().toUpperCase()
+    const code = (document.getElementById('r-sponsor-code')?.value || '').trim()
     if (code) {
       try {
         const res = await axios.get('/api/auth/sponsor/' + encodeURIComponent(code))
-        if (res.data.found) payload.sponsor_id = res.data.id
-      } catch { /* sans parrain si erreur */ }
+        if (!res.data.found) {
+          showError(res.data.message || res.data.error || 'Parrain introuvable. Vérifiez le code.'); return
+        }
+        payload.sponsor_id = res.data.id
+      } catch (err) {
+        showError(err.response?.data?.error || 'Impossible de vérifier le parrain. Réessayez.'); return
+      }
     }
   }
 
   if (REG.mode === 'M2') {
-    if (!_binaryParentId) { showError('Lien invalide — rechargez la page.'); return }
+    if (!_binaryParentId || !_sponsorId) { showError('Lien invalide — rechargez la page.'); return }
     payload.sponsor_id       = _sponsorId
     payload.binary_parent_id = _binaryParentId
     payload.binary_position  = REG.position
   }
 
   if (REG.mode === 'M3') {
-    if (_sponsorId) payload.sponsor_id = _sponsorId
+    if (!_sponsorId) { showError('Un parrain valide est obligatoire.'); return }
+    payload.sponsor_id = _sponsorId
   }
 
   // Envoi
@@ -1977,6 +2447,7 @@ function memberHTML(opts: MemberHTMLOpts = {}, branding: BrandingPublic = { logo
             </button>
           </div>
         </div>
+        <p class="text-right"><a href="/forgot-password" class="text-sm text-red-300 hover:underline">Mot de passe oublié ?</a></p>
         <div id="login-error" class="hidden text-red-400 text-sm bg-red-900/20 rounded-lg p-3"></div>
         <button type="button" onclick="doLogin()" class="w-full font-bold py-3 rounded-xl transition btn-rouge">
           Se connecter
@@ -1985,9 +2456,7 @@ function memberHTML(opts: MemberHTMLOpts = {}, branding: BrandingPublic = { logo
       <div class="mt-4 text-center">
         <button type="button" onclick="showRegister()" class="text-sm hover:underline" style="color:#E05040">Pas encore membre ? S'inscrire</button>
       </div>
-      <div class="mt-2 text-center">
-        <a href="/admin" class="text-gray-500 text-xs hover:text-gray-300">Espace administrateur →</a>
-      </div>
+
     </div>
 
     <!-- REGISTER M1/M2/M3 -->
@@ -2096,7 +2565,7 @@ function memberHTML(opts: MemberHTMLOpts = {}, branding: BrandingPublic = { logo
         <div class="mt-0">
           <label class="block text-sm text-gray-400 mb-1">Mot de passe <span class="text-red-400">*</span></label>
           <div class="relative">
-            <input id="reg-password" type="password" placeholder="Min. 8 caractères" autocomplete="new-password"
+            <input id="reg-password" type="password" placeholder="Min. 15 caractères" autocomplete="new-password"
               class="w-full bg-dark-700 border border-dark-600 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none pr-12" style="border-color:#12185A" onfocus="this.style.borderColor='#C03020'" onblur="this.style.borderColor='#12185A'">
             <button type="button" onclick="togglePwd('reg-password','eye-reg1')" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
               <i id="eye-reg1" class="fas fa-eye text-sm"></i>
@@ -2258,12 +2727,6 @@ function memberHTML(opts: MemberHTMLOpts = {}, branding: BrandingPublic = { logo
         <i class="fas fa-th-large w-5 text-center" style="color:#C03020"></i>
         <span data-i18n="Services">Services</span>
       </button>
-      <button onclick="showPage('campus');closeSidebar()" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="campus">
-        <i class="fas fa-graduation-cap w-5 text-center" style="color:#e05c4a"></i>
-        <span class="flex-1">Campus</span>
-        <span class="text-[9px] bg-red-900/30 text-red-400 px-1.5 py-0.5 rounded font-semibold border border-red-900/40">NOUVEAU</span>
-      </button>
-
       <button onclick="showPage('marketing');closeSidebar()" class="nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="marketing">
         <i class="fas fa-bullhorn w-5 text-center"></i> <span data-i18n="Marketing">Marketing</span>
       </button>
@@ -2473,9 +2936,25 @@ async function regMsInit() {
 document.addEventListener('DOMContentLoaded', function() { regMsInit() })
 </script>
 
-<script src="/static/member-app.js"></script>
-<script src="/static/campus-app.js"></script>
-<script src="/static/i18n.js"></script>
+<script>
+// togglePwd — utilisé par le bouton œil du formulaire de connexion membre
+function togglePwd(inputId, iconId) {
+  var input = document.getElementById(inputId);
+  var icon  = document.getElementById(iconId);
+  if (!input) return;
+  if (input.type === 'password') {
+    input.type = 'text';
+    if (icon) icon.className = 'fas fa-eye-slash text-sm';
+  } else {
+    input.type = 'password';
+    if (icon) icon.className = 'fas fa-eye text-sm';
+  }
+}
+</script>
+<script src="/static/member-app.js?v=20261123-package-grants"></script>
+<script src="/static/campus-app.js?v=20260828b"></script>
+<script src="/static/member-tutorials.js?v=20261024-v3"></script>
+<script src="/static/i18n.js?v=20260828b"></script>
 </body>
 </html>`
 }
@@ -2514,6 +2993,8 @@ function memberOnlyHTML(): string {
 // HTML — Interface Admin
 // ============================================================
 function adminHTML(branding: BrandingPublic = { logoUri: '', networkName: 'LEADER' }): string {
+  // Nouveau nom de fichier — inconnu du cache Cloudflare
+  const JS_HASH = 'c02d7a5e'
   const logoImgAdmin = branding.logoUri
     ? `<img src="${branding.logoUri}" alt="${branding.networkName}" style="max-height:40px;max-width:140px;object-fit:contain;" class="block">`
     : `<div class="w-10 h-10 rounded-xl bg-gradient-to-br from-red-500 to-red-700 flex items-center justify-center"><i class="fas fa-shield-halved text-white text-lg"></i></div>`
@@ -2526,6 +3007,9 @@ function adminHTML(branding: BrandingPublic = { logoUri: '', networkName: 'LEADE
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <title>LEADER — Administration</title>
   <link rel="stylesheet" href="/static/tailwind.compiled.css">
   <script src="/static/axios.min.js"></script>
@@ -2533,6 +3017,7 @@ function adminHTML(branding: BrandingPublic = { logoUri: '', networkName: 'LEADE
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/campus.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
+  <script>window.__ADMIN_BUILD__ = '${JS_HASH}';</script>
 </head>
 <body class="bg-dark-900 text-white min-h-screen">
 
@@ -2569,7 +3054,7 @@ function adminHTML(branding: BrandingPublic = { logoUri: '', networkName: 'LEADE
         </button>
       </div>
       <div class="mt-4 text-center">
-        <a href="/" class="text-gray-500 text-xs hover:text-gray-300">← Espace membre</a>
+        <a href="/" class="text-gray-500 text-xs hover:text-gray-300">← Retour</a>
       </div>
     </div>
   </div>
@@ -2631,6 +3116,9 @@ function adminHTML(branding: BrandingPublic = { logoUri: '', networkName: 'LEADE
       <button onclick="showAdminPage('wallets');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="wallets">
         <i class="fas fa-wallet w-5 text-center"></i> Wallets
       </button>
+      <button id="admin-dreamiles-store-nav" onclick="showAdminPage('dreamiles-store');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="dreamiles-store">
+        <i class="fas fa-gem w-5 text-center text-yellow-400"></i> Boutique DreamMiles
+      </button>
       <button onclick="showAdminPage('bv');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="bv">
         <i class="fas fa-chart-bar w-5 text-center"></i> Volumes BV
       </button>
@@ -2642,6 +3130,9 @@ function adminHTML(branding: BrandingPublic = { logoUri: '', networkName: 'LEADE
       </button>
       <button onclick="showAdminPage('package-service-access');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="package-service-access">
         <i class="fas fa-th-large w-5 text-center"></i> Accès Services
+      </button>
+      <button onclick="showAdminPage('iframe-services');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="iframe-services">
+        <i class="fas fa-window-maximize w-5 text-center"></i> Liens iframe
       </button>
       <button onclick="showAdminPage('campus');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="campus">
         <i class="fas fa-graduation-cap w-5 text-center" style="color:#e05c4a"></i>
@@ -2675,6 +3166,12 @@ function adminHTML(branding: BrandingPublic = { logoUri: '', networkName: 'LEADE
       </button>
       <button onclick="showAdminPage('i18n-languages');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="i18n-languages">
         <i class="fas fa-language w-5 text-center text-sky-400"></i> Langues & Traductions
+      </button>
+      <button onclick="showAdminPage('leadx');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="leadx">
+        <i class="fas fa-store w-5 text-center text-violet-400"></i> Intégration LeadX
+      </button>
+      <button onclick="showAdminPage('stars');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="stars">
+        <i class="fas fa-star w-5 text-center text-yellow-400"></i> Intégration STARS
       </button>
       <button onclick="showAdminPage('administration');closeAdminSidebar()" class="admin-nav-btn w-full flex items-center gap-3 px-4 py-3 rounded-xl text-gray-300 hover:bg-dark-700 hover:text-white transition text-sm" data-page="administration">
         <i class="fas fa-shield-halved w-5 text-center"></i> Administration
@@ -2734,10 +3231,12 @@ function togglePwd(inputId, iconId) {
   }
 }
 </script>
-<script src="/static/upload-zone.js"></script>
-<script src="/static/campus-app.js"></script>
-<script src="/static/admin-app.js"></script>
-<script src="/static/admin-landing.js"></script>
+<script src="/static/admin-app.js?v=20261123-package-grants"></script>
+<script src="/static/admin-package-grants.js?v=20261123-package-grants"></script>
+<script src="/static/admin-mass-email.js?v=20261025-v3"></script>
+<script src="/static/upload-zone.js?v=20261024-marketing-upload-500mb"></script>
+<script src="/static/campus-app.js?v=c02d7a5e"></script>
+<script src="/static/admin-landing.js?v=c02d7a5e"></script>
 </body>
 </html>`
 }
@@ -2770,7 +3269,7 @@ export const scheduled = {
 
       if (cron === '0 * * * *' || cron === '*/5 * * * *') {
         // Toutes les heures ou toutes les 5 min : orchestrateur complet
-        await orchestrateur(env.DB)
+        await orchestrateur(env.DB, env)
       } else if (cron === '0 0 * * *') {
         // Chaque jour à minuit UTC : vérifications quotidiennes
 
@@ -2816,7 +3315,7 @@ export const scheduled = {
               package_nom:    pkg.package_name || '',
               jours_restants: String(daysLeft),
               date_expiration: expiresAt.toLocaleDateString('fr-FR'),
-              dashboard_url:  'https://willbeleader.pages.dev',
+              dashboard_url:  'https://willbeleader.com',
             }
           }).catch(() => {})
           // Marquer pour ne pas renvoyer le lendemain
@@ -2847,7 +3346,7 @@ export const scheduled = {
               prenom:          pkg.first_name || '',
               package_nom:     pkg.package_name || '',
               date_expiration: new Date(pkg.package_expires_at).toLocaleDateString('fr-FR'),
-              dashboard_url:   'https://willbeleader.pages.dev',
+              dashboard_url:   'https://willbeleader.com',
             }
           }).catch(() => {})
           await env.DB.prepare(

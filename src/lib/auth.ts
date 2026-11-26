@@ -1,4 +1,5 @@
 // ============================================================
+import { verifyMemberPassword } from './password-hash.js'
 // LEADER — Authentification JWT
 // ============================================================
 
@@ -12,6 +13,7 @@ export interface JWTPayload {
   role: 'member' | 'admin'
   exp: number
   iat: number
+  auth_version?: number
 }
 
 // Encoder base64url
@@ -85,6 +87,8 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (typeof stored !== 'string' || typeof password !== 'string' || password.length > 1024) return false
+  if (stored.startsWith('$scrypt$')) return verifyMemberPassword(password, stored)
   const [salt, hash] = stored.split(':')
   if (!salt || !hash) return false
   const data = new TextEncoder().encode(salt + password)

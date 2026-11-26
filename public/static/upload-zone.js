@@ -16,6 +16,8 @@
  * @param {boolean}  [opts.showUrlInput] - afficher l'onglet URL manuelle (défaut: true)
  * @param {Function} [opts.getToken]   - () => string  retourne le Bearer token à utiliser
  *                                       Si absent : fallback localStorage leader_admin_token / leader_member_token
+ * @param {number}   [opts.maxSizeMb]  - limite affichée et contrôlée (défaut: 10)
+ * @param {boolean}  [opts.rawUpload]  - envoyer le fichier brut, sans base64 (défaut: false)
  */
 function createUploadZone(opts) {
   const {
@@ -27,7 +29,10 @@ function createUploadZone(opts) {
     label = 'Fichier ou document',
     showUrlInput = true,
     getToken = null,
+    maxSizeMb = 10,
+    rawUpload = false,
   } = opts
+  const maxSizeBytes = Math.round(maxSizeMb * 1000 * 1000)
 
   const container = document.getElementById(containerId)
   if (!container) return
@@ -76,7 +81,7 @@ function createUploadZone(opts) {
           ou <span class="text-gold-400 underline">parcourir depuis votre appareil</span>
         </p>
         <p class="text-xs text-gray-600 mt-2" id="${uid}-drop-hint">
-          ${accept !== '*/*' ? accept.replace(/\*/g,'').replace(/,/g,' · ').replace(/\//g,'') : 'Tous formats'} — Max 10 MB
+          ${accept !== '*/*' ? accept.replace(/\*/g,'').replace(/,/g,' · ').replace(/\//g,'') : 'Tous formats'} — Max ${maxSizeMb} Mo
         </p>
 
         <!-- Input cach\u00e9 (data-* utilis\u00e9s par uzDrop pour retrouver apiPrefix/purpose) -->
@@ -150,6 +155,8 @@ function createUploadZone(opts) {
   if (getToken) {
     window._uzTokenGetters[uid] = getToken
   }
+  if (!window._uzOptions) window._uzOptions = {}
+  window._uzOptions[uid] = { maxSizeBytes, maxSizeMb, rawUpload }
 
   // Retourner l'uid pour accéder à la valeur résultante
   return uid
@@ -218,15 +225,91 @@ function uzFileSelected(e, uid, apiPrefix, purpose) {
   if (file) uzUploadFile(file, uid, apiPrefix, purpose)
 }
 
+/** Appel JSON avec message d'erreur serveur préservé. */
+async function uzFetchJson(url, options) {
+  const response = await fetch(url, options)
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(data.error || `Erreur ${response.status}`)
+  return data
+}
+
+/** Upload R2 multipart séquentiel avec trois tentatives par morceau. */
+async function uzUploadMultipart(file, apiPrefix, purpose, token, pctEl, barEl, nameEl) {
+  const authHeaders = {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${token}`,
+  }
+  const init = await uzFetchJson(`${apiPrefix}/upload/multipart/init`, {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      filename: file.name,
+      mime_type: file.type || 'application/octet-stream',
+      size_bytes: file.size,
+      purpose,
+    }),
+  })
+
+  const parts = []
+  try {
+    for (let index = 0; index < init.part_count; index++) {
+      const partNumber = index + 1
+      const start = index * init.chunk_size
+      const chunk = file.slice(start, Math.min(start + init.chunk_size, file.size))
+      if (nameEl) nameEl.textContent = `${file.name} — morceau ${partNumber}/${init.part_count}`
+      let uploaded = null
+      let lastError = null
+      for (let attempt = 1; attempt <= 3 && !uploaded; attempt++) {
+        try {
+          uploaded = await uzFetchJson(`${apiPrefix}/upload/multipart/part/${partNumber}`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'Authorization': `Bearer ${token}`,
+              'X-Upload-Session': init.session_token,
+              'X-Chunk-Size': String(chunk.size),
+            },
+            body: chunk,
+          })
+        } catch (error) {
+          lastError = error
+          if (attempt < 3) await new Promise(resolve => setTimeout(resolve, attempt * 750))
+        }
+      }
+      if (!uploaded) throw lastError || new Error(`Échec du morceau ${partNumber}`)
+      parts.push(uploaded)
+      const pct = Math.round((partNumber / init.part_count) * 95)
+      if (pctEl) pctEl.textContent = `${pct}%`
+      if (barEl) barEl.style.width = `${pct}%`
+    }
+
+    return await uzFetchJson(`${apiPrefix}/upload/multipart/complete`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ session_token: init.session_token, parts }),
+    })
+  } catch (error) {
+    await fetch(`${apiPrefix}/upload/multipart/abort`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ session_token: init.session_token }),
+    }).catch(() => {})
+    throw error
+  }
+}
+
 /** Upload effectif */
 async function uzUploadFile(file, uid, apiPrefix, purpose) {
-  // Vérification taille
-  if (file.size > 10 * 1024 * 1024) {
-    uzShowError(uid, 'Fichier trop volumineux (maximum 10 MB)')
+  const uploadOptions = window._uzOptions?.[uid] || {
+    maxSizeBytes: 10 * 1000 * 1000,
+    maxSizeMb: 10,
+    rawUpload: false,
+  }
+  if (file.size > uploadOptions.maxSizeBytes) {
+    uzShowError(uid, `Fichier trop volumineux (maximum ${uploadOptions.maxSizeMb} Mo)`)
     return
   }
 
-  // Masquer erreur précédente, montrer progression
   document.getElementById(uid + '-error')?.classList.add('hidden')
   document.getElementById(uid + '-preview')?.classList.add('hidden')
   document.getElementById(uid + '-dropzone')?.classList.add('hidden')
@@ -240,55 +323,62 @@ async function uzUploadFile(file, uid, apiPrefix, purpose) {
   if (pctEl)  pctEl.textContent  = '0%'
   if (barEl)  barEl.style.width  = '0%'
 
-  // Animation progression simulée
+  const useMultipart = uploadOptions.rawUpload && file.size > 100 * 1000 * 1000
   let pct = 0
-  const interval = setInterval(() => {
+  const interval = useMultipart ? null : setInterval(() => {
     pct = Math.min(pct + Math.random() * 15, 85)
     if (pctEl)  pctEl.textContent  = Math.round(pct) + '%'
     if (barEl)  barEl.style.width  = pct + '%'
   }, 120)
 
   try {
-    // Lire en base64
-    const arrayBuffer = await file.arrayBuffer()
-    const bytes = new Uint8Array(arrayBuffer)
-    let binary = ''
-    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
-    const b64 = btoa(binary)
-
-    // Récupérer le token : priorité au getter enregistré, puis fallback localStorage
     const tokenGetter = window._uzTokenGetters?.[uid]
     const token = tokenGetter
       ? tokenGetter()
       : (localStorage.getItem('leader_admin_token') || localStorage.getItem('leader_member_token'))
-    const res = await fetch(`${apiPrefix}/upload`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        filename: file.name,
-        mime_type: file.type,
-        size_bytes: file.size,
-        purpose,
-        data_b64: b64
+    let data
+
+    if (useMultipart) {
+      data = await uzUploadMultipart(file, apiPrefix, purpose, token, pctEl, barEl, nameEl)
+    } else {
+      let requestHeaders
+      let requestBody
+      if (uploadOptions.rawUpload) {
+        requestHeaders = {
+          'Content-Type': file.type || 'application/octet-stream',
+          'Authorization': `Bearer ${token}`,
+          'X-Upload-Mode': 'raw',
+          'X-Upload-Filename': encodeURIComponent(file.name),
+          'X-Upload-Purpose': purpose,
+          'X-Upload-Size': String(file.size),
+        }
+        requestBody = file
+      } else {
+        const arrayBuffer = await file.arrayBuffer()
+        const bytes = new Uint8Array(arrayBuffer)
+        let binary = ''
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
+        requestHeaders = {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        }
+        requestBody = JSON.stringify({
+          filename: file.name,
+          mime_type: file.type,
+          size_bytes: file.size,
+          purpose,
+          data_b64: btoa(binary)
+        })
+      }
+      data = await uzFetchJson(`${apiPrefix}/upload`, {
+        method: 'POST',
+        headers: requestHeaders,
+        body: requestBody
       })
-    })
-
-    clearInterval(interval)
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}))
-      uzShowError(uid, err.error || `Erreur ${res.status}`)
-      document.getElementById(uid + '-dropzone')?.classList.remove('hidden')
-      progressEl?.classList.add('hidden')
-      return
     }
 
-    const data = await res.json()
-
-    // Progression à 100%
+    if (interval) clearInterval(interval)
+    if (nameEl) nameEl.textContent = file.name
     if (pctEl)  pctEl.textContent  = '100%'
     if (barEl)  barEl.style.width  = '100%'
     barEl?.classList.add('bg-green-500')
@@ -298,17 +388,13 @@ async function uzUploadFile(file, uid, apiPrefix, purpose) {
       uzShowPreview(uid, file.name, data.size || '', data.mime_type || file.type)
     }, 400)
 
-    // Stocker l'URL
     const resultEl = document.getElementById(uid + '-result-url')
     if (resultEl) resultEl.value = data.url
-
-    // Callback
     if (window._uzCallbacks?.[uid]) {
       window._uzCallbacks[uid](data.url, file.name, data.size || '')
     }
-
   } catch (err) {
-    clearInterval(interval)
+    if (interval) clearInterval(interval)
     progressEl?.classList.add('hidden')
     document.getElementById(uid + '-dropzone')?.classList.remove('hidden')
     uzShowError(uid, err.message || 'Erreur réseau')

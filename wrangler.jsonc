@@ -11,10 +11,24 @@
       "database_id": "9f446266-de38-4dd1-8201-9cec9ec682c8"
     }
   ],
-  "kv_namespaces": [
+  "r2_buckets": [
     {
-      "binding": "FILES_KV",
-      "id": "e630c855226d41b59d4f5f4a229c3a26"
+      "binding": "KYC_DOCS",
+      "bucket_name": "kyc-docs"
     }
-  ]
+  ],
+  "vars": {
+    "FINSTRATEGIA_SSO_ENABLED": "true",
+    "FINSTRATEGIA_SSO_CLIENT_ID": "finstrategia-intelligence",
+    "FINSTRATEGIA_SSO_EXPECTED_ISSUER": "https://finstrategia.com",
+    "FINSTRATEGIA_SSO_CALLBACK_URL": "https://finstrategia.com/api/v1/sso/leader/callback",
+    "FINSTRATEGIA_SSO_START_URL": "https://finstrategia.com/api/v1/sso/leader/start",
+    "FINSTRATEGIA_SSO_JWKS_URL": "https://finstrategia.com/.well-known/jwks.json",
+    "FINSTRATEGIA_SSO_EXCHANGE_AUDIENCE": "https://willbeleader.com/api/integrations/finstrategia/sso/exchange",
+    "FINSTRATEGIA_LICENSE_STATUS_AUDIENCE": "https://willbeleader.com/api/integrations/finstrategia/license/status",
+    "FINSTRATEGIA_SSO_CODE_TTL_SECONDS": "90",
+    "FINSTRATEGIA_SSO_ASSERTION_MAX_TTL_SECONDS": "60",
+    "FINSTRATEGIA_SSO_CLOCK_SKEW_SECONDS": "30",
+    "FINSTRATEGIA_SSO_PLAN_CODE": "finstrategia_annual_99"
+  }
 }

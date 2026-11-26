@@ -44,6 +44,12 @@ campus.get('/', async (c) => {
         AND po.status = 'validated'
         AND psa.service_id = 1
         AND psa.is_enabled = 1
+        AND (po.package_id NOT LIKE 'pkg-wbc-%' OR
+          (po.activation_done=1 AND datetime(po.activated_at)<=datetime('now')
+           AND datetime(po.package_expires_at)>datetime('now')))
+        AND (COALESCE(po.payment_method,'')!='admin_grant' OR
+          (po.activation_done=1 AND datetime(po.activated_at)<=datetime('now')
+           AND (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
     `).bind(memberId).first() as any
     hasCampusAccess = (accessCheck?.cnt || 0) > 0
   }
@@ -83,6 +89,12 @@ campus.get('/', async (c) => {
     const memberPkgs = await db.prepare(`
       SELECT package_id FROM package_orders
       WHERE member_id = ? AND status IN ('validated', 'active')
+        AND (package_id NOT LIKE 'pkg-wbc-%' OR
+          (activation_done=1 AND datetime(activated_at)<=datetime('now')
+           AND datetime(package_expires_at)>datetime('now')))
+        AND (COALESCE(payment_method,'')!='admin_grant' OR
+          (activation_done=1 AND datetime(activated_at)<=datetime('now')
+           AND (package_expires_at IS NULL OR datetime(package_expires_at)>datetime('now'))))
     `).bind(memberId).all()
     for (const p of (memberPkgs.results as any[])) {
       memberPackageIds.add(p.package_id)
@@ -225,6 +237,12 @@ campus.get('/course/:slug', async (c) => {
         AND po.status = 'validated'
         AND psa.service_id = 1
         AND psa.is_enabled = 1
+        AND (po.package_id NOT LIKE 'pkg-wbc-%' OR
+          (po.activation_done=1 AND datetime(po.activated_at)<=datetime('now')
+           AND datetime(po.package_expires_at)>datetime('now')))
+        AND (COALESCE(po.payment_method,'')!='admin_grant' OR
+          (po.activation_done=1 AND datetime(po.activated_at)<=datetime('now')
+           AND (po.package_expires_at IS NULL OR datetime(po.package_expires_at)>datetime('now'))))
     `).bind(memberId).first() as any
     hasCampusAccessDetail = (accessCheck?.cnt || 0) > 0
   }
@@ -233,7 +251,13 @@ campus.get('/course/:slug', async (c) => {
   let memberPackageIdsDetail: Set<string> = new Set()
   if (memberId) {
     const memberPkgs = await db.prepare(
-      `SELECT package_id FROM package_orders WHERE member_id = ? AND status IN ('validated','active')`
+      `SELECT package_id FROM package_orders WHERE member_id = ? AND status IN ('validated','active')
+        AND (package_id NOT LIKE 'pkg-wbc-%' OR
+          (activation_done=1 AND datetime(activated_at)<=datetime('now')
+           AND datetime(package_expires_at)>datetime('now')))
+        AND (COALESCE(payment_method,'')!='admin_grant' OR
+          (activation_done=1 AND datetime(activated_at)<=datetime('now')
+           AND (package_expires_at IS NULL OR datetime(package_expires_at)>datetime('now'))))`
     ).bind(memberId).all()
     for (const p of (memberPkgs.results as any[])) memberPackageIdsDetail.add(p.package_id)
   }

@@ -4,8 +4,9 @@
 // ============================================================
 import { Hono } from 'hono'
 import { verifyJWT, verifyPassword, generateId } from '../lib/auth.js'
-import { walletOperation, createNotification, getRankIndex, RANK_ORDER, activateAndReward, propagateBV } from '../lib/mlm.js'
+import { walletOperation, createNotification, getRankIndex, RANK_ORDER, activateAndReward, propagateBV, reverseBVEvent } from '../lib/mlm.js'
 import type { Bindings } from '../types/index.js'
+import { expectedOrderPaymentCents, validateUpgradeIntegrity } from '../lib/package-upgrade.js'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -129,9 +130,13 @@ paymentRouter.post('/wallet/pay-order', async (c) => {
 
   // Vérifier la commande
   const order = await c.env.DB.prepare(
-    `SELECT * FROM package_orders WHERE id = ? AND member_id = ? AND status = 'pending'`
+    `SELECT * FROM package_orders WHERE id = ? AND member_id = ?
+       AND activation_done=0
+       AND (status='pending' OR (status='validated' AND payment_method='internal_wallet'))`
   ).bind(order_id, memberId).first() as any
   if (!order) return c.json({ error: 'Commande introuvable ou déjà traitée' }, 404)
+  if (String(order.package_id).startsWith('pkg-wbc-'))
+    return c.json({ error: 'Un package en EUR ne peut pas être débité du wallet USD' }, 400)
 
   // Calculer le montant total réel à débiter :
   // = prix du package + frais d'administration + prix de la licence liée (si présente)
@@ -145,37 +150,93 @@ paymentRouter.post('/wallet/pay-order', async (c) => {
   const adminFeeAmount = order.admin_fee_amount ?? 0
   const needed = (order.amount_usd ?? 0) + adminFeeAmount + licensePrice
 
-  // Vérifier le solde
-  const wallet = await c.env.DB.prepare(`SELECT balance FROM wallets WHERE member_id = ?`).bind(memberId).first() as any
-  const balance = wallet?.balance ?? 0
-
-  if (balance < needed) {
-    return c.json({ error: `Solde insuffisant. Disponible : $${balance.toFixed(2)}, Requis : $${needed.toFixed(2)}` }, 400)
+  // Les autres achats conservent strictement leur parcours historique.
+  if (order.product_type !== 'upgrade') {
+    const wallet = await c.env.DB.prepare(`SELECT balance FROM wallets WHERE member_id = ?`).bind(memberId).first() as any
+    const balance = wallet?.balance ?? 0
+    if (balance < needed) {
+      return c.json({ error: `Solde insuffisant. Disponible : $${balance.toFixed(2)}, Requis : $${needed.toFixed(2)}` }, 400)
+    }
+    await walletOperation(c.env.DB, memberId, needed, 'debit', 'debit_order_wallet',
+      `Paiement commande ${order_id.substring(0, 8)}…`, order_id)
+    if (adminFeeAmount > 0) {
+      await c.env.DB.prepare(`UPDATE members SET admin_fee_paid=1,updated_at=datetime('now') WHERE id=?`).bind(memberId).run()
+    }
+    await c.env.DB.prepare(`UPDATE package_orders SET status='validated',payment_method='internal_wallet',
+      validated_at=datetime('now'),validated_by='system_wallet',updated_at=datetime('now') WHERE id=?`).bind(order_id).run()
+    try {
+      await activateAndReward(c.env.DB, order_id, 'wallet-pay', c.env)
+    } catch (e) {
+      console.error('[wallet/pay-order] activateAndReward error:', e)
+    }
+    await createNotification(c.env.DB, memberId, 'success', 'Commande activée via Wallet',
+      `Votre paiement de $${needed.toFixed(2)} a été débité de votre wallet. Commande activée immédiatement.`)
+    const walletAfter = await c.env.DB.prepare(`SELECT balance FROM wallets WHERE member_id = ?`).bind(memberId).first() as any
+    return c.json({ success: true, message: 'Paiement effectué et commande activée.', new_balance: walletAfter?.balance ?? 0, amount_paid: needed })
   }
 
-  // Débiter le wallet (montant complet : package + frais admin + licence)
-  await walletOperation(c.env.DB, memberId, needed, 'debit', 'debit_order_wallet',
-    `Paiement commande ${order_id.substring(0, 8)}…`, order_id)
+  if (!Number.isFinite(needed) || needed <= 0 || Math.round(needed * 100) !== expectedOrderPaymentCents(order, licensePrice)) {
+    return c.json({ error: 'Montant de commande invalide' }, 409)
+  }
+  const upgradeError = await validateUpgradeIntegrity(c.env.DB, order)
+  if (upgradeError) return c.json({ error: upgradeError }, 409)
 
-  // Marquer admin_fee_paid si des frais d'administration ont été inclus dans le débit
-  if (adminFeeAmount > 0) {
-    await c.env.DB.prepare(
-      `UPDATE members SET admin_fee_paid = 1, updated_at = datetime('now') WHERE id = ?`
-    ).bind(memberId).run()
+  const debitId = `wallet-order-${order_id}`
+  const existingDebit = await c.env.DB.prepare(
+    `SELECT id FROM wallet_transactions WHERE id=? AND member_id=? AND transaction_type='debit_order_wallet' AND reference_id=?`
+  ).bind(debitId, memberId, order_id).first()
+
+  if (!existingDebit && order.status === 'validated') {
+    const claimedAt = Date.parse(String(order.validated_at || '').replace(' ', 'T') + 'Z')
+    if (Number.isFinite(claimedAt) && Date.now() - claimedAt < 2 * 60 * 1000) {
+      return c.json({ error: 'Paiement déjà en cours de traitement' }, 409)
+    }
   }
 
-  // Mettre la commande en validated
-  await c.env.DB.prepare(
-    `UPDATE package_orders SET status='validated', payment_method='internal_wallet',
-     validated_at=datetime('now'), validated_by='system_wallet', updated_at=datetime('now')
-     WHERE id=?`
-  ).bind(order_id).run()
+  if (!existingDebit) {
+    const wallet = await c.env.DB.prepare(`SELECT balance FROM wallets WHERE member_id = ?`).bind(memberId).first() as any
+    const balance = wallet?.balance ?? 0
+    if (balance < needed) {
+      return c.json({ error: `Solde insuffisant. Disponible : $${balance.toFixed(2)}, Requis : $${needed.toFixed(2)}` }, 400)
+    }
 
-  // Activer et distribuer BV/commissions
-  try {
-    await activateAndReward(c.env.DB, order_id)
-  } catch (e) {
-    console.error('[wallet/pay-order] activateAndReward error:', e)
+    if (order.status === 'pending') {
+      const claimed = await c.env.DB.prepare(
+        `UPDATE package_orders SET status='validated', payment_method='internal_wallet',
+         validated_at=datetime('now'), validated_by='system_wallet', updated_at=datetime('now')
+         WHERE id=? AND member_id=? AND status='pending' AND activation_done=0 RETURNING id`
+      ).bind(order_id, memberId).first()
+      if (!claimed) return c.json({ error: 'Paiement déjà en cours de traitement' }, 409)
+    }
+
+    const mauritiusNow = new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString().replace('T', ' ').substring(0, 19)
+    await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT OR IGNORE INTO wallet_transactions
+        (id,member_id,wallet_type,transaction_type,amount,balance_before,balance_after,description,reference_id,created_at)
+        SELECT ?,?,'principal','debit_order_wallet',-?,balance,balance-?,?,?
+        FROM wallets WHERE member_id=? AND balance>=?`)
+        .bind(debitId,memberId,needed,`Paiement commande ${order_id.substring(0, 8)}…`,order_id,mauritiusNow,memberId,needed),
+      c.env.DB.prepare(`UPDATE wallets SET balance=balance-?,total_withdrawn=total_withdrawn+?,updated_at=datetime('now')
+        WHERE member_id=? AND changes()=1`).bind(needed,needed,memberId),
+      c.env.DB.prepare(`UPDATE members SET wallet_balance=wallet_balance-?,
+        admin_fee_paid=CASE WHEN ?>0 THEN 1 ELSE admin_fee_paid END,updated_at=datetime('now')
+        WHERE id=? AND changes()=1`).bind(needed,adminFeeAmount,memberId),
+    ])
+    const debitCreated = await c.env.DB.prepare(`SELECT id FROM wallet_transactions WHERE id=?`).bind(debitId).first()
+    if (!debitCreated) {
+      await c.env.DB.prepare(`UPDATE package_orders SET status='pending',validated_at=NULL,validated_by=NULL,
+        payment_method='wallet',updated_at=datetime('now') WHERE id=? AND activation_done=0`).bind(order_id).run()
+      return c.json({ error: 'Le débit wallet n’a pas pu être confirmé' }, 409)
+    }
+  }
+
+  const activation = await activateAndReward(c.env.DB, order_id, 'wallet-pay', c.env)
+  if (!activation.success) {
+    return c.json({ error: activation.message, payment_completed: true, activation_pending: true }, 500)
+  }
+  const activated = await c.env.DB.prepare(`SELECT activation_done FROM package_orders WHERE id=?`).bind(order_id).first() as any
+  if (!activated?.activation_done) {
+    return c.json({ error: 'Paiement effectué, activation en attente de reprise', payment_completed: true, activation_pending: true }, 500)
   }
 
   await createNotification(c.env.DB, memberId, 'success',
@@ -644,7 +705,7 @@ Réponds UNIQUEMENT en JSON valide avec cette structure :
     // Si authentique avec score >= seuil, pré-valider
     if (verdict === 'authentic' && score >= threshold) {
       if (refType === 'order') {
-        await preValidateOrder(db, refId, score, parsed.message || '')
+        await preValidateOrder(db, refId, score, parsed.message || '', (c as any).env)
       } else if (refType === 'topup') {
         await preValidateTopup(db, refId, score, parsed.message || '')
       }
@@ -667,9 +728,9 @@ Réponds UNIQUEMENT en JSON valide avec cette structure :
 }
 
 /** Pré-valide une commande suite à l'analyse IA positive */
-async function preValidateOrder(db: D1Database, orderId: string, score: number, aiMessage: string): Promise<void> {
+async function preValidateOrder(db: D1Database, orderId: string, score: number, aiMessage: string, env?: any): Promise<void> {
   const order = await db.prepare(`SELECT * FROM package_orders WHERE id = ? AND status = 'proof_submitted'`).bind(orderId).first() as any
-  if (!order) return
+  if (!order || String(order.package_id).startsWith('pkg-wbc-')) return
 
   // Pré-valider : status = validated (mais avec pre_validated_by='ai')
   await db.prepare(`
@@ -683,7 +744,7 @@ async function preValidateOrder(db: D1Database, orderId: string, score: number, 
 
   // Activer BV/commissions/rangs
   try {
-    await activateAndReward(db, orderId)
+    await activateAndReward(db, orderId, 'proof-auto-validate', env)
   } catch (e) {
     console.error('[preValidateOrder] activateAndReward error:', e)
   }
@@ -1190,6 +1251,19 @@ export async function performOrderRollback(
   const order = await db.prepare(`SELECT * FROM package_orders WHERE id=?`).bind(orderId).first() as any
   if (!order) throw new Error('Commande introuvable')
 
+  // Legacy propagated logs do not record the ancestor leg. Refuse ambiguous
+  // reversals rather than debit the wrong leg or partially mutate balances.
+  const legacyBV = await db.prepare(`SELECT id FROM bv_logs WHERE package_order_id=?
+    AND id NOT LIKE 'bve-%' LIMIT 1`).bind(orderId).first()
+  if (legacyBV) throw new Error('BV historiques sans jambe enregistrée : rapprochement manuel requis')
+  const paidRenewal = await db.prepare(`SELECT id FROM subscription_renewals WHERE package_order_id=?
+    AND status IN ('paid_wallet','paid_cb','trio_confirmed') LIMIT 1`).bind(orderId).first()
+  if (paidRenewal) throw new Error('Renouvellements déjà payés : rapprochement manuel requis')
+  const newBVEvent = await db.prepare(`SELECT id FROM bv_events WHERE id=?`).bind(`purchase-${orderId}`).first()
+  if (order.bv_propagated && !newBVEvent)
+    throw new Error('Propagation historique potentiellement créditée à ROOT : rapprochement requis')
+  const previousRollback = await db.prepare(`SELECT id FROM payment_rollbacks WHERE reference_type='order' AND reference_id=? LIMIT 1`).bind(orderId).first()
+  if (previousRollback) throw new Error('Commande déjà annulée')
   const rollbackId = generateId()
   const affectedMembers: string[] = []
   let bvRemoved = 0
@@ -1201,27 +1275,10 @@ export async function performOrderRollback(
   ).bind(orderId).all()
 
   for (const log of (bvLogs.results as any[])) {
-    // Décrémenter les BV du membre affecté
-    await db.prepare(`
-      UPDATE members SET
-        left_bv_total   = MAX(0, left_bv_total   - CASE WHEN ? = 'left'  THEN ? ELSE 0 END),
-        right_bv_total  = MAX(0, right_bv_total  - CASE WHEN ? = 'right' THEN ? ELSE 0 END),
-        left_bv_monthly = MAX(0, left_bv_monthly - CASE WHEN ? = 'left'  THEN ? ELSE 0 END),
-        right_bv_monthly= MAX(0, right_bv_monthly- CASE WHEN ? = 'right' THEN ? ELSE 0 END),
-        personal_bv_monthly= MAX(0, personal_bv_monthly - ?),
-        updated_at=datetime('now')
-      WHERE id=?
-    `).bind(
-      log.side, log.bv_amount, log.side, log.bv_amount,
-      log.side, log.bv_amount, log.side, log.bv_amount,
-      log.bv_amount, log.member_id
-    ).run()
     bvRemoved += log.bv_amount
     if (!affectedMembers.includes(log.member_id)) affectedMembers.push(log.member_id)
   }
-
-  // Marquer les BV logs comme annulés
-  await db.prepare(`UPDATE bv_logs SET notes='ROLLBACK:'||? WHERE package_order_id=?`).bind(reason, orderId).run()
+  await reverseBVEvent(db,`purchase-${orderId}`)
 
   // 2. Annuler les commissions liées
   const commissions = await db.prepare(

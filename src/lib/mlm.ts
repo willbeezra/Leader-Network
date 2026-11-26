@@ -5,8 +5,86 @@
 // ============================================================
 
 import type { Bindings, RankName } from '../types/index.js'
+import { nextLicenseExpiry } from './license-entitlement.js'
 import { generateId } from './auth.js'
 import { sendEmail } from './mailer.js'
+import { ensureWbcCoverageUpgrade, ensureWbcHistoricalCoverageUpgrade, ensureWbcLeaderCoverage, expiresAfter36Months, getActiveWbcLeaderCoverage, getWbcUpgradeCoverageAnchor, hasDirectWbcDreamilesAward, isWbc, prepareWbcCoverageUpgrade, prepareWbcHistoricalCoverageUpgrade, prepareWbcLeaderCoverage } from './wbc.js'
+import { readDreamilesControl } from './dreamiles.js'
+import { creditNewMemberDreamiles, processDueWbcDreamiles } from './dreamiles-acquisition.js'
+import { creditSynexDreamiles, SYNEX_DM } from './synex-dreamiles.js'
+import { validateUpgradeIntegrity } from './package-upgrade.js'
+
+// ── LUXIA OUTBOX ─────────────────────────────────────────────
+// Migration 0109 enqueues every newly inserted local Dreamiles ledger entry
+// transactionally. The worker only delivers rows already persisted there: it
+// never scans historic credits or sends an inbound Luxia webhook back to Luxia.
+export async function processLuxiaOutbox(env: any, limit = 5): Promise<{ confirmed: number; reviewed: number; retried: number }> {
+  const db = env.DB as D1Database
+  const result = { confirmed: 0, reviewed: 0, retried: 0 }
+  const config = await db.prepare(`SELECT value FROM system_config WHERE key='luxia_sync_delivery_enabled'`).first() as any
+  if (config?.value !== '1') return result // Safe-by-default: record only, no outbound POST.
+  if ((await readDreamilesControl(db)).phase !== 'legacy') return result
+  const rows = await db.prepare(`SELECT id FROM luxia_sync_outbox
+    WHERE retired_at IS NULL AND ((status IN ('pending','retry') AND next_attempt_at<=datetime('now'))
+       OR (status='processing' AND locked_until<datetime('now')))
+    ORDER BY created_at LIMIT ?`).bind(Math.max(1, Math.min(limit, 10))).all() as any
+  for (const item of rows.results || []) {
+    const row = await db.prepare(`UPDATE luxia_sync_outbox SET status='processing', attempts=attempts+1,
+      locked_until=datetime('now','+2 minutes'), updated_at=datetime('now')
+      WHERE id=? AND retired_at IS NULL
+      AND (SELECT phase FROM dreamiles_control WHERE id=1)='legacy'
+      AND ((status IN ('pending','retry') AND next_attempt_at<=datetime('now'))
+      OR (status='processing' AND locked_until<datetime('now'))) RETURNING *`).bind(item.id).first() as any
+    if (!row) continue // claimed by another worker
+    // A pause may have arrived after the claim. Keep the lease visible for
+    // explicit reconciliation; never send it or quietly pretend it completed.
+    if ((await readDreamilesControl(db)).phase !== 'legacy') break
+    const delivery = await db.prepare("SELECT value FROM system_config WHERE key='luxia_sync_delivery_enabled'").first<any>()
+    if (delivery?.value !== '1') break
+    let status = 'retry', code = 'NETWORK_ERROR', http: number | null = null
+    if (!env.LUXIA_API_URL || !env.LEADER_NETWORK_SECRET) {
+      status = 'needs_review'; code = 'NOT_CONFIGURED'
+    } else {
+      try {
+        const res = await fetch(env.LUXIA_API_URL, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: row.email, dreamiles: row.dreamiles, action: row.action,
+            description: row.description, idempotency_key: row.idempotency_key, secret: env.LEADER_NETWORK_SECRET }),
+          signal: AbortSignal.timeout(8000)
+        })
+        http = res.status
+        // A 2xx without an application-level acknowledgement is NOT delivery.
+        if (res.ok) {
+          const ack = await res.json().catch(() => null) as any
+          if (ack?.success === true && (ack?.already_processed === true || typeof ack?.transaction_id === 'string')) {
+            status = 'confirmed'; code = 'ACKNOWLEDGED'
+          } else { status = 'needs_review'; code = 'UNEXPECTED_RESPONSE' }
+        } else if (res.status === 429 || res.status >= 500) {
+          code = `HTTP_${res.status}`
+        } else { status = 'needs_review'; code = `HTTP_${res.status}` }
+      } catch { code = 'NETWORK_ERROR' }
+    }
+    if (status === 'retry' && row.attempts >= 10) { status = 'needs_review'; code = 'MAX_RETRIES' }
+    const delay = Math.min(3600, 30 * 2 ** Math.min(row.attempts - 1, 7))
+    await db.prepare(`UPDATE luxia_sync_outbox SET status=?, last_error_code=?, last_http_status=?,
+      next_attempt_at=datetime('now', '+' || ? || ' seconds'), locked_until=NULL,
+      confirmed_at=CASE WHEN ?='confirmed' THEN datetime('now') ELSE confirmed_at END,
+      updated_at=datetime('now') WHERE id=? AND status='processing' AND attempts=?`)
+      .bind(status, code, http, delay, status, row.id, row.attempts).run()
+    if (status === 'confirmed') result.confirmed++
+    else if (status === 'needs_review') result.reviewed++
+    else result.retried++
+  }
+  return result
+}
+
+// Legacy call sites may opportunistically dispatch; the durable trigger already
+// created the outbox row. No caller may perform a direct POST outside the outbox.
+export async function syncToLuxia(env: any, _email: string, _dreamiles: number,
+  _action: 'credit' | 'debit' | 'expiry' | 'adjust', _description: string,
+  _idempotency_key?: string): Promise<void> {
+  if (env?.DB) await processLuxiaOutbox(env, 1)
+}
 
 // ── CONSTANTES ────────────────────────────────────────────────
 
@@ -17,6 +95,36 @@ export const RANK_ORDER: RankName[] = [
 
 export function getRankIndex(rank: string): number {
   return RANK_ORDER.indexOf(rank as RankName)
+}
+
+/**
+ * Plan financier d'une promotion dans une même période. Ne jamais effacer une
+ * écriture déjà libérée pour remplacer une prime : le complément a son propre
+ * identifiant de commission et son propre échéancier.
+ * Cette fonction pure n'effectue AUCUN crédit ; l'attribution instantanée ne
+ * doit être branchée qu'après la mise en place d'un registre transactionnel.
+ */
+export function planLeadershipTopUp(targetAmount: number, creditedAmount: number, releasedAmount: number): { delta: number; requiresReview: boolean } {
+  const cents = [targetAmount, creditedAmount, releasedAmount].map(amount => {
+    if (!Number.isFinite(amount) || amount < 0) throw new Error('Montant Leadership invalide')
+    return Math.round(amount * 100)
+  })
+  const [target, credited, released] = cents
+  if (released > credited) throw new Error('Leadership : montants déjà libérés supérieurs aux montants attribués')
+  if (target < credited) return { delta: 0, requiresReview: true }
+  return { delta: (target - credited) / 100, requiresReview: false }
+}
+
+/** The sponsor receives only the difference when a direct's monetary
+ * Leadership commission increases in the same month. No wallet mutation here.
+ */
+export function planRayonnementTopUp(sourceTotal: number, percentage: number, alreadyAwarded: number, capRemaining: number): number {
+  if ([sourceTotal, percentage, alreadyAwarded, capRemaining].some(value => !Number.isFinite(value) || value < 0))
+    throw new Error('Montant Rayonnement invalide')
+  const targetCents = Math.round(sourceTotal * percentage)
+  const priorCents = Math.round(alreadyAwarded * 100)
+  const roomCents = Math.round(capRemaining * 100)
+  return Math.max(0, Math.min(targetCents - priorCents, roomCents)) / 100
 }
 
 // Noms lisibles des types de commission
@@ -69,6 +177,22 @@ export function getMauritiusMidnightUTC(): Date {
  * - Nombre de directs qualifiés UNIQUES avec le bon package
  * Statut Partenaire (licence seule) → plafonné à Manager
  */
+/** Un direct ne qualifie un titre que par un package validé coché pour ce rang. */
+export async function getQualifiedDirectIdsByRank(db: D1Database, sponsorId: string): Promise<Map<string, Set<string>>> {
+  const rows = await db.prepare(`SELECT DISTINCT ep.rank_name, m.id AS member_id
+    FROM rank_eligible_packages ep
+    JOIN package_orders po ON po.package_id=ep.package_id AND po.status='validated'
+    JOIN members m ON m.id=po.member_id
+    WHERE m.sponsor_id=? AND m.member_status IN ('Partenaire','AMI','Membre','Client')`)
+    .bind(sponsorId).all()
+  const qualified = new Map<string, Set<string>>()
+  for (const row of rows.results as any[]) {
+    if (!qualified.has(row.rank_name)) qualified.set(row.rank_name, new Set())
+    qualified.get(row.rank_name)!.add(row.member_id)
+  }
+  return qualified
+}
+
 export async function calculateMemberRank(
   db: D1Database,
   memberId: string
@@ -108,29 +232,8 @@ export async function calculateMemberRank(
     `SELECT * FROM rank_config ORDER BY rank_order DESC`
   ).all()
 
-  // Récupérer les directs dédupliqués avec leur meilleur package validé.
-  // Pour chaque rang, le seuil de qualification est lu depuis rank_config :
-  // Règle unique de qualification des directs :
-  //   price_usd du meilleur package validé >= rank_config.min_monthly_package_value (configurable admin)
-  //   Si min_monthly_package_value = 0 → tout package avec bv_value > 0 suffit.
-  // Aucun type de package (Pinnacle, Production...) n'intervient dans la logique.
-  const directsRaw = await db.prepare(
-    `SELECT m.id, m.unique_id, m.member_status, m.license_active,
-            MAX(COALESCE(p.price_usd, 0))  as max_price_usd,
-            MAX(CASE WHEN p.bv_value > 0 THEN 1 ELSE 0 END) as has_bv_package
-     FROM members m
-     LEFT JOIN package_orders po ON po.member_id = m.id AND po.status = 'validated'
-     LEFT JOIN packages p ON p.id = po.package_id
-     WHERE m.sponsor_id = ?
-       AND m.member_status IN ('Partenaire','AMI','Membre','Client')
-     GROUP BY m.id`
-  ).bind(memberId).all()
-
-  const directs = (directsRaw.results as any[]).map(d => ({
-    id: d.id,
-    max_price_usd: d.max_price_usd ?? 0,
-    has_bv_package: d.has_bv_package === 1
-  }))
+  // Liste vide = aucun package qualifiant ; ni prix ni package supérieur implicite.
+  const qualifiedDirectsByRank = await getQualifiedDirectIdsByRank(db, memberId)
 
   // Partenaire (licence seule) → plafonné à Manager (rang 2)
   const isPartenaire = member.member_status === 'Partenaire'
@@ -139,11 +242,9 @@ export async function calculateMemberRank(
     // Partenaire plafonné à Manager
     if (isPartenaire && rank.rank_order > 2) continue
 
-    // Choisir BV total ou mensuel selon config du rang (avec fallback global)
-    // bv_rank_use_total = 1 par défaut → utilise left_bv_total / right_bv_total (CDC)
-    const useTotal = rank.bv_rank_use_total !== undefined
-      ? rank.bv_rank_use_total === 1
-      : globalUseTotal
+    // Le titre est exclusivement fondé sur les BV à vie. Les réglages BV
+    // mensuels ne peuvent jamais convertir un titre en rang mensuel.
+    const useTotal = true
 
     // ── BV OVERRIDE : additionner les bonus admin aux vrais BV ──
     // overrideRow déjà chargé plus haut (rank_override = null ici, sinon on serait déjà sorti)
@@ -164,17 +265,7 @@ export async function calculateMemberRank(
 
     if (minLeg < rank.min_bv_leg) continue
 
-    // Compter les directs qualifiés selon le seuil de prix du rang.
-    // Règle unique : le direct doit avoir un package validé avec price_usd >= min_monthly_package_value.
-    // min_monthly_package_value est configurable et modifiable côté admin dans la section Rangs & Primes.
-    // Si min_monthly_package_value = 0 (non configuré), tout package avec bv_value > 0 suffit.
-    // Aucun type de package (Pinnacle, Production...) n'est utilisé — seul le montant compte.
-    const rankPriceThreshold: number = rank.min_monthly_package_value ?? 0
-    const qualifiedDirectsCount = directs.filter(d =>
-      rankPriceThreshold > 0
-        ? d.max_price_usd >= rankPriceThreshold  // seuil configuré admin
-        : d.has_bv_package                        // fallback : tout package avec BV
-    ).length
+    const qualifiedDirectsCount = qualifiedDirectsByRank.get(rank.rank_name)?.size || 0
 
     if (qualifiedDirectsCount < rank.min_directs) continue
 
@@ -185,6 +276,86 @@ export async function calculateMemberRank(
 }
 
 // ── PROPAGATION BV ────────────────────────────────────────────
+
+/** A purchase and each paid renewal have separate immutable event keys. */
+export async function createBVEvent(
+  db: D1Database, eventId: string, memberId: string, orderId: string,
+  bvAmount: number, period: string, renewalId?: string
+): Promise<void> {
+  if (!Number.isFinite(bvAmount) || bvAmount <= 0 || !/^\d{4}-\d{2}$/.test(period)) return
+  await db.prepare(`INSERT OR IGNORE INTO bv_events
+    (id,member_id,package_order_id,renewal_id,bv_amount,period)
+    VALUES (?,?,?,?,?,?)`).bind(eventId,memberId,orderId,renewalId || null,bvAmount,period).run()
+  const existing = await db.prepare(`SELECT member_id,package_order_id,bv_amount,period,renewal_id,status
+    FROM bv_events WHERE id=?`).bind(eventId).first() as any
+  if (!existing || existing.member_id !== memberId || existing.package_order_id !== orderId ||
+      Number(existing.bv_amount) !== bvAmount || existing.period !== period ||
+      existing.renewal_id !== (renewalId || null)) {
+    throw new Error('Conflit de données pour événement BV ' + eventId)
+  }
+  if (existing.status === 'cancelled') throw new Error('Événement BV annulé ' + eventId)
+}
+
+/** Resume per ancestor. The attribution INSERT trigger atomically credits counters and log. */
+export async function processBVEvent(db: D1Database, eventId: string): Promise<boolean> {
+  const event = await db.prepare(`SELECT * FROM bv_events WHERE id=?`).bind(eventId).first() as any
+  if (!event || event.status !== 'pending') return false
+  const chain = await db.prepare(`WITH RECURSIVE chain(id,binary_parent_id,binary_position,unique_id,license_active,depth) AS (
+    SELECT id,binary_parent_id,binary_position,unique_id,license_active,0 FROM members WHERE id=?
+    UNION ALL
+    SELECT m.id,m.binary_parent_id,m.binary_position,m.unique_id,m.license_active,c.depth+1
+    FROM members m JOIN chain c ON m.id=c.binary_parent_id WHERE c.depth<100
+  ) SELECT * FROM chain ORDER BY depth`).bind(event.member_id).all()
+  const nodes = chain.results as any[]
+  if (!nodes.length || (nodes[0].binary_parent_id && nodes.length >= 101))
+    throw new Error('Chaîne binaire introuvable ou trop profonde')
+  if (!nodes[0].binary_parent_id) return false // holding tank: keep pending
+  for (let i=1; i<nodes.length; i++) {
+    const child = nodes[i-1], parent = nodes[i]
+    if (child.binary_position !== 'L' && child.binary_position !== 'R')
+      throw new Error('Position binaire manquante sur le chemin de ' + eventId)
+    if (parent.unique_id !== 'ROOT' && !parent.license_active) continue
+    // A D1 transaction triggers all-or-nothing credit and its deterministic log.
+    await db.prepare(`INSERT OR IGNORE INTO bv_attributions
+      (event_id,ancestor_id,side,bv_amount,period) VALUES (?,?,?,?,?)`
+    ).bind(event.id,parent.id,child.binary_position,event.bv_amount,event.period).run()
+    const saved = await db.prepare(`SELECT side,bv_amount,period FROM bv_attributions
+      WHERE event_id=? AND ancestor_id=? AND reversed_at IS NULL`
+    ).bind(event.id,parent.id).first() as any
+    if (!saved || saved.side !== child.binary_position || Number(saved.bv_amount) !== Number(event.bv_amount) || saved.period !== event.period)
+      throw new Error('Attribution BV divergente ou déjà annulée')
+    if (parent.unique_id === 'ROOT') break
+  }
+  await db.batch([
+    db.prepare(`UPDATE bv_events SET status='completed',completed_at=datetime('now') WHERE id=? AND status='pending'`).bind(eventId),
+    ...(event.renewal_id ? [] : [db.prepare(`UPDATE package_orders SET bv_propagated=1,updated_at=datetime('now') WHERE id=?`).bind(event.package_order_id)]),
+  ])
+  return true
+}
+
+export async function reverseBVEvent(db: D1Database, eventId: string): Promise<void> {
+  const event = await db.prepare(`SELECT status FROM bv_events WHERE id=?`).bind(eventId).first() as any
+  if (!event || event.status === 'cancelled') return
+  // Stop pending retries before reversing already credited ancestors.
+  await db.prepare(`UPDATE bv_events SET status='cancelled' WHERE id=? AND status!='cancelled'`).bind(eventId).run()
+  const rows = await db.prepare(`SELECT ancestor_id FROM bv_attributions WHERE event_id=? AND reversed_at IS NULL`).bind(eventId).all()
+  for (const row of rows.results as any[]) {
+    await db.prepare(`UPDATE bv_attributions SET reversed_at=datetime('now')
+      WHERE event_id=? AND ancestor_id=? AND reversed_at IS NULL`).bind(eventId,row.ancestor_id).run()
+  }
+}
+
+export async function processPendingBVEvents(db: D1Database): Promise<{processed:number;errors:number}> {
+  const rows = await db.prepare(`SELECT id FROM bv_events WHERE status='pending' ORDER BY created_at LIMIT 50`).all()
+  let processed=0, errors=0
+  for (const row of rows.results as any[]) {
+    try { if (await processBVEvent(db,row.id)) processed++ }
+    catch (err: any) { errors++; console.error('[BV event]',row.id,err?.message) }
+  }
+  return {processed,errors}
+}
+
+// ── LEGACY PROPAGATION (historical queues only) ────────────────
 
 /**
  * Propage les BV vers le haut dans l'arbre binaire.
@@ -446,7 +617,63 @@ export async function processBVQueue(db: D1Database): Promise<{ processed: numbe
     }
   }
 
-  return { processed, errors }
+  const events = await processPendingBVEvents(db)
+  return { processed: processed + events.processed, errors: errors + events.errors }
+}
+
+// The financial launch is explicit: no configuration means no new award.
+// ISO UTC timestamps match members.created_at (SQLite datetime('now')).
+async function leadershipLaunchAt(db: D1Database): Promise<string | null> {
+  const row = await db.prepare(`SELECT value FROM system_config
+    WHERE key='leadership_prospective_started_at'`).first() as any
+  const value = row?.value
+  return typeof value === 'string' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value)
+    && Date.now() >= Date.parse(value.replace(' ','T')+'Z') ? value : null
+}
+
+async function isProspectiveMember(db: D1Database, memberId: string, startedAt: string | null): Promise<boolean> {
+  if (!startedAt) return false
+  return !!(await db.prepare(`SELECT 1 FROM members WHERE id=?
+    AND datetime(created_at)>=datetime(?) LIMIT 1`).bind(memberId,startedAt).first())
+}
+
+// Existing partially processed awards must be verified, never replayed.
+// Only the simple Administrator/Manager core without CC/RS is automatically
+// recoverable. Any ambiguous finance or bonus trail remains for human review.
+export async function recoverVerifiedImmediateAwards(db: D1Database, memberId: string, period: string): Promise<void> {
+  if (!await isProspectiveMember(db,memberId,await leadershipLaunchAt(db))) return
+  const claims = await db.prepare(`SELECT * FROM leadership_immediate_awards
+    WHERE member_id=? AND period=? AND status='processing' ORDER BY created_at`)
+    .bind(memberId,period).all()
+  for (const claim of claims.results as any[]) {
+    if (!['Administrator','Manager'].includes(claim.rank_name) || !claim.commission_id)
+      throw new Error('Prime interrompue : rapprochement financier manuel requis')
+    const proof = await db.prepare(`SELECT
+      (SELECT COUNT(*) FROM commissions WHERE id=? AND member_id=? AND period=?
+        AND type='prime_leadership' AND amount=? AND status IN ('pending','approved')) AS commissions,
+      (SELECT COUNT(*) FROM pending_wallet_entries WHERE commission_id=? AND member_id=?
+        AND period=? AND total_amount=? AND days_paid=0
+        AND status='pending_release') AS schedules,
+      (SELECT COUNT(*) FROM wallet_transactions WHERE member_id=? AND wallet_type='pending'
+        AND transaction_type='prime_leadership' AND amount=?
+        AND created_at>=?||'-01' AND created_at<DATE(?||'-01','+1 month')
+        AND (reference_id=? OR reference_id IS NULL)) AS movements,
+      (SELECT COUNT(*) FROM monthly_validations WHERE member_id=? AND period=?
+        AND leadership_prime=?) AS validations,
+      (SELECT COUNT(*) FROM commissions WHERE source_member_id=? AND period=?
+        AND type IN ('bonus_influence','bonus_rayonnement')) AS bonuses`)
+      .bind(claim.commission_id,memberId,period,claim.target_amount,
+        claim.commission_id,memberId,period,claim.target_amount,
+        memberId,claim.delta_amount,period,period,claim.commission_id,
+        memberId,period,claim.target_amount,memberId,period).first() as any
+    if (proof?.commissions!==1 || proof?.schedules!==1 || proof?.movements!==1 ||
+        proof?.validations!==1 || proof?.bonuses!==0)
+      throw new Error('Prime interrompue : écritures ambiguës, examen humain requis')
+    await db.prepare(`UPDATE leadership_immediate_awards SET status='completed',
+      updated_at=datetime('now') WHERE member_id=? AND period=? AND rank_name=?
+      AND status='processing'`).bind(memberId,period,claim.rank_name).run()
+    await reconcileAwardBonuses(db,memberId,period)
+  }
 }
 
 // ── PROCESSOR RANG ────────────────────────────────────────────
@@ -455,43 +682,64 @@ export async function processBVQueue(db: D1Database): Promise<{ processed: numbe
  * W2 — Traite la rank_queue : recalcule les rangs en attente
  * Appelé après chaque cycle BV
  */
-export async function processRankQueue(db: D1Database): Promise<{ processed: number }> {
-  const items = await db.prepare(
-    `SELECT DISTINCT member_id FROM rank_queue
-     WHERE status = 'pending' AND attempts < 5
-     ORDER BY created_at ASC LIMIT 50`
-  ).all()
+export async function processRankQueue(db: D1Database, targetMemberId?: string): Promise<{ processed: number; failed: number }> {
+  // A stale lease is never retried forever. The table only permits
+  // pending/processing/completed: pending + attempts>=5 is our review state.
+  if (!targetMemberId) await db.prepare(`UPDATE rank_queue SET status='pending',
+    last_error=COALESCE(last_error,'Traitement interrompu 5 fois : examen humain requis')
+    WHERE status='processing' AND attempts>=5
+      AND COALESCE(processed_at,created_at)<datetime('now','-10 minutes')`).run()
+
+  // Each pass serves up to two fresh members before one expired lease.
+  // Repeatedly interrupted members cannot starve new qualifications.
+  const fresh = await db.prepare(`SELECT member_id FROM rank_queue
+    WHERE status='pending' AND attempts<5 AND (? IS NULL OR member_id=?)
+    GROUP BY member_id ORDER BY MIN(created_at) ASC LIMIT ?`)
+    .bind(targetMemberId || null,targetMemberId || null,targetMemberId ? 1 : 2).all()
+  const stale = targetMemberId && fresh.results.length ? { results: [] } :
+    await db.prepare(`SELECT q.member_id FROM rank_queue q
+      WHERE q.status='processing' AND q.attempts<5
+        AND COALESCE(q.processed_at,q.created_at)<datetime('now','-10 minutes')
+        AND (? IS NULL OR q.member_id=?)
+        AND NOT EXISTS (SELECT 1 FROM rank_queue p WHERE p.member_id=q.member_id
+          AND p.status='pending' AND p.attempts<5)
+      GROUP BY q.member_id ORDER BY MIN(q.created_at) ASC LIMIT 1`)
+      .bind(targetMemberId || null,targetMemberId || null).all()
+  const items = [...fresh.results, ...stale.results] as any[]
 
   let processed = 0
+  let failed = 0
 
-  for (const item of items.results as any[]) {
+  for (const item of items) {
     // Marquer en traitement
-    await db.prepare(
-      `UPDATE rank_queue SET status = 'processing', attempts = attempts + 1
-       WHERE member_id = ? AND status = 'pending'`
+    const leased = await db.prepare(
+      `UPDATE rank_queue SET status='processing', attempts=attempts+1,
+         processed_at=datetime('now') WHERE member_id=?
+         AND attempts<5 AND ((status='pending') OR
+           (status='processing' AND COALESCE(processed_at,created_at)<datetime('now','-10 minutes')))`
     ).bind(item.member_id).run()
+    if (!leased.meta.changes) continue
 
     try {
-      const newRank = await calculateMemberRank(db, item.member_id)
+      const calculatedRank = await calculateMemberRank(db, item.member_id)
 
       // Récupérer le rang actuel pour détecter une promotion
       const currentMember = await db.prepare(
         `SELECT current_rank, first_name, last_name FROM members WHERE id = ?`
       ).bind(item.member_id).first() as any
 
-      // Enregistrer rank_achieved_at si nouvelle promotion
-      const isPromotion = newRank !== 'none' && newRank !== currentMember?.current_rank
+      // Un titre acquis n'est pas rétrogradé par une période moins productive.
+      const newRank = getRankIndex(calculatedRank) > getRankIndex(currentMember?.current_rank || 'none')
+        ? calculatedRank : (currentMember?.current_rank || 'none')
+      const isPromotion = getRankIndex(newRank) > getRankIndex(currentMember?.current_rank || 'none')
       if (isPromotion) {
         await db.prepare(
           `UPDATE members SET current_rank = ?, rank_achieved_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`
         ).bind(newRank, item.member_id).run()
-        // Créditer immédiatement la prime de rang (règle : rang le plus haut du mois)
-        const period = getMauritiusDateStr().substring(0, 7) // 'YYYY-MM'
-        await upgradePrimeLeadership(db, item.member_id, newRank, period)
         await createNotification(
           db, item.member_id, 'success',
-          ` Félicitations ! Nouveau rang atteint`,
-          `Vous venez d'atteindre le rang ${newRank} ! Votre prime de leadership a été créditée.`
+          `Félicitations ! Nouveau rang atteint`,
+          `Vous venez d'atteindre le titre ${newRank}. La commission Leadership dépend des BV du mois et non de cette promotion.`
         )
       } else {
         await db.prepare(
@@ -499,21 +747,55 @@ export async function processRankQueue(db: D1Database): Promise<{ processed: num
         ).bind(newRank, item.member_id).run()
       }
 
+      // Le checkpoint survit à une interruption du Worker : le bail reste
+      // processing avec la dernière étape, au lieu d'un last_error vide.
+      await db.prepare(`UPDATE rank_queue SET last_error='Titre calculé ; attribution monétaire non terminée'
+        WHERE member_id=? AND status='processing'`).bind(item.member_id).run()
+      // Attribution immédiate uniquement sur BV du mois courant, jamais sur le
+      // titre à vie seul. Une promotion de BV peut aussi arriver sans nouveau titre.
+      const period = getMauritiusDateStr().substring(0, 7)
+      if (period >= '2026-10' && await isProspectiveMember(db,item.member_id,await leadershipLaunchAt(db))) {
+        await recoverVerifiedImmediateAwards(db,item.member_id,period)
+        const latest = await db.prepare(`SELECT * FROM members WHERE id=?`).bind(item.member_id).first() as any
+        const monthlyRank = latest && await checkMonthlyQualification(db,item.member_id,latest,period)
+        let newlyCompletedClaim = false
+        if (monthlyRank) {
+          const previous = await db.prepare(`SELECT 1 FROM leadership_immediate_awards
+            WHERE member_id=? AND period=? AND rank_name=? AND status='completed'`)
+            .bind(item.member_id,period,monthlyRank).first()
+          await upgradePrimeLeadership(db,item.member_id,monthlyRank,period)
+          if (!previous) newlyCompletedClaim = !!(await db.prepare(`SELECT 1 FROM leadership_immediate_awards
+            WHERE member_id=? AND period=? AND rank_name=? AND status='completed'`)
+            .bind(item.member_id,period,monthlyRank).first())
+        }
+        // upgradePrimeLeadership a déjà rapproché les bonus d'un nouveau claim.
+        // Un second passage complet pouvait épuiser waitUntil avant la clôture du bail.
+        // En revanche, une reprise d'un claim préexistant doit toujours les rapprocher.
+        if (!newlyCompletedClaim) {
+          const monetarySources = await db.prepare(`SELECT 1 FROM leadership_immediate_awards
+            WHERE period=? AND status='completed' LIMIT 1`).bind(period).first()
+          if (monetarySources) await reconcileAwardBonuses(db,item.member_id,period)
+        }
+      }
+      await db.prepare(`UPDATE rank_queue SET last_error='Attribution rapprochée ; clôture du bail en cours'
+        WHERE member_id=? AND status='processing'`).bind(item.member_id).run()
       await db.prepare(
-        `UPDATE rank_queue SET status = 'completed', processed_at = datetime('now')
+        `UPDATE rank_queue SET status = 'completed', last_error = NULL,
+          processed_at = datetime('now')
          WHERE member_id = ? AND status = 'processing'`
       ).bind(item.member_id).run()
 
       processed++
     } catch (err: any) {
+      failed++
       await db.prepare(
-        `UPDATE rank_queue SET status = 'pending', last_error = ?
-         WHERE member_id = ? AND status = 'processing'`
+        `UPDATE rank_queue SET status='pending',last_error=?
+          WHERE member_id=? AND status='processing'`
       ).bind(err.message || 'Unknown error', item.member_id).run()
     }
   }
 
-  return { processed }
+  return { processed, failed }
 }
 
 /**
@@ -535,6 +817,35 @@ export async function upgradePrimeLeadership(
   newRank: string,
   period: string   // ex: '2026-05'
 ): Promise<void> {
+  // Aucune prime sur le titre seul, aucun rattrapage implicite d'un mois clos.
+  if (period !== getMauritiusDateStr().substring(0,7) || period < '2026-10')
+    throw new Error('Prime immédiate réservée au mois courant')
+  // No grandfathered member, old claim or pre-launch BV is replayed.
+  if (!await isProspectiveMember(db,memberId,await leadershipLaunchAt(db))) return
+  const member = await db.prepare(`SELECT * FROM members WHERE id=?`).bind(memberId).first() as any
+  const effective = member && await checkMonthlyQualification(db,memberId,member,period)
+  if (effective !== newRank) throw new Error('Rang monétaire non qualifié par les BV du mois')
+  const phase = await db.prepare(`SELECT value FROM system_config WHERE key=?`)
+    .bind(`leadership_bonus_phase_${period}`).first() as any
+  if (phase?.value) throw new Error('Bonus du mois déjà clôturés : examen humain requis')
+  const incomplete = await db.prepare(`SELECT rank_name FROM leadership_immediate_awards
+    WHERE member_id=? AND period=? AND status!='completed' LIMIT 1`).bind(memberId,period).first() as any
+  if (incomplete) throw new Error(`Prime ${incomplete.rank_name} interrompue : rapprochement humain requis`)
+  const priorRank = await db.prepare(`SELECT 1 FROM leadership_immediate_awards
+    WHERE member_id=? AND period=? AND rank_name=? AND status='completed' LIMIT 1`)
+    .bind(memberId,period,newRank).first()
+  if (priorRank) return
+  const periodClaim = await db.prepare(`SELECT 1 FROM leadership_monthly_awards
+    WHERE member_id=? AND period=? LIMIT 1`).bind(memberId,period).first()
+  if (periodClaim) throw new Error('Clôture mensuelle déjà attribuée : rapprochement requis')
+  const previousImmediate = await db.prepare(`SELECT 1 FROM leadership_immediate_awards
+    WHERE member_id=? AND period=? AND status='completed' LIMIT 1`).bind(memberId,period).first()
+  const previousPrime = await db.prepare(`SELECT 1 FROM commissions WHERE member_id=?
+    AND period=? AND type='prime_leadership' LIMIT 1`).bind(memberId,period).first()
+  if (previousPrime && !previousImmediate) return // ne jamais réécrire les primes historiques
+  const released = await db.prepare(`SELECT 1 FROM pending_wallet_entries
+    WHERE period=? AND member_id=? AND days_paid>0 LIMIT 1`).bind(period,memberId).first()
+  if (released) throw new Error('Prime du mois déjà libérée : complément à rapprocher manuellement')
   // ── Règle Administrator : commission unique à vie ────────────
   // Bloqué si le membre a déjà reçu une prime Administrator dans son historique.
   if (newRank === 'Administrator') {
@@ -599,6 +910,81 @@ export async function upgradePrimeLeadership(
   // La RS est prélevée AVANT versement : membre reçoit grossPrime × (1 − rsPct%)
   const netPrime    = grossPrime - rsAmt
   const targetPrime = Math.min(netPrime, cap)
+  const credited = await db.prepare(`SELECT COALESCE(SUM(amount),0) AS total FROM wallet_transactions
+    WHERE member_id=? AND wallet_type='pending' AND transaction_type='prime_leadership'
+      AND created_at>=?||'-01' AND created_at<DATE(?||'-01','+1 month')`)
+    .bind(memberId,period,period).first() as any
+  const topUp = planLeadershipTopUp(targetPrime,Number(credited?.total||0),0)
+  if (topUp.requiresReview) throw new Error('Nouvelle prime inférieure à la prime déjà attribuée : examen requis')
+  // For a monetary top-up, the claim, replacement commission, pending credit
+  // and release schedule must either ALL commit or ALL roll back. A claim
+  // must never be left alone after a Worker interruption.
+  if (topUp.delta > 0) {
+    const newCommId = generateId()
+    const wallet = await db.prepare(`SELECT pending_balance FROM wallets WHERE member_id=?`)
+      .bind(memberId).first() as any
+    const before = Number(wallet?.pending_balance || 0)
+    const now = new Date()
+    const mauritiusNow = new Date(now.getTime() + 4 * 3600000).toISOString().replace('T',' ').substring(0,19)
+    const start = getNextMonthStart(period)
+    const plus14 = new Date(now.getTime() + 14 * 86400000).toISOString().substring(0,10)
+    const eligible = plus14 > start ? plus14 : start
+    const days = getDaysInMonth(start)
+    await db.batch([
+      // D1 vérifie les clés étrangères à chaque statement du batch :
+      // réserver le claim sans commission_id, puis rattacher la commission créée.
+      db.prepare(`INSERT INTO leadership_immediate_awards
+        (member_id,period,rank_name,target_amount,delta_amount)
+        SELECT ?,?,?,?, CASE WHEN
+          COALESCE((SELECT SUM(amount) FROM wallet_transactions
+            WHERE member_id=? AND wallet_type='pending'
+              AND transaction_type='prime_leadership'
+              AND created_at>=?||'-01' AND created_at<DATE(?||'-01','+1 month')),0)=?
+          AND NOT EXISTS (SELECT 1 FROM leadership_immediate_awards
+            WHERE member_id=? AND period=? AND status!='completed')
+          THEN ? ELSE NULL END`)
+        .bind(memberId,period,newRank,targetPrime,
+          memberId,period,period,Number(credited?.total||0),memberId,period,topUp.delta),
+      db.prepare(`INSERT OR IGNORE INTO wallets
+        (id,member_id,balance,total_earned,total_withdrawn,pending_balance)
+        VALUES (lower(hex(randomblob(16))),?,0,0,0,0)`).bind(memberId),
+      db.prepare(`UPDATE commissions SET amount=0,
+        description=description || ' — Remplacée par rang ' || ?, status='cancelled'
+        WHERE member_id=? AND type='prime_leadership' AND period=?
+          AND status IN ('pending','approved')`).bind(newRank,memberId,period),
+      db.prepare(`UPDATE pending_wallet_entries SET total_amount=days_paid*amount_per_day,
+        status='completed' WHERE member_id=? AND period=?
+        AND commission_type='prime_leadership' AND status IN ('pending_release','active')`)
+        .bind(memberId,period),
+      db.prepare(`INSERT INTO commissions
+        (id,member_id,type,amount,description,period,rank_at_time,status)
+        VALUES (?,?,'prime_leadership',?,?,?,?,'pending')`)
+        .bind(newCommId,memberId,targetPrime,`Prime de Leadership ${newRank} — ${period}`,period,newRank),
+      db.prepare(`UPDATE leadership_immediate_awards SET commission_id=?
+        WHERE member_id=? AND period=? AND rank_name=? AND status='processing'
+          AND commission_id IS NULL`)
+        .bind(newCommId,memberId,period,newRank),
+      db.prepare(`UPDATE wallets SET pending_balance=pending_balance+?,
+        total_earned=total_earned+?,updated_at=datetime('now') WHERE member_id=?`)
+        .bind(topUp.delta,topUp.delta,memberId),
+      db.prepare(`INSERT INTO wallet_transactions
+        (id,member_id,wallet_type,transaction_type,amount,balance_before,balance_after,
+         description,reference_id,created_at)
+        VALUES (lower(hex(randomblob(16))),?,'pending','prime_leadership',?,?,?,?,?,?)`)
+        .bind(memberId,topUp.delta,before,before+topUp.delta,'Prime de Leadership créditée',newCommId,mauritiusNow),
+      db.prepare(`INSERT INTO pending_wallet_entries
+        (id,member_id,commission_id,commission_type,period,total_amount,
+         amount_per_day,days_in_month,eligible_date,start_date,rank_achieved_at,status)
+        VALUES (?,?,?,'prime_leadership',?,?,?,?,?,?,?,'pending_release')`)
+        .bind(generateId(),memberId,newCommId,period,targetPrime,targetPrime/days,days,
+          eligible,start,now.toISOString().substring(0,19).replace('T',' ')),
+    ])
+  } else {
+    const claim = await db.prepare(`INSERT OR IGNORE INTO leadership_immediate_awards
+      (member_id,period,rank_name,target_amount,delta_amount) VALUES (?,?,?,?,?)`)
+      .bind(memberId,period,newRank,targetPrime,0).run()
+    if (!claim.meta.changes) throw new Error('Attribution déjà revendiquée : examen requis')
+  }
 
   // ── 3b. Réserve Stratégique — exécutée AVANT le guard delta ──────────────
   // IMPORTANT : la RS doit s'exécuter indépendamment du delta prime.
@@ -677,7 +1063,7 @@ export async function upgradePrimeLeadership(
   ).bind(memberId, period).first() as any
   const alreadyPaid = alreadyRow?.total ?? 0
 
-  const delta = targetPrime - alreadyPaid
+  const delta = topUp.delta
   if (delta <= 0) {
     // Rang inférieur ou égal déjà crédité en prime — mais §3b-CC et §8d doivent quand même
     // s'exécuter si ce membre vient de changer de rang.
@@ -745,78 +1131,19 @@ export async function upgradePrimeLeadership(
       }
     }
 
-    // ── §8d : Rétroactivité sponsors ─────────────────────────────────────────
-    if (await isBonusEnabled(db, 'rayonnement_enabled') || await isBonusEnabled(db, 'influence_enabled')) {
-      const memberRowFor8d = await db.prepare(`SELECT sponsor_id FROM members WHERE id = ?`).bind(memberId).first() as any
-      if (memberRowFor8d?.sponsor_id) {
-        const sponsorFor8d = await db.prepare(
-          `SELECT * FROM members WHERE id = ? AND license_active = 1 AND member_status IN ('AMI','Partenaire') AND unique_id != 'ROOT'`
-        ).bind(memberRowFor8d.sponsor_id).first() as any
-        if (sponsorFor8d) {
-          const sponsorRankCfgFor8d = await db.prepare(`SELECT monthly_cap FROM rank_config WHERE rank_name = ?`).bind(sponsorFor8d.current_rank).first() as any
-          const sponsorCapFor8d = sponsorRankCfgFor8d?.monthly_cap || 0
-          const sponsorMVFor8d = await db.prepare(`SELECT leadership_prime, influence_bonus FROM monthly_validations WHERE member_id = ? AND period = ?`).bind(memberRowFor8d.sponsor_id, period).first() as any
-          const sponsorRemCapFor8d = Math.max(0, sponsorCapFor8d - (sponsorMVFor8d?.leadership_prime || 0) - (sponsorMVFor8d?.influence_bonus || 0))
-          // Purge + recalcul rayonnement sponsor
-          const oldRayFor8d = await db.prepare(`SELECT id, member_id, amount FROM commissions WHERE member_id = ? AND type = 'bonus_rayonnement' AND period = ?`).bind(memberRowFor8d.sponsor_id, period).all()
-          for (const row of oldRayFor8d.results as any[]) {
-            await db.prepare(`UPDATE wallets SET pending_balance = MAX(0, pending_balance - ?) WHERE member_id = ?`).bind(row.amount, row.member_id).run()
-          }
-          await deleteCommissionsAndPendingEntries(db, (oldRayFor8d.results as any[]).map(r => r.id))
-          if (await isBonusEnabled(db, 'rayonnement_enabled')) {
-            await calculateRayonnementBonus(db, memberRowFor8d.sponsor_id, period, sponsorRemCapFor8d, retroEnabled)
-          }
-          // Recalcul influence depuis ce filleul
-          if (await isBonusEnabled(db, 'influence_enabled')) {
-            const memberPrimeFor8d = (await db.prepare(`SELECT COALESCE(SUM(amount),0) as t FROM commissions WHERE member_id=? AND type='prime_leadership' AND period=? AND status IN ('pending','approved','paid')`).bind(memberId, period).first() as any)?.t || 0
-            const memberCapFor8d = (await db.prepare(`SELECT monthly_cap FROM rank_config WHERE rank_name = (SELECT current_rank FROM members WHERE id = ?)`).bind(memberId).first() as any)?.monthly_cap || 0
-            const oldInflFor8d = await db.prepare(`SELECT id, member_id, amount FROM commissions WHERE source_member_id = ? AND type = 'bonus_influence' AND period = ?`).bind(memberId, period).all()
-            for (const row of oldInflFor8d.results as any[]) {
-              await db.prepare(`UPDATE wallets SET pending_balance = MAX(0, pending_balance - ?) WHERE member_id = ?`).bind(row.amount, row.member_id).run()
-            }
-            await deleteCommissionsAndPendingEntries(db, (oldInflFor8d.results as any[]).map(r => r.id))
-            await calculateInfluenceBonus(db, memberId, memberPrimeFor8d, period, Math.max(0, memberCapFor8d - memberPrimeFor8d), retroEnabled)
-          }
-        }
-      }
-    }
+    // Bonus are monotonic and resumable; never delete credited commissions or
+    // release schedules during a same-month promotion.
+    await db.prepare(`UPDATE leadership_immediate_awards SET status='completed',updated_at=datetime('now')
+      WHERE member_id=? AND period=? AND rank_name=? AND status='processing'`)
+      .bind(memberId,period,newRank).run()
+    await reconcileAwardBonuses(db,memberId,period)
     return
   }
 
-  // ── 4. Neutraliser les commissions prime_leadership inférieures ce mois ──
-  await db.prepare(
-    `UPDATE commissions
-     SET amount = 0,
-         description = description || ' — Remplacée par rang ' || ?,
-         status = 'cancelled'
-     WHERE member_id = ? AND type = 'prime_leadership'
-       AND period = ? AND status IN ('pending','approved')`
-  ).bind(newRank, memberId, period).run()
-
-  // Clôturer les pending_wallet_entries liées
-  await db.prepare(
-    `UPDATE pending_wallet_entries
-     SET total_amount = days_paid * amount_per_day,
-         status = 'completed'
-     WHERE member_id = ? AND period = ? AND commission_type = 'prime_leadership'
-       AND status IN ('pending_release','active')`
-  ).bind(memberId, period).run()
-
-  // ── 5. Commission prime_leadership INTÉGRALE ──────────────
-  const newCommId = generateId()
-  await db.prepare(
-    `INSERT INTO commissions
-      (id, member_id, type, amount, description, period, rank_at_time, status)
-     VALUES (?, ?, 'prime_leadership', ?, ?, ?, ?, 'pending')`
-  ).bind(
-    newCommId, memberId, targetPrime,
-    `Prime de Leadership ${newRank} — ${period}`,
-    period, newRank
-  ).run()
-
-  // Créditer le delta en pending wallet
-  await walletOperation(db, memberId, delta, 'pending', 'prime_leadership')
-  await creditPendingWallet(db, memberId, newCommId, 'prime_leadership', period, targetPrime)
+  // Core financial writes were committed in one D1 batch above.
+  const award = await db.prepare(`SELECT commission_id FROM leadership_immediate_awards
+    WHERE member_id=? AND period=? AND rank_name=?`).bind(memberId,period,newRank).first() as any
+  const newCommId = award?.commission_id as string
 
   // ── 6. Crédit de Croissance ADDITIONNEL ───────────────────
   // ccAmt = montant CC cible pour ce rang (plafonné au cap absolu)
@@ -900,206 +1227,14 @@ export async function upgradePrimeLeadership(
      VALUES (?, ?, ?, 0)`
   ).bind(memberId, period, targetPrime).run()
 
-  // ── 8b. Bonus d'Influence ─────────────────────────────────
-  // Purge COMPLÈTE : supprime tous les bonus_influence générés depuis ce membre
-  // (dans le wallet de ses sponsors N1..N5) pour cette période, puis recalcul.
-  // Impact croisé : annuler également les montants dans les wallets pending correspondants.
-  const oldInfluenceRows = await db.prepare(
-    `SELECT id, member_id, amount FROM commissions
-     WHERE source_member_id = ? AND type = 'bonus_influence' AND period = ?`
-  ).bind(memberId, period).all()
-
-  for (const row of oldInfluenceRows.results as any[]) {
-    // Annuler le wallet pending du bénéficiaire (rembourser le delta)
-    await db.prepare(
-      `UPDATE wallets SET pending_balance = MAX(0, pending_balance - ?) WHERE member_id = ?`
-    ).bind(row.amount, row.member_id).run()
-  }
-  await deleteCommissionsAndPendingEntries(db, (oldInfluenceRows.results as any[]).map(r => r.id))
-
-  let influenceSpent = 0
-  const remainingCapForBonuses = cap - targetPrime
-  if (await isBonusEnabled(db, 'influence_enabled')) {
-    influenceSpent = await calculateInfluenceBonus(
-      db, memberId, targetPrime, period, remainingCapForBonuses, retroEnabled
-    )
-    // Mettre à jour le verrou avec le montant d'influence réellement distribué
-    await db.prepare(
-      `UPDATE monthly_validations SET influence_bonus = ? WHERE member_id = ? AND period = ?`
-    ).bind(influenceSpent, memberId, period).run()
-  }
-
-  // ── 8c. Bonus de Rayonnement (du membre lui-même) ─────────
-  // Purge + recalcul du rayonnement que CE membre reçoit de SES directs.
-  // Annuler les wallets pending liés avant purge.
-  const oldRayRows = await db.prepare(
-    `SELECT id, member_id, amount FROM commissions
-     WHERE member_id = ? AND type = 'bonus_rayonnement' AND period = ?`
-  ).bind(memberId, period).all()
-  for (const row of oldRayRows.results as any[]) {
-    await db.prepare(
-      `UPDATE wallets SET pending_balance = MAX(0, pending_balance - ?) WHERE member_id = ?`
-    ).bind(row.amount, row.member_id).run()
-  }
-  await deleteCommissionsAndPendingEntries(db, (oldRayRows.results as any[]).map(r => r.id))
-
-  if (await isBonusEnabled(db, 'rayonnement_enabled')) {
-    const capAfterInfluence = Math.max(0, remainingCapForBonuses - influenceSpent)
-    // Passer retroEnabled pour ignorer les conditions BV/parrainage en mode rétroactif
-    await calculateRayonnementBonus(db, memberId, period, capAfterInfluence, retroEnabled)
-  }
-
-  // ── 8d. Recalcul rayonnement + influence des sponsors (rétroactivité même mois) ────
-  //
-  // RÈGLE MÉTIER : si un sponsor se qualifie (rang / package) APRÈS que ses filleuls
-  // ont déjà atteint leur rang dans le MÊME mois calendaire, il doit recevoir
-  // immédiatement ses bonus comme s'il avait été qualifié dès le début du mois.
-  //
-  // Ce bloc couvre deux cas :
-  //   A) Rayonnement N1 (sponsor direct) : 10% de la prime du filleul qui vient de monter.
-  //      → Purge + recalcul complet du rayonnement du sponsor direct.
-  //   B) Influence N1..N5 (5 niveaux) : le filleul qui vient de monter génère de
-  //      l'influence vers ses sponsors de niveaux 1 à 5. Si un de ces sponsors s'est
-  //      qualifié ce mois après que le filleul a monté, il n'avait pas reçu l'influence.
-  //      → Pour chaque niveau N1..N5 depuis CE filleul, on recalcule l'influence
-  //        due à CE filleul chez chaque sponsor éligible.
-  //
-  // NB : calculateInfluenceBonus est appelée avec memberId = le filleul qui vient
-  //      de monter (source de l'influence), et remonte automatiquement sur 5 niveaux.
-  //      Elle est déjà idempotente (purge + recalcul).
-
-  const memberRow = await db.prepare(
-    `SELECT sponsor_id FROM members WHERE id = ?`
-  ).bind(memberId).first() as any
-
-  if (memberRow?.sponsor_id) {
-    const sponsorId = memberRow.sponsor_id
-
-    // Vérifier que le sponsor est actif et éligible (pas ROOT)
-    const sponsor = await db.prepare(
-      `SELECT * FROM members WHERE id = ?
-       AND license_active = 1 AND member_status IN ('AMI','Partenaire')
-       AND unique_id != 'ROOT'`
-    ).bind(sponsorId).first() as any
-
-    if (sponsor) {
-      // Récupérer le cap du sponsor
-      const sponsorRankCfg = await db.prepare(
-        `SELECT monthly_cap, monthly_prime FROM rank_config WHERE rank_name = ?`
-      ).bind(sponsor.current_rank).first() as any
-
-      const sponsorCap = sponsorRankCfg?.monthly_cap || 0
-
-      // Calculer la prime nette + influence déjà versées au sponsor ce mois
-      const sponsorMV = await db.prepare(
-        `SELECT leadership_prime, influence_bonus FROM monthly_validations
-         WHERE member_id = ? AND period = ?`
-      ).bind(sponsorId, period).first() as any
-      const sponsorPrime    = sponsorMV?.leadership_prime || 0
-      const sponsorInfluence = sponsorMV?.influence_bonus  || 0
-      const sponsorRemainingCap = Math.max(0, sponsorCap - sponsorPrime - sponsorInfluence)
-
-      // ── A) Recalcul RAYONNEMENT du sponsor direct ─────────────
-      // Purger les bonus_rayonnement générés par CE membre vers le sponsor
-      const oldSponsorRayRows = await db.prepare(
-        `SELECT id, member_id, amount FROM commissions
-         WHERE member_id = ? AND source_member_id = ?
-           AND type = 'bonus_rayonnement' AND period = ?`
-      ).bind(sponsorId, memberId, period).all()
-      for (const row of oldSponsorRayRows.results as any[]) {
-        await db.prepare(
-          `UPDATE wallets SET pending_balance = MAX(0, pending_balance - ?) WHERE member_id = ?`
-        ).bind(row.amount, row.member_id).run()
-      }
-      await deleteCommissionsAndPendingEntries(db, (oldSponsorRayRows.results as any[]).map(r => r.id))
-
-      // Recalculer TOUT le rayonnement du sponsor (tous ses directs, pas seulement ce membre)
-      // pour éviter les doublons — on purge tout le rayonnement du sponsor puis on recalcule
-      const allSponsorRayRows = await db.prepare(
-        `SELECT id, member_id, amount FROM commissions
-         WHERE member_id = ? AND type = 'bonus_rayonnement' AND period = ?`
-      ).bind(sponsorId, period).all()
-      for (const row of allSponsorRayRows.results as any[]) {
-        await db.prepare(
-          `UPDATE wallets SET pending_balance = MAX(0, pending_balance - ?) WHERE member_id = ?`
-        ).bind(row.amount, row.member_id).run()
-      }
-      await deleteCommissionsAndPendingEntries(db, (allSponsorRayRows.results as any[]).map(r => r.id))
-
-      if (await isBonusEnabled(db, 'rayonnement_enabled')) {
-        await calculateRayonnementBonus(db, sponsorId, period, sponsorRemainingCap, retroEnabled)
-      }
-    }
-  }
-
-  // ── B) Recalcul INFLUENCE depuis CE filleul vers N1..N5 ───────
-  // Rétroactivité même mois : un sponsor qui vient de se qualifier ce mois
-  // doit recevoir l'influence provenant de filleuls qui ont monté AVANT lui.
-  // calculateInfluenceBonus(memberId=filleul) remonte automatiquement sur 5 niveaux
-  // et est idempotente (purge les anciens bonus de CE filleul avant recalcul).
-  if (await isBonusEnabled(db, 'influence_enabled')) {
-    // Lire la prime TOTALE du filleul pour ce mois (somme de toutes ses prime_leadership)
-    // IMPORTANT : on utilise la prime totale, pas "targetPrime" qui est le delta
-    // de la promotion en cours (après timeout/reprise, targetPrime ≠ prime totale).
-    const filleulTotalPrimeRow = await db.prepare(
-      `SELECT COALESCE(SUM(amount), 0) as t FROM commissions
-       WHERE member_id = ? AND type = 'prime_leadership' AND period = ?
-         AND status IN ('pending','approved','paid')`
-    ).bind(memberId, period).first() as any
-    const filleulTotalPrime = (filleulTotalPrimeRow?.t as number) || targetPrime
-
-    // Purger les bonus_influence déjà générés depuis CE filleul ce mois
-    // (pour tous ses sponsors N1..N5) — ajustement wallet inclus
-    const oldInfluenceFromFilleul = await db.prepare(
-      `SELECT id, member_id, amount FROM commissions
-       WHERE source_member_id = ? AND type = 'bonus_influence' AND period = ?`
-    ).bind(memberId, period).all()
-    for (const row of oldInfluenceFromFilleul.results as any[]) {
-      await db.prepare(
-        `UPDATE wallets SET pending_balance = MAX(0, pending_balance - ?) WHERE member_id = ?`
-      ).bind(row.amount, row.member_id).run()
-    }
-    await deleteCommissionsAndPendingEntries(db, (oldInfluenceFromFilleul.results as any[]).map(r => r.id))
-
-    // Recalculer l'influence depuis ce filleul sur la base de sa prime TOTALE
-    const influenceSpent = await calculateInfluenceBonus(
-      db, memberId, filleulTotalPrime, period, Math.max(0, cap - filleulTotalPrime), retroEnabled
-    )
-    // Mettre à jour monthly_validations du filleul pour tracer l'influence générée
-    await db.prepare(
-      `UPDATE monthly_validations SET influence_bonus = ? WHERE member_id = ? AND period = ?`
-    ).bind(influenceSpent, memberId, period).run()
-
-    // ── B2) Recalcul de l'influence que le SPONSOR DIRECT reçoit depuis ce filleul ──
-    // Problème : §8d-B recalcule l'influence que le filleul GÉNÈRE vers N1..N5,
-    // mais si le sponsor direct s'est qualifié APRÈS que le filleul a été promu,
-    // son propre recalculBonusRetroactif() a tourné quand le filleul n'avait pas
-    // encore de prime — donc le sponsor n'a pas reçu l'influence de ce filleul.
-    // Solution : déclencher recalculBonusRetroactif(sponsorId) pour que le sponsor
-    // recalcule son influence totale (depuis tous ses filleuls ayant une prime ce mois).
-    const sponsorIdForB2 = memberRow?.sponsor_id
-    if (sponsorIdForB2) {
-      const sponsorForB2 = await db.prepare(
-        `SELECT id FROM members WHERE id = ?
-         AND license_active = 1 AND member_status IN ('AMI','Partenaire')
-         AND unique_id != 'ROOT'`
-      ).bind(sponsorIdForB2).first() as any
-      if (sponsorForB2) {
-        await recalculBonusRetroactif(db, sponsorIdForB2, period)
-      }
-    }
-  }
-
-  // ── 9. Notification ──────────────────────────────────────
-  const ccNotif = ccAmt > 0
-    ? ` + ${ccAmt.toFixed(2)}$ en Crédit de Croissance (disponible le 1er ${getMonthName(getNextMonthStart(period))})` : ''
-  const rsNotif = rsAmt > 0
-    ? ` | ${rsAmt.toFixed(2)}$ prélevés en Réserve Stratégique + abondement compagnie (libération dans 3 ans)` : ''
-  await createNotification(
-    db, memberId, 'commission',
-    ` Prime de Leadership — ${newRank}`,
-    `Félicitations ! Votre prime nette est de ${targetPrime.toFixed(2)}$${ccNotif}${rsNotif}.`
-  )
+  // Claim completion is independent of secondary bonus work. If bonus work
+  // stops, a later queue run can safely reconcile the missing differences.
+  await db.prepare(`UPDATE leadership_immediate_awards SET status='completed',updated_at=datetime('now')
+    WHERE member_id=? AND period=? AND rank_name=? AND status='processing'`)
+    .bind(memberId,period,newRank).run()
+  await reconcileAwardBonuses(db,memberId,period)
+  await createNotification(db,memberId,'commission',`Prime de Leadership — ${newRank}`,
+    `Votre prime nette de ${targetPrime.toFixed(2)}$ est dans le Wallet d'attente.`)
 }
 
 /**
@@ -1123,8 +1258,9 @@ export async function forceRecalcAllRanks(
 
   for (const member of eligibleMembers.results as any[]) {
     try {
-      const newRank = await calculateMemberRank(db, member.id)
+      const calculatedRank = await calculateMemberRank(db, member.id)
       const oldRank = member.current_rank || 'none'
+      const newRank = getRankIndex(calculatedRank) > getRankIndex(oldRank) ? calculatedRank : oldRank
 
       if (newRank !== oldRank) {
         // Promotion réelle = rang calculé STRICTEMENT supérieur au rang actuel
@@ -1135,13 +1271,10 @@ export async function forceRecalcAllRanks(
           await db.prepare(
             `UPDATE members SET current_rank = ?, rank_achieved_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`
           ).bind(newRank, member.id).run()
-          // Créditer prime de rang + CC immédiatement (règle : rang le plus haut du mois)
-          const period = getMauritiusDateStr().substring(0, 7)
-          await upgradePrimeLeadership(db, member.id, newRank, period)
           await createNotification(
             db, member.id, 'success',
-            ` Félicitations ! Nouveau rang atteint`,
-            `Vous venez d'atteindre le rang ${newRank} ! Votre prime de leadership a été créditée.`
+            `Félicitations ! Nouveau rang atteint`,
+            `Vous venez d'atteindre le titre ${newRank}. La commission Leadership dépend des BV du mois.`
           )
         } else {
           // Rétrogradation ou changement sans promotion → simple mise à jour du rang
@@ -1184,7 +1317,9 @@ export async function forceRecalcAllRanks(
  */
 export async function activateAndReward(
   db: D1Database,
-  orderId: string
+  orderId: string,
+  _triggeredBy?: string,
+  env?: any
 ): Promise<{ success: boolean; message: string }> {
   // 1. Idempotence — B9
   // OPT: order + configs préchargées en parallèle (un seul batch = 1 round-trip)
@@ -1193,13 +1328,16 @@ export async function activateAndReward(
       `SELECT po.*,
               p.bv_value   AS pkg_catalog_bv,
               p.price_usd  AS pkg_catalog_price,
+              p.price_eur  AS pkg_price_eur,
               p.type       AS package_type,
               p.slug       AS package_slug,
               p.name       AS package_name,
               p.includes_license,
               p.direct_commission_rate AS pkg_direct_rate,
               p.pricing_type, p.payment_mode, p.duration_years,
+              p.dreamiles_per_payment, p.dreamiles_rate,
               m.id         AS member_id,
+              m.email,
               m.sponsor_id, m.in_holding_tank,
               m.member_status, m.license_active, m.fast_start_start_date
        FROM package_orders po
@@ -1215,7 +1353,79 @@ export async function activateAndReward(
 
   const order = orderResult as any
   if (!order) return { success: false, message: 'Commande introuvable ou non validée' }
-  if (order.activation_done) return { success: true, message: 'Déjà activé (idempotent)' }
+  if (order.payment_method === 'admin_grant') {
+    // Administrative access has no payment or purchase rewards. A retry may
+    // only resume its explicitly authorized BV event, never the normal flow.
+    const grant = await db.prepare(`SELECT g.* FROM admin_package_grants g
+      WHERE g.order_id=? AND g.member_id=? AND g.package_id=? AND g.bv_value=?
+        AND g.effective_at=? AND g.expires_at IS ? AND g.status='active'`)
+      .bind(orderId,order.member_id,order.package_id,order.bv_value,
+        order.activated_at,order.package_expires_at).first<any>()
+    if (!grant || !order.activation_done || Number(order.amount_usd)!==0 ||
+        Number(order.amount_eur || 0)!==0 || Number(order.admin_fee_amount)!==0) {
+      return { success: false, message: 'Attribution administrative incohérente' }
+    }
+    if (Number(grant.bv_value)>0) {
+      const period = new Date(Date.parse(grant.effective_at)+4*60*60*1000).toISOString().slice(0,7)
+      const eventId = `purchase-${orderId}`
+      await createBVEvent(db,eventId,order.member_id,orderId,Number(grant.bv_value),period)
+      await processBVEvent(db,eventId)
+    }
+    return { success: true, message: 'Attribution administrative active — aucun paiement ni bonus d’achat' }
+  }
+  if (order.activation_done) {
+    // A SYNEX upgrade can be safely resumed effect by effect. Every ledger uses
+    // the order id as its immutable key, so this never doubles a completed item.
+    if (order.product_type === 'upgrade' && SYNEX_DM[order.package_id]) {
+      await recoverSynexUpgradeEffects(db,orderId,env)
+      return { success: true, message: 'Upgrade SYNEX repris de façon idempotente' }
+    }
+    // A normal SYNEX purchase can be interrupted after activation/DM but before
+    // binary BV. Resume BV only: never replay VR, Fast Start or another bonus.
+    if (order.product_type !== 'upgrade' && SYNEX_DM[order.package_id]) {
+      await creditNewMemberDreamiles(db, 'purchase', orderId)
+      await creditSynexDreamiles(db,orderId)
+      await recoverActivatedSynexPurchaseBV(db,orderId)
+      return { success: true, message: 'Achat SYNEX repris — BV uniquement' }
+    }
+    // Targeted recovery only; old accounts still follow their unchanged path.
+    await creditNewMemberDreamiles(db, 'purchase', orderId)
+    await creditSynexDreamiles(db,orderId)
+    // Recover an interrupted binary propagation or prepaid coverage without
+    // creating a second event. Historical WBC orders keep expected=0.
+    if (isWbc(order.package_id)) {
+      if (order.product_type === 'upgrade') {
+        const upgradedCoverage = await ensureWbcCoverageUpgrade(db,orderId)
+          || await ensureWbcHistoricalCoverageUpgrade(db,orderId)
+        if (!upgradedCoverage) throw new Error('Upgrade de couverture LEADER WBC introuvable')
+      } else if (Number(order.wbc_leader_coverage_expected) === 1) {
+        const coverage = await ensureWbcLeaderCoverage(db,orderId)
+        if (!coverage) throw new Error('Couverture abonnement LEADER WBC introuvable')
+        await processDueWbcDreamiles(db,coverage.id)
+      }
+      const eventId = `purchase-${orderId}`
+      const event = await db.prepare(`SELECT id FROM bv_events WHERE id=?`).bind(eventId).first()
+      if (event) await processBVEvent(db, eventId)
+    }
+    return { success: true, message: 'Déjà activé (idempotent)' }
+  }
+  const upgradeError = await validateUpgradeIntegrity(db, order)
+  if (upgradeError) return { success: false, message: upgradeError }
+  const isUpgrade = order.product_type === 'upgrade' && !!order.upgrade_from_package_id
+
+  if (isWbc(order.package_id)) {
+    const validAmount = isUpgrade
+      ? Number(order.amount_eur) === Number(order.upgrade_diff_amount) && Number(order.price_eur) > Number(order.amount_eur)
+      : Number(order.amount_eur) === Number(order.pkg_price_eur)
+    if (order.currency !== 'EUR' || !validAmount || Number(order.amount_usd) !== 0 ||
+        Number(order.admin_fee_amount) !== 0 || order.linked_license_id ||
+        !['package','upgrade'].includes(order.product_type) || order.payment_method !== 'manual' ||
+        order.proof_url !== `wbc-proof:${orderId}` || !order.validated_by ||
+        _triggeredBy !== 'admin-validate' ||
+        !(await db.prepare(`SELECT id FROM admin_users WHERE id=?`).bind(order.validated_by).first())) {
+      return { success: false, message: 'Commande Will Be Coaching non conforme' }
+    }
+  }
 
   // Cache des configs préchargées — évite les SELECT répétés dans les sous-fonctions
   const cfgMap = new Map<string, string>()
@@ -1224,7 +1434,7 @@ export async function activateAndReward(
   const cfg = (key: string, def: string) => cfgMap.get(key) ?? def
 
   const memberId = order.member_id
-  const period   = new Date().toISOString().substring(0, 7)
+  const period   = getMauritiusDateStr().substring(0, 7)
 
   // 2. Licence seule → activer et STOP (pas de BV)
   if (order.package_slug === 'licence') {
@@ -1278,26 +1488,13 @@ export async function activateAndReward(
   ])
   const memberFee = memberFeeRow as any
 
-  // CDC v2 — A10 : Frais d'administration
-  // admin_fee_mode='once'     → prélevés une seule fois sur le compte (irréversible)
-  // admin_fee_mode='multiple' → prélevés à chaque commande
-  const adminFeeActive = cfg('admin_fee_active', 'true')
-  if (adminFeeActive === 'true') {
-    const adminFeeMode = cfg('admin_fee_mode', 'once')
-    const shouldMarkPaid = adminFeeMode === 'once' && !memberFee?.admin_fee_paid
-    const shouldCharge   = adminFeeMode === 'multiple' || !memberFee?.admin_fee_paid
-    if (shouldCharge) {
-      const adminFeeAmt = parseFloat(cfg('admin_fee_amount', '49'))
-      const feeStmts: D1PreparedStatement[] = [
-        db.prepare(`UPDATE package_orders SET admin_fee_amount = ?, updated_at = datetime('now') WHERE id = ?`).bind(adminFeeAmt, orderId),
-      ]
-      if (shouldMarkPaid) {
-        feeStmts.push(db.prepare(`UPDATE members SET admin_fee_paid = 1, admin_fee_paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(memberId))
-      }
-      await db.batch(feeStmts)
-      await createNotification(db, memberId, 'info', 'Frais d\'administration prélevés',
-        `Frais d'administration de $${adminFeeAmt.toFixed(2)} prélevés sur cette commande.`)
-    }
+  // The amount agreed at order creation is final. Never add a package fee
+  // during approval or payment (in particular on LEADER and WBC orders).
+  // This also preserves a licence fee already included in a combined order.
+  // Standalone licence handling above stays unchanged.
+  const chargedFee = Number(order.admin_fee_amount || 0)
+  if (chargedFee > 0 && cfg('admin_fee_mode', 'once') === 'once' && !memberFee?.admin_fee_paid) {
+    await db.prepare(`UPDATE members SET admin_fee_paid = 1, admin_fee_paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(memberId).run()
   }
 
   // Séquentiel obligatoire : recalculateMemberStatus lit license_active
@@ -1316,11 +1513,25 @@ export async function activateAndReward(
   // dans la file d'attente admin et le membre reste correctement activé.
   // Les BV/commissions peuvent être relancés manuellement si nécessaire.
 
-  // Calcul de la date d'expiration du package (si non mensuel)
-  // priority : durée définie sur le package lui-même > paramètre global admin > défaut 3 ans
+  // Calcul de la date d'expiration du package.
+  // La gamme LEADER v2 garde une échéance contractuelle fixe (3 ans par défaut),
+  // même si ses paiements sont mensuels : les DreamMiles ne la prolongent jamais.
+  // Priorité : durée package > paramètre global admin > défaut 3 ans.
   let packageExpiresAt: string | null = null
   const isMonthly = order.pricing_type === 'monthly' || order.payment_mode === 'subscription'
-  if (!isMonthly) {
+  const isLeaderV2 = /^pkg-leader-.*-v2$/.test(String(order.package_id || ''))
+  const activatedAt = new Date()
+  if (isWbc(order.package_id)) {
+    if (isUpgrade) {
+      const source = await db.prepare(`SELECT package_expires_at FROM package_orders
+        WHERE id=? AND member_id=? AND status='validated' AND activation_done=1`)
+        .bind(order.upgrade_from_package_id,memberId).first() as any
+      if (!source?.package_expires_at || Date.parse(source.package_expires_at) <= activatedAt.getTime()) {
+        return { success:false, message:'Le package Will Be Coaching source est expiré' }
+      }
+      packageExpiresAt = source.package_expires_at
+    } else packageExpiresAt = expiresAfter36Months(activatedAt)
+  } else if (!isMonthly || isLeaderV2) {
     let durationYears: number | null = order.duration_years ? Number(order.duration_years) : null
     if (!durationYears) {
       const globalDur = await db.prepare(
@@ -1335,21 +1546,147 @@ export async function activateAndReward(
     }
   }
 
-  await db.prepare(
-    `UPDATE package_orders SET activation_done = 1, package_expires_at = ?, updated_at = datetime('now') WHERE id = ?`
-  ).bind(packageExpiresAt, orderId).run()
+  if (isWbc(order.package_id)) {
+    if (isUpgrade) {
+      const baseCoverage = await getWbcUpgradeCoverageAnchor(db,memberId,order.upgrade_from_package_id)
+      if (!baseCoverage || baseCoverage.ends_at !== packageExpiresAt) {
+        return { success:false, message:'Couverture LEADER WBC source introuvable' }
+      }
+      const historicalBridge = String(baseCoverage.id).startsWith('wbc-historical-anchor:')
+      await db.batch([
+        db.prepare(`UPDATE package_orders SET activation_done=1,activated_at=?,package_expires_at=?,
+          wbc_leader_coverage_expected=0,updated_at=datetime('now') WHERE id=? AND activation_done=0`)
+          .bind(activatedAt.toISOString(),packageExpiresAt,orderId),
+        historicalBridge
+          ? prepareWbcHistoricalCoverageUpgrade(db,orderId)
+          : prepareWbcCoverageUpgrade(db,orderId),
+      ])
+      const upgradedCoverage = historicalBridge
+        ? await ensureWbcHistoricalCoverageUpgrade(db,orderId)
+        : await ensureWbcCoverageUpgrade(db,orderId)
+      if (!upgradedCoverage) throw new Error('Association upgrade WBC vers LEADER non créée')
+    } else {
+      // D1 batch: activation and prepaid coverage either both commit or both roll back.
+      await db.batch([
+        db.prepare(`UPDATE package_orders SET activation_done=1,activated_at=?,package_expires_at=?,
+          wbc_leader_coverage_expected=1,updated_at=datetime('now') WHERE id=?`)
+          .bind(activatedAt.toISOString(),packageExpiresAt,orderId),
+        prepareWbcLeaderCoverage(db,orderId),
+      ])
+      const coverage = await ensureWbcLeaderCoverage(db,orderId)
+      if (!coverage) throw new Error('Association WBC vers abonnement LEADER non créée')
+      await processDueWbcDreamiles(db,coverage.id)
+    }
+  } else {
+    await db.prepare(
+      `UPDATE package_orders SET activation_done=1,activated_at=NULL,package_expires_at=?,updated_at=datetime('now') WHERE id=?`
+    ).bind(packageExpiresAt,orderId).run()
+  }
+
+  // 3b. Mode ROLLING : initialiser subscription_next_billing_date si pas déjà fait (wallet, Trio, admin)
+  // psp.ts l'initialise après paiement CB ; ici on couvre tous les autres flux.
+  if (isMonthly) {
+    try {
+      const billingCfgRow = await db.prepare(
+        `SELECT value FROM system_config WHERE key = 'subscription_billing_mode'`
+      ).first() as any
+      const billingMode = billingCfgRow?.value || 'fixed'
+      if (billingMode === 'rolling' || /^pkg-leader-.*-v2$/.test(order.package_id)) {
+        // La nouvelle gamme reste à J+30 sans modifier le mode des contrats historiques.
+        // Vérifier que la date n'a pas déjà été initialisée (ex: flux CB via psp.ts)
+        const existingDate = await db.prepare(
+          `SELECT subscription_next_billing_date FROM package_orders WHERE id = ?`
+        ).bind(orderId).first() as any
+        if (!existingDate?.subscription_next_billing_date) {
+          // L'adhésion est ancrée à la validation effective, jamais au jour d'un retry.
+          const activatedAt = order.validated_at
+            ? new Date(String(order.validated_at).replace(' ', 'T') + (String(order.validated_at).includes('Z') ? '' : 'Z'))
+            : new Date()
+          // Les échéances sont des dates civiles en heure de Maurice (UTC+4).
+          const nextBilling = new Date(activatedAt.getTime() + 4 * 60 * 60 * 1000)
+          nextBilling.setUTCDate(nextBilling.getUTCDate() + 30)
+          const nextBillingStr = nextBilling.toISOString().substring(0, 10)
+          await db.prepare(
+            `UPDATE package_orders SET subscription_next_billing_date = ?, updated_at = datetime('now') WHERE id = ?`
+          ).bind(nextBillingStr, orderId).run()
+          console.log(`[activateAndReward-Rolling] next_billing_date initialisée: order=${orderId} next=${nextBillingStr}`)
+        }
+      }
+    } catch (rollingErr: any) {
+      // Non-bloquant
+      console.error('[activateAndReward-Rolling] Erreur init next_billing_date:', rollingErr?.message)
+    }
+  }
+
+  // 3c. Sync Dreamiles Luxia à l'activation (fire-and-forget)
+  // Anciennes offres : forfait dreamiles_per_payment ; nouvelle gamme : dreamiles_rate × montant payé.
+  // Exécuté APRÈS activation_done=1 — le paiement est déjà confirmé
+  const prospectiveReward = await creditNewMemberDreamiles(db, 'purchase', orderId)
+  await creditSynexDreamiles(db,orderId)
+  const directWbcReward = isWbc(order.package_id)
+    ? await hasDirectWbcDreamilesAward(db, orderId)
+    : false
+  if (!prospectiveReward && !directWbcReward && !(isWbc(order.package_id) && isUpgrade) &&
+      (order.dreamiles_rate || order.dreamiles_per_payment) > 0) {
+    try {
+      // Nouvelle gamme : taux sur le montant réellement payé à l'entrée (hors frais annexes).
+      // Anciennes offres : conserver exactement le montant forfaitaire historique.
+      const drm = order.dreamiles_rate > 0
+        ? Math.round(Number(isWbc(order.package_id) ? order.amount_eur : order.amount_usd || 0) * Number(order.dreamiles_rate))
+        : Number(order.dreamiles_per_payment)
+      const idemKey = `pkg_activation_${orderId}`
+
+      // Vérifier idempotence locale (évite double crédit si activateAndReward appelé 2x)
+      const already = await db.prepare(
+        `SELECT id FROM dreamiles_transactions WHERE idempotency_key = ? LIMIT 1`
+      ).bind(idemKey).first() as any
+
+      if (!already) {
+        // Init wallet si inexistant
+        await db.prepare(
+          `INSERT OR IGNORE INTO dreamiles_wallet (id, member_id) VALUES (lower(hex(randomblob(16))), ?)`
+        ).bind(memberId).run()
+
+        // Calculer expiration (24 mois)
+        const expiresAt = new Date()
+        expiresAt.setMonth(expiresAt.getMonth() + 24)
+
+        // Journal, outbox and balance commit together. A duplicate key or a
+        // maintenance barrier rolls back the balance too.
+        await db.batch([
+          db.prepare(`INSERT INTO dreamiles_transactions
+             (id, member_id, type, dreamiles, usd_amount, description, expires_at, status, idempotency_key)
+             VALUES (lower(hex(randomblob(16))), ?, 'credit', ?, ?, ?, ?, 'completed', ?)`)
+            .bind(memberId, drm, drm, `Package activé — ${drm} Dreamiles`, expiresAt.toISOString(), idemKey),
+          db.prepare(`UPDATE dreamiles_wallet SET dreamiles=dreamiles+?, total_earned=total_earned+?,
+             updated_at=datetime('now') WHERE member_id=?`).bind(drm, drm, memberId)
+        ])
+
+        // Notifier Luxia (fire-and-forget)
+        if (env) {
+          syncToLuxia(
+            env, order.email || '', drm, 'credit',
+            `Package activé sur Leader Network`,
+            idemKey
+          ).catch(() => {})
+        }
+
+        console.log(`[activateAndReward-Luxia] ${drm} DRM crédités — member=${memberId} order=${orderId}`)
+      }
+    } catch (luxiaErr: any) {
+      console.error('[activateAndReward-Luxia] Erreur crédit DRM (non bloquant):', luxiaErr?.message)
+    }
+  }
 
   // 4. BV — CDC §3.1 / §5.2 / §6 (upgrade différentiel)
   // RÈGLE BINAIRE : le membre acheteur NE reçoit PAS de BV dans l'arbre binaire (left/right).
   //   La propagation va UNIQUEMENT vers ses ancêtres.
-  // RÈGLE QUALIFICATION : personal_bv_monthly = BV générés par les propres achats du membre
-  //   (§5.2 — condition d'activité mensuelle : 300 BV personnels OU 1 client actif).
+  // Aucun BV personnel n'est crédité pour le propre achat du membre.
   // RÈGLE UPGRADE (§6) : lors d'un upgrade, seul le BV DIFFÉRENTIEL est propagé.
   //   BV effectif = upgrade_diff_bv si upgrade, sinon bv_value du package.
   //   Un différentiel nul ou négatif est invalide → pas de propagation.
 
   let bvAmount: number
-  const isUpgrade = order.product_type === 'upgrade' && order.upgrade_from_package_id
 
   // ── Désactivation ancienne subscription lors d'un upgrade subscription ─────
   // Si le nouveau package est un abonnement (subscription), l'ancienne commande
@@ -1380,82 +1717,35 @@ export async function activateAndReward(
     bvAmount = Math.max(0, order.upgrade_diff_bv)
     console.log(`[BV] Upgrade détecté — BV différentiel : ${bvAmount} (total package : ${order.pkg_catalog_bv})`)
   } else {
-    // Premier achat : BV complet du package catalogue
-    bvAmount = order.pkg_catalog_bv || 0
+    // Achat : BV enregistrés sur la commande, sans relire un catalogue modifiable.
+    bvAmount = Number(order.bv_value || 0)
   }
 
   if (bvAmount > 0) {
-    // ── GUARD IDEMPOTENCE BV ──────────────────────────────────
-    // D1 est auto-commit : si l'activation est tentée 2× avant que activation_done=1
-    // soit visible (race condition ou retry), les compteurs seraient incrémentés 2×.
-    // On vérifie l'existence d'un bv_log 'personal_purchase' pour cet orderId.
-    // Si déjà présent → skip total du bloc BV (compteurs + propagation).
-    // OPT: bv_log guard + placement membre en parallèle
-    const [existingBvLog, memberPlacement] = await Promise.all([
-      db.prepare(`SELECT id FROM bv_logs WHERE package_order_id = ? AND bv_type = 'personal_purchase' AND member_id = ? LIMIT 1`).bind(orderId, memberId).first(),
-      db.prepare(`SELECT in_holding_tank, binary_parent_id FROM members WHERE id = ?`).bind(memberId).first(),
-    ])
-
-    if (existingBvLog) {
-      console.warn(`[BV] IDEMPOTENCE — bv_log personal_purchase déjà présent pour order=${orderId}, membre=${memberId}. Skip BV.`)
-    } else {
-    // ── Compteurs personnels de l'acheteur ───────────────────
-    //   personal_bv_monthly : qualification mensuelle (§5.2 — 300 BV personnels ce mois)
-    //   personal_bv_total   : cumul historique
-    //   NB : fast_start_bv n'est PAS incrémenté ici — il s'incrémente chez le SPONSOR
-    //        quand ce membre est un filleul direct (voir processRecommendationValo)
-
-    // OPT: UPDATE BV + INSERT bv_log en batch (1 round-trip au lieu de 2)
-    const bvStmts: D1PreparedStatement[] = [
-      db.prepare(
-        `UPDATE members SET
-          personal_bv_monthly = personal_bv_monthly + ?,
-          personal_bv_total   = COALESCE(personal_bv_total, 0) + ?,
-          updated_at          = datetime('now')
-         WHERE id = ?`
-      ).bind(bvAmount, bvAmount, memberId),
-      // Log de traçabilité — achat personnel (source de vérité pour reconstruction BV)
-      // NOTE : on insère le log AVANT la propagation pour que la guard ci-dessus soit
-      // immédiatement effective en cas de retry concurrent.
-      db.prepare(
-        `INSERT INTO bv_logs
-           (id, member_id, source_member_id, bv_amount, bv_type, package_order_id, propagated, period)
-         VALUES (?, ?, ?, ?, 'personal_purchase', ?, 0, ?)`
-      ).bind(generateId(), memberId, memberId, bvAmount, orderId, period),
-    ]
-    // Si upgrade : stocker le bv_snapshot sur la commande pour traçabilité
-    if (isUpgrade) {
-      bvStmts.push(db.prepare(`UPDATE package_orders SET bv_snapshot = ?, updated_at = datetime('now') WHERE id = ?`).bind(bvAmount, orderId))
+    // Les commandes historiques conservent leurs journaux et compteurs intacts.
+    const eventId = `purchase-${orderId}`
+    const alreadyEvent = await db.prepare(`SELECT id FROM bv_events WHERE id=?`).bind(eventId).first()
+    const legacy = !alreadyEvent && (order.bv_propagated || await db.prepare(`SELECT id FROM bv_logs
+      WHERE package_order_id=? AND bv_type='personal_purchase' AND member_id=? LIMIT 1`
+    ).bind(orderId,memberId).first())
+    if (!legacy) {
+      if (!alreadyEvent) await createBVEvent(db,eventId,memberId,orderId,bvAmount,period)
+      if (isUpgrade) await db.prepare(`UPDATE package_orders SET bv_snapshot=?,updated_at=datetime('now') WHERE id=?`).bind(bvAmount,orderId).run()
+      await processBVEvent(db,eventId) // holding tank stays pending until placement
     }
-    await db.batch(bvStmts)
-
-    // ── Propagation BV vers les ANCÊTRES ─────────────────────
-    // CDC §3 : le membre acheteur NE reçoit PAS de BV sur son propre achat.
-    // La propagation est déclenchée IMMÉDIATEMENT (synchrone) si le membre est
-    // placé dans l'arbre (binary_parent_id != null ET in_holding_tank = 0).
-    // Si le membre est en Holding Tank, on enqueue en bv_queue pour traitement
-    // différé dès qu'il sera placé dans l'arbre.
-    const placement = memberPlacement as any
-    if (!placement?.in_holding_tank && placement?.binary_parent_id) {
-      // Membre déjà dans l'arbre → propagation immédiate et synchrone
-      await propagateBV(db, memberId, bvAmount, period, orderId)
-    } else {
-      // Membre en Holding Tank → BV différé jusqu'au placement dans l'arbre
-      await queueBVPropagation(db, memberId, orderId, bvAmount, period)
-      console.log(`[BV] Membre ${memberId} en Holding Tank — BV ${bvAmount} mis en queue pour traitement différé`)
-    }
-    } // fin else idempotence BV
   }
 
   // 5 + 6. Valorisation Recommandation + Fast Start — OPT: parallèles (indépendants)
-  const commissionBase = isUpgrade ? (order.amount_usd || 0) : (order.pkg_catalog_price || 0)
+  // Owner-approved USD nominal base: EUR 1000 at 10% gives USD 100; no FX debit.
+  const commissionBase = isWbc(order.package_id) ? Number(order.amount_eur) :
+    (isUpgrade ? (order.amount_usd || 0) : (order.pkg_catalog_price || 0))
   const sponsorId      = order.sponsor_id  // déjà dans order (JOIN members)
 
   await Promise.all([
     // 5. Valorisation Recommandation — non bloquante
     (async () => {
       try {
-        await processRecommendationValo(db, memberId, commissionBase, order.pkg_direct_rate, orderId, period)
+        await processRecommendationValo(db, memberId, commissionBase, order.pkg_direct_rate, orderId, period, 'purchase')
       } catch (err: any) {
         console.error('[activateAndReward] processRecommendationValo échoué (non bloquant):', err?.message || err)
       }
@@ -1556,27 +1846,7 @@ async function activateLicense(db: D1Database, memberId: string, linkedLicenseId
   const licensePrice   = parseFloat(cfgMap['license_price']        || '97')
   const renewalDays    = parseInt(cfgMap['license_renewal_days']    || '365', 10)
 
-  // Calculer la date d'expiration de façon cumulative
-  // Si expiry future → part de cette expiry + renewalDays (pas de perte de jours)
-  // Sinon → aujourd'hui + renewalDays
-  const existingLic = await db.prepare(
-    `SELECT expires_at FROM finstrategia_licenses
-     WHERE member_id = ? AND status = 'active'
-     ORDER BY expires_at DESC LIMIT 1`
-  ).bind(memberId).first() as any
-
-  const now = new Date()
-  let finalExpiry: Date
-  if (existingLic?.expires_at) {
-    const existingExpiry = new Date(existingLic.expires_at)
-    // Partir de l'expiry existante si dans le futur, sinon d'aujourd'hui
-    const baseDate = existingExpiry > now ? existingExpiry : now
-    finalExpiry = new Date(baseDate)
-    finalExpiry.setDate(finalExpiry.getDate() + renewalDays)
-  } else {
-    finalExpiry = new Date(now)
-    finalExpiry.setDate(finalExpiry.getDate() + renewalDays)
-  }
+  const finalExpiry = await nextLicenseExpiry(db, memberId, renewalDays)
 
   if (linkedLicenseId) {
     // Mettre à jour la licence pending existante → active (créée lors de la commande)
@@ -1618,6 +1888,9 @@ export async function recalculateMemberStatus(db: D1Database, memberId: string):
   const hasPackage = await db.prepare(
     `SELECT id FROM package_orders
      WHERE member_id = ? AND status = 'validated'
+       AND (payment_method!='admin_grant' OR (activation_done=1
+         AND datetime(activated_at)<=datetime('now')
+         AND (package_expires_at IS NULL OR datetime(package_expires_at)>datetime('now'))))
        AND package_id NOT IN (SELECT id FROM packages WHERE slug = 'licence')`
   ).bind(memberId).first()
 
@@ -1639,29 +1912,116 @@ export async function recalculateMemberStatus(db: D1Database, memberId: string):
   }
 }
 
+/** Resume only missing binary BV for one activated normal SYNEX purchase.
+ * Commissions, VR, Fast Start, ranks, DreamMiles and package snapshots are not
+ * readjusted here. Existing event/log keys make every retry a no-op.
+ */
+export async function recoverActivatedSynexPurchaseBV(db:D1Database,orderId:string) {
+  const order=await db.prepare(`SELECT po.*,p.category_id,
+      strftime('%Y-%m',COALESCE(po.validated_at,po.created_at),'+4 hours') AS event_period
+    FROM package_orders po JOIN packages p ON p.id=po.package_id WHERE po.id=?`)
+    .bind(orderId).first<any>()
+  if(!order||order.category_id!=='cat-synex'||!SYNEX_DM[order.package_id]||
+      order.product_type==='upgrade'||order.status!=='validated'||Number(order.activation_done)!==1)
+    throw new Error('Achat SYNEX activé introuvable ou non conforme')
+  const bvAmount=Number(order.bv_value)
+  if(!Number.isFinite(bvAmount)||bvAmount<=0||!/^[0-9]{4}-[0-9]{2}$/.test(String(order.event_period||'')))
+    throw new Error('Snapshot BV SYNEX initial invalide')
+  const eventId=`purchase-${orderId}`
+  const existing=await db.prepare(`SELECT id,status,bv_amount,period FROM bv_events WHERE id=?`)
+    .bind(eventId).first<any>()
+  if(existing&&(Number(existing.bv_amount)!==bvAmount||existing.period!==order.event_period))
+    throw new Error('Événement BV SYNEX initial divergent')
+  if(!existing){
+    const legacy=Number(order.bv_propagated)===1||!!await db.prepare(`SELECT id FROM bv_logs
+      WHERE package_order_id=? AND bv_type IN ('personal_purchase','propagated') LIMIT 1`)
+      .bind(orderId).first()
+    if(legacy)return {order_id:orderId,bv_amount:bvAmount,status:'already_propagated'}
+    await createBVEvent(db,eventId,order.member_id,orderId,bvAmount,order.event_period)
+  }
+  await processBVEvent(db,eventId)
+  const event=await db.prepare(`SELECT status FROM bv_events WHERE id=?`).bind(eventId).first<any>()
+  if(!event)throw new Error('Reprise BV SYNEX initiale incomplète')
+  return {order_id:orderId,bv_amount:bvAmount,status:event.status}
+}
+
+/**
+ * Resume only the missing effects of one already-paid SYNEX upgrade.
+ * No amount, rate, package, rank or historical row is recalculated: immutable
+ * source/target snapshots and existing idempotency keys remain authoritative.
+ */
+export async function recoverSynexUpgradeEffects(db:D1Database,orderId:string,env?:any) {
+  const order=await db.prepare(`SELECT po.*,p.category_id,p.direct_commission_rate AS pkg_direct_rate,
+      m.sponsor_id,m.email,src.package_id AS source_package_id,
+      sp.category_id AS source_category_id,
+      COALESCE(src.price_usd,src.amount_usd) AS source_price_usd,src.bv_value AS source_bv
+    FROM package_orders po JOIN packages p ON p.id=po.package_id
+    JOIN members m ON m.id=po.member_id
+    JOIN package_orders src ON src.id=po.upgrade_from_package_id AND src.member_id=po.member_id
+    JOIN packages sp ON sp.id=src.package_id
+    WHERE po.id=?`).bind(orderId).first<any>()
+  if(!order||order.product_type!=='upgrade'||order.category_id!=='cat-synex'||order.source_category_id!=='cat-synex'||
+      !SYNEX_DM[order.package_id]||!SYNEX_DM[order.source_package_id]||order.status!=='validated'||Number(order.activation_done)!==1)
+    throw new Error('Upgrade SYNEX activé introuvable ou non conforme')
+  const expectedAmount=Number(order.price_usd)-Number(order.source_price_usd)
+  const expectedBv=Number(order.bv_value)-Number(order.source_bv)
+  if(expectedAmount<=0||expectedBv<0||Math.round(expectedAmount*100)!==Math.round(Number(order.upgrade_diff_amount)*100)||
+      Math.round(expectedAmount*100)!==Math.round(Number(order.amount_usd)*100)||
+      Math.abs(expectedBv-Number(order.upgrade_diff_bv))>0.000001)
+    throw new Error('Snapshots différentiels SYNEX incohérents')
+
+  await creditSynexDreamiles(db,orderId)
+  const period=getMauritiusDateStr().substring(0,7),eventId=`purchase-${orderId}`
+  await createBVEvent(db,eventId,order.member_id,orderId,Number(order.upgrade_diff_bv),period)
+  await db.prepare(`UPDATE package_orders SET bv_snapshot=COALESCE(bv_snapshot,?),updated_at=datetime('now') WHERE id=?`)
+    .bind(Number(order.upgrade_diff_bv),orderId).run()
+  await processBVEvent(db,eventId)
+  await processRecommendationValo(db,order.member_id,Number(order.amount_usd),order.pkg_direct_rate,orderId,period,'purchase')
+  if(order.sponsor_id){
+    await initFastStart(db,order.sponsor_id)
+    await addFastStartBV(db,order.sponsor_id,Number(order.upgrade_diff_bv),orderId)
+    await checkFastStart(db,order.sponsor_id)
+  }
+  const [event,award,commission]=await Promise.all([
+    db.prepare(`SELECT status FROM bv_events WHERE id=?`).bind(eventId).first<any>(),
+    db.prepare(`SELECT amount_minor FROM synex_dreamiles_awards WHERE order_id=?`).bind(orderId).first<any>(),
+    db.prepare(`SELECT id,amount FROM commissions WHERE type='valorisation_recommandation' AND source_member_id=? AND reference_order_id=?`)
+      .bind(order.member_id,orderId).first<any>(),
+  ])
+  if(!event||event.status!=='completed'||!award)throw new Error('Reprise SYNEX incomplète')
+  return {order_id:orderId,bv_diff:Number(order.upgrade_diff_bv),dreamiles_minor:Number(award.amount_minor),commission:commission||null}
+}
+
 // ── VALORISATION RECOMMANDATION ───────────────────────────────
 
 /**
  * Valorisation Recommandation — CDC v2 A5 (révisé)
  *
  * Règles :
- * - Déclenchée à CHAQUE achat de package d'un filleul DIRECT (pas seulement le premier)
+ * - Déclenchée à CHAQUE achat initial de package d'un filleul DIRECT (pas seulement son premier package)
+ * - Les renouvellements mensuels d'abonnement sont toujours exclus
  * - Upgrades inclus : commission calculée sur le différentiel payé (amount_usd)
  * - Taux = direct_commission_rate du package si > 0,
  *          sinon recommendation_pct global (défaut 10%)
  *          sinon statuts qualifiants = recommendation_eligible_statuses config
+ * - Plafond configurable recommendation_cap_usd par commission (0 = illimité)
  * - Idempotence par orderId : une seule VR par commande (pas par filleul)
  * - Sponsor doit avoir license_active = 1 ET statut dans recommendation_eligible_statuses
  * - Payée en pending wallet (règle 14j + M+1)
  */
-async function processRecommendationValo(
+export async function processRecommendationValo(
   db: D1Database,
   memberId: string,
   packagePrice: number,
   pkgDirectRate: number | null | undefined,
   orderId: string,
-  period: string
+  period: string,
+  sourceKind: 'purchase' | 'renewal' = 'purchase'
 ): Promise<void> {
+  // La VR rémunère l'achat initial ou l'upgrade, jamais les échéances mensuelles.
+  // Cette garde est volontairement placée avant toute lecture ou écriture financière.
+  if (sourceKind !== 'purchase') return
+
   // 1. Bonus activé globalement ?
   const enabled = await isBonusEnabled(db, 'recommendation_enabled')
   if (!enabled) return
@@ -1700,8 +2060,12 @@ async function processRecommendationValo(
     pct = await getConfigPct(db, 'recommendation_pct', 10)
   }
 
-  // 6. Guard : bonus doit être > 0
-  const bonus = packagePrice * (pct / 100)
+  // 6. Plafond par commission directe, sans cumul entre filleuls ni mois.
+  // Une valeur absente désactive le plafond ; une valeur corrompue bloque le crédit.
+  const capValue = await getConfigStr(db, 'recommendation_cap_usd', '0')
+  const cap = Number(capValue)
+  if (!Number.isFinite(cap) || cap < 0) throw new Error('Plafond VR invalide')
+  const bonus = calculateRecommendationAmount(packagePrice, pct, cap)
   if (bonus <= 0) return
 
   // 7. INSERT commission + pending wallet
@@ -1723,6 +2087,14 @@ async function processRecommendationValo(
 
   await createNotification(db, sponsor.id, 'commission', 'Valorisation Recommandation reçue',
     `Vous avez reçu ${bonus.toFixed(2)}$ (${pct}%) de valorisation pour l'achat de votre filleul. Versement sous 14j dans votre wallet.`)
+}
+
+// 0 = aucun plafond. Appliquer au montant de chaque commande, jamais au cumul.
+export function calculateRecommendationAmount(base: number, pct: number, cap: number): number {
+  if (![base, pct, cap].every(Number.isFinite) || base < 0 || pct < 0 || cap < 0)
+    throw new Error('Paramètres VR invalides')
+  const calculated = base * (pct / 100)
+  return cap > 0 ? Math.min(calculated, cap) : calculated
 }
 
 // ── FAST START BONUS ──────────────────────────────────────────
@@ -1824,12 +2196,10 @@ export async function addFastStartBV(db: D1Database, sponsorId: string, bvAmount
     await db.prepare(
       `INSERT OR IGNORE INTO bv_logs (id, member_id, source_member_id, bv_amount, bv_type, package_order_id, propagated, period)
        VALUES (?, ?, ?, ?, 'fast_start_contribution', ?, 0, ?)`
-    ).bind(generateId(), sponsorId, sourceId, bvAmount, orderId, new Date().toISOString().substring(0, 7)).run()
+    ).bind(`fs-${orderId}-${sponsorId}`, sponsorId, sourceId, bvAmount, orderId, getMauritiusDateStr().substring(0, 7)).run()
+  } else {
+    throw new Error('orderId requis pour le Fast Start idempotent')
   }
-
-  await db.prepare(
-    `UPDATE members SET fast_start_bv = fast_start_bv + ?, updated_at = datetime('now') WHERE id = ?`
-  ).bind(bvAmount, sponsorId).run()
 
   console.log(`[FastStart] +${bvAmount} BV ajoutés au fast_start_bv de sponsor=${sponsorId} (order=${orderId})`)
 }
@@ -1958,11 +2328,32 @@ export async function processMonthlyCommissions(
   db: D1Database,
   period: string
 ): Promise<{ processed: number; skipped: number; alreadyDone: number }> {
+  // Counters and prior monthly locks have not been reconciled. Never insert
+  // a validation lock or pay a commission from an unapproved historical month.
+  const enabled = await getConfigStr(db, 'leadership_monthly_enabled', 'false')
+  if (enabled !== 'true') throw new Error('Commissions Leadership en pause dans Config MLM → Rangs & Primes')
+  const immediate = await db.prepare(`SELECT 1 FROM leadership_immediate_awards WHERE period=? LIMIT 1`)
+    .bind(period).first()
+  if (immediate) throw new Error('Primes immédiates présentes : clôture historique interdite sans rapprochement')
+  const approved = await db.prepare(`SELECT value FROM system_config WHERE key='bv_monthly_approved_period'`).first() as any
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || period < '2026-10' ||
+      approved?.value !== period || period >= getMauritiusDateStr().substring(0,7))
+    throw new Error('Clôture mensuelle bloquée : période prospective terminée et autorisation explicite requises')
+
+  // Refuser une nouvelle clôture si une exécution précédente s'est arrêtée
+  // entre le claim et la création de l'échéancier : examen humain requis.
+  const interrupted = await db.prepare(`SELECT COUNT(*) AS cnt FROM leadership_monthly_awards a
+    LEFT JOIN commissions c ON c.id=a.commission_id
+    LEFT JOIN pending_wallet_entries p ON p.commission_id=c.id
+    WHERE a.period=? AND (a.commission_id IS NULL OR c.id IS NULL OR
+      (c.amount>0 AND p.id IS NULL))`).bind(period).first() as any
+  if (interrupted?.cnt) throw new Error(`Clôture suspendue : ${interrupted.cnt} commission(s) Leadership incomplète(s) à examiner`)
 
   // FIX B7 — Compter ceux déjà traités ce mois
   const alreadyDoneCount = await db.prepare(
     `SELECT COUNT(*) as cnt FROM monthly_validations WHERE period = ?`
   ).bind(period).first() as any
+  const prospectiveStart = await leadershipLaunchAt(db)
 
   const members = await db.prepare(
     `SELECT m.* FROM members m
@@ -1976,28 +2367,20 @@ export async function processMonthlyCommissions(
   let skipped   = 0
 
   for (const member of members.results as any[]) {
-    // FIX B7 v2 — Verrou ATOMIQUE : on tente d'insérer le verrou EN PREMIER.
-    // INSERT OR IGNORE échoue silencieusement si la ligne existe déjà (UNIQUE member_id+period).
-    // On vérifie ensuite si la ligne existait avant notre INSERT → si oui, on skip.
-    const lockBefore = await db.prepare(
-      `SELECT id FROM monthly_validations WHERE member_id = ? AND period = ?`
-    ).bind(member.id, period).first()
-    if (lockBefore) { skipped++; continue }
-
-    // Poser le verrou IMMÉDIATEMENT (avant tout calcul / toute insertion)
-    await db.prepare(
-      `INSERT OR IGNORE INTO monthly_validations (member_id, period, leadership_prime)
-       VALUES (?, ?, 0)`
-    ).bind(member.id, period).run()
-
-    // Vérifier que c'est bien NOUS qui avons posé le verrou (contre la race condition)
-    const lockOwned = await db.prepare(
-      `SELECT id FROM monthly_validations WHERE member_id = ? AND period = ? AND leadership_prime = 0`
-    ).bind(member.id, period).first()
-    if (!lockOwned) { skipped++; continue }  // quelqu'un d'autre a déjà calculé
+    if (prospectiveStart && period >= prospectiveStart.substring(0,7) &&
+        !await isProspectiveMember(db,member.id,prospectiveStart)) { skipped++; continue }
+    // Ne jamais remplacer une attribution existante, même pending (choix 2.A),
+    // ni une validation mensuelle historique. Les anciennes attributions d'octobre
+    // restent telles quelles, y compris lorsqu'une prime a été annulée.
+    const prior = await db.prepare(`SELECT id FROM commissions WHERE member_id=?
+      AND period=? AND type='prime_leadership' LIMIT 1`).bind(member.id, period).first()
+    if (prior) { skipped++; continue }
+    const historicalValidation = await db.prepare(`SELECT leadership_prime FROM monthly_validations
+      WHERE member_id=? AND period=?`).bind(member.id,period).first() as any
+    if (Number(historicalValidation?.leadership_prime || 0) > 0) { skipped++; continue }
 
     // Validation mensuelle obligatoire — retourne le rang mensuel effectif ou null
-    const effectiveRank = await checkMonthlyQualification(db, member.id, member)
+    const effectiveRank = await checkMonthlyQualification(db, member.id, member, period)
     if (!effectiveRank) { skipped++; continue }
 
     // ── Règle Administrator : commission unique à vie ────────────
@@ -2005,15 +2388,15 @@ export async function processMonthlyCommissions(
     // Elle est bloquée si :
     //   (A) le rang à vie du membre est Manager ou plus (il a déjà dépassé ce rang), OU
     //   (B) il a déjà reçu une commission Administrator dans le passé.
-    if (effectiveRank === 'Administrator') {
-      const adminRankIdx = getRankIndex('Administrator')
-      const realRankIdx  = getRankIndex(member.current_rank)
-      // (A) rang à vie > Administrator → jamais éligible
-      if (realRankIdx > adminRankIdx) { skipped++; continue }
-      // (B) déjà payé une fois dans l'historique
+    if (effectiveRank === 'Administrator' &&
+        await getConfigStr(db, 'leadership_administrator_once', 'true') !== 'false') {
+      // Le plafond de titre est vérifié par checkMonthlyQualification ; un
+      // ancien Administrator peut atteindre Manager sans perdre son droit unique.
+      // Déjà attribué une fois dans l'historique, y compris en attente :
       const alreadyPaid = await db.prepare(
         `SELECT id FROM commissions
-         WHERE member_id = ? AND type = 'prime_leadership' AND description LIKE '%Administrator%'
+         WHERE member_id = ? AND type = 'prime_leadership'
+           AND (rank_at_time = 'Administrator' OR description LIKE 'Prime de Leadership Administrator%')
          LIMIT 1`
       ).bind(member.id).first()
       if (alreadyPaid) { skipped++; continue }
@@ -2025,6 +2408,20 @@ export async function processMonthlyCommissions(
       `SELECT * FROM rank_config WHERE rank_name = ?`
     ).bind(effectiveRank).first() as any
     if (!rankConfig) { skipped++; continue }
+
+    // Ne jamais ajouter une nouvelle prime après une phase bonus terminée :
+    // ses sponsors seraient sinon privés d'Influence/Rayonnement sur ce direct.
+    const bonusPhase = await db.prepare(`SELECT value FROM system_config WHERE key=?`)
+      .bind(`leadership_bonus_phase_${period}`).first() as any
+    if (bonusPhase?.value) throw new Error(`Clôture ${period} déjà engagée : nouvelle prime après phase bonus interdite ; contrôle humain requis`)
+
+    // Claim atomique distinct de monthly_validations (qui sert aussi aux
+    // bonus Influence/Rayonnement). Une erreur ultérieure fige le dossier
+    // pour vérification manuelle, plutôt que de risquer un double wallet.
+    const claim = await db.prepare(`INSERT OR IGNORE INTO leadership_monthly_awards
+      (member_id,period,rank_name) VALUES (?,?,?)`)
+      .bind(member.id,period,effectiveRank).run()
+    if (!claim.meta.changes) { skipped++; continue }
 
     const cap       = rankConfig.monthly_cap   || 0
     const grossPrime = rankConfig.monthly_prime || 0
@@ -2075,6 +2472,8 @@ export async function processMonthlyCommissions(
       `Prime de Leadership ${effectiveRank}${effectiveRank !== member.current_rank ? ` (rang réel: ${member.current_rank})` : ''} — ${period}`,
       period, effectiveRank
     ).run()
+    await db.prepare(`UPDATE leadership_monthly_awards SET commission_id=?
+      WHERE member_id=? AND period=?`).bind(primeCommId,member.id,period).run()
 
     // ── Crédit de Croissance ADDITIONNEL ───────────────────
     // Logique rang le plus haut du mois : on ne verse que le delta par rapport
@@ -2209,27 +2608,15 @@ export async function processMonthlyCommissions(
         period).run()
     }
 
-    // ── ÉTAPE 2 : Bonus d'Influence ──────────────────────────
-    // FIX B1+B2 — Cap passé à la fonction, calculé sur prime NETTE du filleul
-    if (await isBonusEnabled(db, 'influence_enabled')) {
-      const influenceSpent = await calculateInfluenceBonus(
-        db, member.id, primeACreer, period, remainingCap
-      )
-      remainingCap = Math.max(0, remainingCap - influenceSpent)
-    }
-
-    // ── ÉTAPE 3 : Bonus de Rayonnement ───────────────────────
-    // FIX B3 — Prime réelle du direct fournie depuis commissions
-    if (await isBonusEnabled(db, 'rayonnement_enabled')) {
-      await calculateRayonnementBonus(db, member.id, period, remainingCap)
-    }
+    // Influence puis Rayonnement sont calculés APRÈS toutes les primes
+    // Leadership : le sponsor doit voir la prime réelle de chaque direct.
 
     // ── MISE À JOUR VERROU avec les vrais montants (FIX B7 v2) ─
     await db.prepare(
-      `UPDATE monthly_validations
-       SET leadership_prime = ?
-       WHERE member_id = ? AND period = ?`
-    ).bind(primeACreer, member.id, period).run()
+      `INSERT INTO monthly_validations (member_id,period,leadership_prime)
+       VALUES (?,?,?) ON CONFLICT(member_id,period)
+       DO UPDATE SET leadership_prime=excluded.leadership_prime`
+    ).bind(member.id, period, primeACreer).run()
 
     // ── CRÉDITER PENDING WALLET (règle 14j + M+1) ─────────────
     if (primeACreer > 0) {
@@ -2242,6 +2629,61 @@ export async function processMonthlyCommissions(
       `Vos commissions de ${period} ont été calculées : ${primeACreer.toFixed(2)}$. Versement en attente (14j après rang + à partir du 1er ${getMonthName(nextMonthStart)}).`)
 
     processed++
+  }
+
+  // Phase 2 : toutes les commissions monétaires Leadership de la période sont
+  // maintenant présentes. Une seule exécution des bonus est autorisée ; un run
+  // interrompu reste bloqué pour contrôle humain (jamais de double wallet).
+  const newAwards = await db.prepare(`SELECT COUNT(*) AS cnt FROM leadership_monthly_awards
+    WHERE period=?`).bind(period).first() as any
+  if (newAwards?.cnt) {
+    const bonusKey = `leadership_bonus_phase_${period}`
+    const phaseClaim = await db.prepare(`INSERT OR IGNORE INTO system_config(key,value)
+      VALUES (?, 'processing')`).bind(bonusKey).run()
+    if (phaseClaim.meta.changes !== 1) {
+      const state = await db.prepare(`SELECT value FROM system_config WHERE key=?`)
+        .bind(bonusKey).first() as any
+      if (state?.value !== 'done')
+        throw new Error(`Bonus Leadership de ${period} interrompus : contrôle humain requis`)
+    } else {
+      if (await isBonusEnabled(db, 'influence_enabled')) {
+        const awards = await db.prepare(`SELECT a.member_id,c.amount,r.monthly_cap
+          FROM leadership_monthly_awards a JOIN commissions c ON c.id=a.commission_id
+          JOIN rank_config r ON r.rank_name=a.rank_name WHERE a.period=?
+          ORDER BY a.member_id`).bind(period).all()
+        for (const award of awards.results as any[]) {
+          const spent = await calculateInfluenceBonus(db, award.member_id,
+            award.amount, period, Math.max(0,award.monthly_cap-award.amount), false, true)
+          await db.prepare(`UPDATE monthly_validations
+            SET influence_bonus=COALESCE(influence_bonus,0)+?
+            WHERE member_id=? AND period=?`).bind(spent,award.member_id,period).run()
+        }
+      }
+      if (await isBonusEnabled(db, 'rayonnement_enabled')) {
+        // Une attribution historique encore pending est aussi une prime réelle.
+        // La phase ne démarre que si la période a de nouvelles attributions ;
+        // inclure alors les directs déjà rémunérés dans cette même période.
+        const sponsors = await db.prepare(`SELECT DISTINCT m.sponsor_id AS id
+          FROM commissions c JOIN members m ON m.id=c.member_id
+          WHERE c.period=? AND c.type='prime_leadership' AND c.amount>0
+            AND c.status IN ('pending','approved','paid') AND m.sponsor_id IS NOT NULL`)
+          .bind(period).all()
+        for (const row of sponsors.results as any[]) {
+          const amount = await db.prepare(`SELECT
+            COALESCE((SELECT monthly_cap FROM rank_config WHERE rank_name=
+              COALESCE((SELECT rank_name FROM leadership_monthly_awards
+                WHERE member_id=? AND period=?),m.current_rank)),0) AS cap,
+            COALESCE((SELECT SUM(amount) FROM commissions WHERE member_id=m.id
+              AND period=? AND type IN ('prime_leadership','bonus_influence','bonus_rayonnement')
+              AND status IN ('pending','approved','paid')),0) AS spent
+            FROM members m WHERE m.id=?`).bind(row.id,period,period,row.id).first() as any
+          await calculateRayonnementBonus(db,row.id,period,
+            Math.max(0,(amount?.cap||0)-(amount?.spent||0)),false,true)
+        }
+      }
+      await db.prepare(`UPDATE system_config SET value='done',updated_at=datetime('now')
+        WHERE key=? AND value='processing'`).bind(bonusKey).run()
+    }
   }
 
   return { processed, skipped, alreadyDone: alreadyDoneCount?.cnt || 0 }
@@ -2355,6 +2797,25 @@ export async function creditPendingWallet(
  *  6. Garde-fou anti-doublon : si last_paid_at = aujourd'hui, on skip
  *  7. Total versé sur le mois M+1 = 100% de la commission
  */
+export function firstDueDayIndexForAward(daysPaid: number, eligibleDayIndex: number, newMonthlyAward: boolean): number {
+  return newMonthlyAward ? daysPaid : Math.max(daysPaid, eligibleDayIndex)
+}
+
+/** Historical promotions replace their earlier monthly schedule. A future
+ * additive top-up must instead keep both schedules. Never compare schedules
+ * from different periods, even if their release dates overlap.
+ */
+export function selectLeadershipReleaseEntries<T extends { member_id: string; period: string; commission_type: string; amount_per_day: number; additive_leadership?: boolean }>(entries: T[]): T[] {
+  const historicalMax = new Map<string, number>()
+  for (const entry of entries) {
+    if (entry.commission_type !== 'prime_leadership' || entry.additive_leadership) continue
+    const key = `${entry.member_id}:${entry.period}`
+    historicalMax.set(key, Math.max(historicalMax.get(key) ?? 0, entry.amount_per_day))
+  }
+  return entries.filter(entry => entry.commission_type !== 'prime_leadership' ||
+    !!entry.additive_leadership || entry.amount_per_day >= (historicalMax.get(`${entry.member_id}:${entry.period}`) ?? 0))
+}
+
 export async function processDailyPayments(db: D1Database): Promise<number> {
   // ️ Toujours utiliser l'heure de Maurice (UTC+4) comme référence
   const todayStr = getMauritiusDateStr()
@@ -2391,8 +2852,8 @@ export async function processDailyPayments(db: D1Database): Promise<number> {
   ).bind(lockKey).run()
 
   // Entrées dont la eligible_date est atteinte et qu'il reste des jours à payer
-  // Pour prime_leadership : une seule entry par membre (rang le plus haut = amount_per_day MAX)
-  // Les entries de rangs inférieurs (amount_per_day < MAX pour ce membre/période) sont ignorées
+  // Pour prime_leadership : retenir le plus haut échéancier de chaque membre ET période.
+  // Des échéanciers de mois différents doivent rester indépendants même s'ils sont dus le même jour.
   const allEntries = await db.prepare(
     `SELECT * FROM pending_wallet_entries
      WHERE status IN ('pending_release', 'active')
@@ -2400,25 +2861,21 @@ export async function processDailyPayments(db: D1Database): Promise<number> {
        AND days_paid < days_in_month`
   ).bind(todayStr).all()
 
-  // Filtrer : pour prime_leadership, ne garder que l'entry avec le plus grand amount_per_day par membre
-  const primeLeadershipMax = new Map<string, number>()
-  for (const e of allEntries.results as any[]) {
-    if (e.commission_type === 'prime_leadership') {
-      const cur = primeLeadershipMax.get(e.member_id) ?? 0
-      if (e.amount_per_day > cur) primeLeadershipMax.set(e.member_id, e.amount_per_day)
-    }
-  }
-  const entries = {
-    results: (allEntries.results as any[]).filter(e => {
-      if (e.commission_type !== 'prime_leadership') return true
-      // Garder uniquement l'entry avec le APD maximum pour ce membre
-      return e.amount_per_day >= (primeLeadershipMax.get(e.member_id) ?? 0)
-    })
-  }
+  // Même remplacement historique au sein d'un mois, mais jamais entre deux mois.
+  // Le sélecteur préserve aussi les éventuels compléments explicitement additifs.
+  const entries = { results: selectLeadershipReleaseEntries(allEntries.results as any[]) }
 
   let paid = 0
 
   for (const entry of entries.results as any[]) {
+    // A historical partial claim may already have a schedule. Do not make
+    // that money withdrawable until the corresponding claim is reconciled.
+    if (entry.commission_type === 'prime_leadership' && entry.commission_id) {
+      const incomplete = await db.prepare(`SELECT 1 FROM leadership_immediate_awards
+        WHERE commission_id=? AND status!='completed' LIMIT 1`)
+        .bind(entry.commission_id).first()
+      if (incomplete) continue
+    }
 
     // ── GUARD 1 : membre supprimé ──────────────────────────────────────────
     const memberExists = await db.prepare(
@@ -2474,9 +2931,17 @@ export async function processDailyPayments(db: D1Database): Promise<number> {
       entry.days_in_month - 1  // plafonner au dernier jour alloué (= dernier jour du mois)
     )
 
-    // On doit payer les jours dont l'index est entre days_paid et todayDayIndex inclus
-    // mais seulement si l'index >= eligibleDayIndex (pas avant eligible_date)
-    const firstDueDayIndex = Math.max(entry.days_paid, eligibleDayIndex)
+    // Seules les NOUVELLES primes Leadership de la règle mensuelle rattrapent
+    // à la date d'éligibilité les jours M+1 déjà écoulés. Ne pas recalculer
+    // les échéanciers historiques ni ceux des autres programmes.
+    const newMonthlyAward = entry.commission_type === 'prime_leadership' &&
+      entry.period >= '2026-10' && !!(await db.prepare(`SELECT 1 FROM leadership_monthly_awards
+        WHERE member_id=? AND period=? AND commission_id=?
+        UNION ALL SELECT 1 FROM leadership_immediate_awards
+        WHERE member_id=? AND period=? AND commission_id=? AND status='completed'`)
+        .bind(entry.member_id,entry.period,entry.commission_id,
+          entry.member_id,entry.period,entry.commission_id).first())
+    const firstDueDayIndex = firstDueDayIndexForAward(entry.days_paid, eligibleDayIndex, newMonthlyAward)
     const lastDueDayIndex  = todayDayIndex
 
     if (firstDueDayIndex > lastDueDayIndex) continue
@@ -2685,7 +3150,7 @@ export async function processDailyPayments(db: D1Database): Promise<number> {
               devise:          'USD',
               type_commission: labelForSource(entry.commission_type),
               periode:         entry.period || '',
-              dashboard_url:   'https://willbeleader.pages.dev',
+              dashboard_url:   'https://willbeleader.com',
             }
           }).catch(() => {})
         }
@@ -2732,7 +3197,7 @@ async function getInfluenceConfigStr(db: D1Database, key: string, defaultVal: st
  *
  * NB : personal_bv_monthly n'est PAS compté ici (legs réseau uniquement).
  */
-async function hasValidatedRankByMonthlyBV(db: D1Database, member: any): Promise<boolean> {
+async function hasValidatedRankByMonthlyBV(db: D1Database, member: any, period?: string): Promise<boolean> {
   const rankName = member.current_rank
   if (!rankName || rankName === 'none') return false
 
@@ -2741,8 +3206,11 @@ async function hasValidatedRankByMonthlyBV(db: D1Database, member: any): Promise
   ).bind(rankName).first() as any
   if (!rankCfg) return false
 
-  const leftBV  = member.left_bv_monthly  || 0
-  const rightBV = member.right_bv_monthly || 0
+  // Le flux de clôture utilise le grand livre du mois clos. Les autres appels
+  // conservent leur comportement historique sans recalcul des anciens bonus.
+  const legs = period ? await getPeriodLegBV(db, member.id, period) : null
+  const leftBV  = legs ? legs.left : (member.left_bv_monthly || 0)
+  const rightBV = legs ? legs.right : (member.right_bv_monthly || 0)
   const minLeg  = Math.min(leftBV, rightBV)
 
   return minLeg >= (rankCfg.min_bv_leg as number)
@@ -2770,14 +3238,57 @@ async function hasValidatedRankByMonthlyBV(db: D1Database, member: any): Promise
  * @param remainingCap Cap restant sur la prime du filleul
  * @returns Total d'influence effectivement attribué (déduit du cap)
  */
+// Immediate bonuses share one atomic financial unit: commission, pending
+// balance, audit transaction and historic M+1/J+14 release schedule.
+async function creditImmediateBonus(db: D1Database, memberId: string, sourceId: string,
+  type: 'bonus_influence' | 'bonus_rayonnement', description: string,
+  period: string, amount: number): Promise<void> {
+  const id = generateId()
+  const snapshot = await db.prepare(`SELECT pending_balance FROM wallets WHERE member_id=?`)
+    .bind(memberId).first() as any
+  const before = Number(snapshot?.pending_balance || 0)
+  const now = new Date()
+  const localTime = new Date(now.getTime()+4*3600000).toISOString().replace('T',' ').substring(0,19)
+  const start = getNextMonthStart(period)
+  const plus14 = new Date(now.getTime()+14*86400000).toISOString().substring(0,10)
+  const days = getDaysInMonth(start)
+  await db.batch([
+    db.prepare(`INSERT INTO commissions
+      (id,member_id,type,amount,description,period,source_member_id,status)
+      VALUES (?,?,?,?,?,?,?,'pending')`).bind(id,memberId,type,amount,description,period,sourceId),
+    db.prepare(`INSERT OR IGNORE INTO wallets
+      (id,member_id,balance,total_earned,total_withdrawn,pending_balance)
+      VALUES (lower(hex(randomblob(16))),?,0,0,0,0)`).bind(memberId),
+    db.prepare(`UPDATE wallets SET pending_balance=pending_balance+?,
+      total_earned=total_earned+?,updated_at=datetime('now') WHERE member_id=?`)
+      .bind(amount,amount,memberId),
+    db.prepare(`INSERT INTO wallet_transactions
+      (id,member_id,wallet_type,transaction_type,amount,balance_before,balance_after,
+       description,reference_id,created_at)
+      VALUES (lower(hex(randomblob(16))),?,'pending',?,?,?,?,?,?,?)`)
+      .bind(memberId,type,amount,before,before+amount,labelForSource(type),id,localTime),
+    db.prepare(`INSERT INTO pending_wallet_entries
+      (id,member_id,commission_id,commission_type,period,total_amount,
+       amount_per_day,days_in_month,eligible_date,start_date,rank_achieved_at,status)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending_release')`)
+      .bind(generateId(),memberId,id,type,period,amount,amount/days,days,
+        plus14>start?plus14:start,start,now.toISOString().substring(0,19).replace('T',' ')),
+  ])
+}
+
 async function calculateInfluenceBonus(
   db: D1Database,
   memberId: string,
   basePrime: number,
   period: string,
   remainingCap: number,
-  skipMonthlyConditions = false   // true en mode rétroactif : ignore  sponsor +  filleul
+  skipMonthlyConditions = false,  // comportement historique des recalculs
+  usePeriodBV = false             // true uniquement pour la nouvelle clôture
 ): Promise<number> {
+
+  const alreadyAllocated = usePeriodBV ? await db.prepare(`SELECT COALESCE(SUM(amount),0) AS total
+    FROM commissions WHERE source_member_id=? AND period=? AND type='bonus_influence'
+      AND status IN ('pending','approved','paid')`).bind(memberId,period).first() as any : null
 
   // ── Lecture configuration depuis bonus_config ────────────────
   const minRankStr         = await getInfluenceConfigStr(db, 'influence_min_rank', 'Leader')
@@ -2800,15 +3311,18 @@ async function calculateInfluenceBonus(
     `SELECT * FROM members WHERE id = ?`
   ).bind(memberId).first() as any
   if (!filleul) return 0
+  const launch = usePeriodBV ? await leadershipLaunchAt(db) : null
+  if (usePeriodBV && launch && !await isProspectiveMember(db,memberId,launch)) return 0
 
-  const filleulRankIdx = getRankIndex(filleul.current_rank)
+  const filleulEffectiveRank = usePeriodBV
+    ? await checkMonthlyQualification(db,memberId,filleul,period) : filleul.current_rank
+  const filleulRankIdx = getRankIndex(filleulEffectiveRank || 'none')
   // Administrator exclu ET rang insuffisant → pas d'influence générée
   if (filleulRankIdx <= adminRankIdx) return 0
   if (filleulRankIdx < minFilleulRankIdx) return 0
 
-  // CONDITION  : filleul a validé son rang via BV mensuel
-  // Ignorée si skipMonthlyConditions=true (rétroactivité intra-mois activée)
-  if (requireMonthlyBV && !skipMonthlyConditions) {
+  // Ancienne voie : contrôle historique, distinct des BV périodés nouveaux.
+  if (!usePeriodBV && requireMonthlyBV && !skipMonthlyConditions) {
     const filleulValidated = await hasValidatedRankByMonthlyBV(db, filleul)
     if (!filleulValidated) return 0
   }
@@ -2816,7 +3330,7 @@ async function calculateInfluenceBonus(
   // ── Remontée sur 5 niveaux sponsor ──────────────────────────
   let currentId  = memberId
   let totalSpent = 0
-  let capLeft    = remainingCap
+  let capLeft    = Math.max(0, remainingCap - Number(alreadyAllocated?.total || 0))
 
   // Calcul de la période calendaire (mois en cours : YYYY-MM)
   const periodYM = period.substring(0, 7) // "2026-05"
@@ -2842,14 +3356,16 @@ async function calculateInfluenceBonus(
     currentId = sponsorId
 
     if (!sponsor) continue
+    if (usePeriodBV && launch && !await isProspectiveMember(db,sponsorId,launch)) continue
 
     // ── CONDITION  : rang bénéficiaire >= minRankIdx ───────────
-    const sponsorRankIdx = getRankIndex(sponsor.current_rank)
+    const sponsorEffectiveRank = usePeriodBV
+      ? await checkMonthlyQualification(db,sponsorId,sponsor,period) : sponsor.current_rank
+    const sponsorRankIdx = getRankIndex(sponsorEffectiveRank || 'none')
     if (sponsorRankIdx < minRankIdx) continue
 
-    // ── CONDITION  : bénéficiaire a validé son rang via BV mensuel ──
-    // Ignorée si skipMonthlyConditions=true (rétroactivité intra-mois activée)
-    if (requireMonthlyBV && !skipMonthlyConditions) {
+    // Ancienne voie seulement : le nouveau chemin lit la petite jambe du mois.
+    if (!usePeriodBV && requireMonthlyBV && !skipMonthlyConditions) {
       const sponsorValidated = await hasValidatedRankByMonthlyBV(db, sponsor)
       if (!sponsorValidated) continue
     }
@@ -2870,27 +3386,27 @@ async function calculateInfluenceBonus(
     }
 
     // ── Calcul et attribution du bonus ──────────────────────────
-    const rawBonus    = basePrime * ((lvl as any).percentage / 100)
-    const cappedBonus = Math.min(rawBonus, capLeft)
+    const rawBonus = basePrime * ((lvl as any).percentage / 100)
+    const priorLevel = usePeriodBV ? await db.prepare(`SELECT COALESCE(SUM(amount),0) AS total
+      FROM commissions WHERE member_id=? AND source_member_id=? AND period=?
+        AND type='bonus_influence' AND description LIKE ?
+        AND status IN ('pending','approved','paid')`)
+      .bind(sponsor.id,memberId,period,`Bonus d'Influence Niveau ${(lvl as any).level} — %`).first() as any : null
+    const cappedBonus = Math.min(Math.max(0, rawBonus - Number(priorLevel?.total || 0)), capLeft)
 
     if (cappedBonus > 0) {
-      const infCommId = generateId()
-      await db.prepare(
-        `INSERT INTO commissions
-          (id, member_id, type, amount, description, period, source_member_id, status)
-         VALUES (?, ?, 'bonus_influence', ?, ?, ?, ?, 'pending')`
-      ).bind(
-        infCommId,
-        sponsor.id,
-        cappedBonus,
-        `Bonus d'Influence Niveau ${(lvl as any).level} — ${period}`,
-        period,
-        memberId
-      ).run()
-
-      // → Wallet pending (règle 14j + M+1) — reference_id = infCommId pour traçabilité JOIN
-      await walletOperation(db, sponsor.id, cappedBonus, 'pending', 'bonus_influence', undefined, infCommId)
-      await creditPendingWallet(db, sponsor.id, infCommId, 'bonus_influence', period, cappedBonus)
+      const label = `Bonus d'Influence Niveau ${(lvl as any).level} — ${period}`
+      if (usePeriodBV) {
+        await creditImmediateBonus(db,sponsor.id,memberId,'bonus_influence',label,period,cappedBonus)
+      } else {
+        const infCommId = generateId()
+        await db.prepare(`INSERT INTO commissions
+          (id,member_id,type,amount,description,period,source_member_id,status)
+          VALUES (?,?,?,?,?,?,?,'pending')`)
+          .bind(infCommId,sponsor.id,'bonus_influence',cappedBonus,label,period,memberId).run()
+        await walletOperation(db,sponsor.id,cappedBonus,'pending','bonus_influence',undefined,infCommId)
+        await creditPendingWallet(db,sponsor.id,infCommId,'bonus_influence',period,cappedBonus)
+      }
 
       capLeft    -= cappedBonus
       totalSpent += cappedBonus
@@ -2905,22 +3421,30 @@ async function calculateInfluenceBonus(
 /**
  * Bonus de Rayonnement : 10% de la prime RÉELLE de chaque direct
  *
- * CONDITIONS (toutes obligatoires) :
- *  Package éligible actif : catégorie cat-synex ou cat-club avec price_usd >= prix_min configuré
- *  Parrainage mensuel     : au moins 1 nouveau filleul direct recruté dans le mois calendaire
- *  BV mensuel Captain     : BV cumulés ce mois (left+right+personal) >= seuil configuré (défaut 6000)
- *
- * Toutes les conditions sont paramétrables depuis le backoffice admin (bonus_config).
+ * Nouvelle clôture : Captain+, package LEADER validé et non expiré à la fin
+ * du mois, au moins un direct Client inscrit dans le mois avec achat validé.
+ * Base : primes Leadership attribuées aux directs (pending inclus).
+ * Les recalculs historiques conservent leurs anciennes conditions.
  */
 async function calculateRayonnementBonus(
   db: D1Database,
   memberId: string,
   period: string,
   remainingCap: number,
-  skipMonthlyConditions = false   // true en mode rétroactif : ignore  et 
+  skipMonthlyConditions = false,  // comportement historique des recalculs
+  usePeriodBV = false             // true uniquement pour la nouvelle clôture
 ): Promise<void> {
   const member = await db.prepare(`SELECT * FROM members WHERE id = ?`).bind(memberId).first() as any
   if (!member) return
+  const launch = usePeriodBV ? await leadershipLaunchAt(db) : null
+  if (usePeriodBV && launch && !await isProspectiveMember(db,memberId,launch)) return
+  // Une clôture nouvelle ne doit jamais être écrasée par les anciens
+  // déclencheurs de bonus (upgrade ou recalcul administratif).
+  if (!usePeriodBV) {
+    const closed = await db.prepare(`SELECT value FROM system_config WHERE key=?`)
+      .bind(`leadership_bonus_phase_${period}`).first() as any
+    if (closed?.value) return
+  }
 
   // ── Lecture config depuis bonus_config ──────────────────────
   const rayPct          = await getRayonnementConfigPct(db, 'rayonnement_pct', 10)
@@ -2937,8 +3461,32 @@ async function calculateRayonnementBonus(
   // ── CONDITION 0 : rang minimum (current_rank) ───────────────
   const rankIdx    = getRankIndex(member.current_rank)
   const minRankIdx = getRankIndex(minRankStr)
-  if (rankIdx < minRankIdx) return
+  if (rankIdx < (usePeriodBV ? Math.max(minRankIdx, getRankIndex('Captain')) : minRankIdx)) return
 
+  if (usePeriodBV) {
+    // Règle du plan LEADER, uniquement pour les nouvelles clôtures : un
+    // package LEADER validé/actif, et au moins un client personnel du mois
+    // avec achat validé. Ni SYNEX/CLUB ni prix USD ni volume additionnel.
+    if (!member.license_active || !['AMI','Partenaire'].includes(member.member_status) ||
+        (member.rank_achieved_at && String(member.rank_achieved_at).substring(0,7) > period)) return
+    const leaderPackage = await db.prepare(`SELECT po.id FROM package_orders po
+      JOIN packages p ON p.id=po.package_id
+      WHERE po.member_id=? AND po.status='validated' AND p.category_id='cat-leader'
+        AND DATE(COALESCE(po.validated_at,po.created_at)) < DATE(?||'-01','+1 month')
+        AND (po.package_expires_at IS NULL OR
+          DATE(po.package_expires_at)>=DATE(?||'-01','+1 month','-1 day'))
+      LIMIT 1`).bind(memberId,period,period).first()
+    if (!leaderPackage) return
+    const personalClient = await db.prepare(`SELECT m.id FROM members m
+      JOIN package_orders po ON po.member_id=m.id AND po.status='validated'
+      WHERE m.sponsor_id=? AND m.member_status='Client'
+        AND DATE(m.created_at)>=DATE(?||'-01')
+        AND DATE(m.created_at)<DATE(?||'-01','+1 month')
+        AND DATE(COALESCE(po.validated_at,po.created_at))<DATE(?||'-01','+1 month')
+      LIMIT 1`).bind(memberId,period,period,period).first()
+    if (!personalClient) return
+  } else {
+  // ── CONDITIONS HISTORIQUES (hors nouvelle clôture) ──
   // ── CONDITION  : Package éligible ─────────────────────────
   // Toujours vérifiée, même en mode rétroactif (condition structurelle).
   // Doit posséder un package validé dans les catégories autorisées
@@ -2994,13 +3542,12 @@ async function calculateRayonnementBonus(
 
   // ── CONDITION  : BV mensuel >= seuil Captain ──────────────
   // Ignorée si skipMonthlyConditions=true (rétroactivité intra-mois activée)
-  // BV cumulés du mois = left_bv_monthly + right_bv_monthly + personal_bv_monthly
+  // BV de réseau uniquement : achats/renouvellements personnels exclus.
   if (!skipMonthlyConditions) {
-    const totalMonthlyBV = (member.left_bv_monthly || 0)
-                         + (member.right_bv_monthly || 0)
-                         + (member.personal_bv_monthly || 0)
+    const totalMonthlyBV = (member.left_bv_monthly || 0) + (member.right_bv_monthly || 0)
     if (totalMonthlyBV < minMonthlyBV) return
   }
+  } // Fin du chemin historique ; la clôture LEADER suit les conditions du visuel.
 
   // ── Calcul du bonus pour chaque direct ─────────────────────
   // Récupérer la prime RÉELLE calculée ce mois pour chaque direct
@@ -3011,32 +3558,41 @@ async function calculateRayonnementBonus(
      WHERE m.sponsor_id = ?
        AND c.type = 'prime_leadership'
        AND c.period = ?
-       AND c.status IN ('pending','approved','paid')`
-  ).bind(memberId, period).all()
+       AND c.amount > 0
+       AND c.status IN ('pending','approved','paid')
+       AND (? IS NULL OR datetime(m.created_at)>=datetime(?))
+       AND NOT EXISTS (SELECT 1 FROM leadership_immediate_awards a
+         WHERE a.commission_id=c.id AND a.status!='completed')`
+  ).bind(memberId, period,launch,launch).all()
 
   let capLeft = remainingCap
 
   for (const direct of directPrimes.results as any[]) {
     if (capLeft <= 0) break
+    const prior = usePeriodBV ? await db.prepare(`SELECT COALESCE(SUM(amount),0) AS total
+      FROM commissions WHERE member_id=? AND source_member_id=?
+        AND type='bonus_rayonnement' AND period=?
+        AND status IN ('pending','approved','paid')`)
+      .bind(memberId,direct.member_id,period).first() as any : null
 
-    const rawBonus    = direct.real_prime * (rayPct / 100)
-    const cappedBonus = Math.min(rawBonus, capLeft)
+    const rawBonus = direct.real_prime * (rayPct / 100)
+    // The direct's higher monetary rank replaces their Leadership commission.
+    // Earlier sponsor credits stay immutable; only the difference is granted.
+    const cappedBonus = Math.min(Math.max(0,rawBonus-Number(prior?.total||0)),capLeft)
 
     if (cappedBonus > 0) {
-      const rayCommId = generateId()
-      await db.prepare(
-        `INSERT INTO commissions
-          (id, member_id, type, amount, description, period, source_member_id, status)
-         VALUES (?, ?, 'bonus_rayonnement', ?, ?, ?, ?, 'pending')`
-      ).bind(
-        rayCommId, memberId, cappedBonus,
-        `Bonus de Rayonnement — ${direct.first_name} ${direct.last_name} — ${period}`,
-        period, direct.member_id
-      ).run()
-
-      // → Pending wallet (règle M+1) — reference_id = rayCommId pour traçabilité JOIN
-      await walletOperation(db, memberId, cappedBonus, 'pending', 'bonus_rayonnement', undefined, rayCommId)
-      await creditPendingWallet(db, memberId, rayCommId, 'bonus_rayonnement', period, cappedBonus)
+      const label = `Bonus de Rayonnement — ${direct.first_name} ${direct.last_name} — ${period}`
+      if (usePeriodBV) {
+        await creditImmediateBonus(db,memberId,direct.member_id,'bonus_rayonnement',label,period,cappedBonus)
+      } else {
+        const rayCommId = generateId()
+        await db.prepare(`INSERT INTO commissions
+          (id,member_id,type,amount,description,period,source_member_id,status)
+          VALUES (?,?,?,?,?,?,?,'pending')`)
+          .bind(rayCommId,memberId,'bonus_rayonnement',cappedBonus,label,period,direct.member_id).run()
+        await walletOperation(db,memberId,cappedBonus,'pending','bonus_rayonnement',undefined,rayCommId)
+        await creditPendingWallet(db,memberId,rayCommId,'bonus_rayonnement',period,cappedBonus)
+      }
 
       capLeft -= cappedBonus
     }
@@ -3061,32 +3617,63 @@ async function getRayonnementConfigStr(db: D1Database, key: string, defaultVal: 
  *   (300 BV personnels OU 1 client actif)
  */
 /**
+ * BV de la période, calculés depuis les attributions (jambe immuable) et les
+ * anciennes propagations qui n'ont pas d'attribution. Les logs « bve- » sont
+ * une projection des attributions, jamais une seconde source de BV.
+ * Si un vieux log ne peut pas être rattaché à sa jambe, bloquer le paiement.
+ */
+export async function getPeriodLegBV(db: D1Database, memberId: string, period: string): Promise<{left: number; right: number}> {
+  const attributed = await db.prepare(`SELECT
+    COALESCE(SUM(CASE WHEN side='L' THEN bv_amount ELSE 0 END),0) AS left_bv,
+    COALESCE(SUM(CASE WHEN side='R' THEN bv_amount ELSE 0 END),0) AS right_bv
+    FROM bv_attributions WHERE ancestor_id=? AND period=? AND reversed_at IS NULL`)
+    .bind(memberId, period).first() as any
+  const legacy = await db.prepare(`SELECT id,source_member_id,bv_amount FROM bv_logs
+    WHERE member_id=? AND period=? AND bv_type='propagated' AND id NOT LIKE 'bve-%'`)
+    .bind(memberId,period).all()
+  let left = Number(attributed?.left_bv || 0), right = Number(attributed?.right_bv || 0)
+  for (const log of legacy.results as any[]) {
+    // Reconstituer la jambe du descendant au regard de l'ancêtre. Une chaîne
+    // déplacée/brisée n'est PAS supposée : elle doit être rapprochée à part.
+    const side = await db.prepare(`WITH RECURSIVE chain(id,parent_id,side,depth) AS (
+      SELECT id,binary_parent_id,binary_position,0 FROM members WHERE id=?
+      UNION ALL SELECT m.id,m.binary_parent_id,m.binary_position,c.depth+1
+      FROM members m JOIN chain c ON m.id=c.parent_id
+      WHERE c.depth<100 AND c.id<>?
+    ) SELECT side FROM chain WHERE parent_id=? LIMIT 1`)
+      .bind(log.source_member_id,memberId,memberId).first() as any
+    if (side?.side !== 'L' && side?.side !== 'R')
+      throw new Error(`BV historique sans jambe vérifiable : ${log.id} (${period})`)
+    if (side.side === 'L') left += Number(log.bv_amount)
+    else right += Number(log.bv_amount)
+  }
+  return {left, right}
+}
+
+/**
  * checkMonthlyQualification — Nouveau système Prime de Leadership (Session H)
  *
  * Retourne le rang mensuel effectif (string) ou null (pas de paiement ce mois).
  *
- * Règles :
- *  1. Licence active obligatoire, statut AMI ou Partenaire
- *  2. Rang à vie (current_rank) doit exister
- *  3. Rang mensuel effectif = le plus bas de :
- *     a) Rang BV mensuel : le rang le plus haut dont min_monthly_bv_leg ≤ petite jambe mensuelle du membre
- *     b) Rang recrutement : le rang le plus haut dont min_monthly_directs ≤ nouvelles recrues ce mois
- *        avec package ≥ min_monthly_package_value (0 = pas de filtre sur le package)
- *     Si min_monthly_bv_leg = 0 sur tous les rangs → critère BV = rang à vie (non bloquant)
- *     Si min_monthly_directs = 0 → critère recrutement = rang à vie (non bloquant)
- *  4. Plancher par rang réel : si rang effectif < (rang réel - monthly_floor_ranks) → null
- *  5. Rang effectif ne peut pas dépasser le rang à vie réel
+ * Règles : licence et titre à vie requis ; BV de la petite jambe du mois
+ * (seuil strictement positif) ; plafond du titre à vie et plancher configurable
+ * sur le plus haut rang déjà attribué, y compris les commissions pending.
+ * Les recrues du mois ne sont pas un critère de commission Leadership.
  */
-async function checkMonthlyQualification(
+export async function checkMonthlyQualification(
   db: D1Database,
   memberId: string,
-  member: any
+  member: any,
+  period: string
 ): Promise<string | null> {
   if (!member.license_active) return null
   if (member.member_status === 'Membre' || member.member_status === 'Client') return null
 
   const realRank = member.current_rank as string
   if (!realRank || realRank === 'none') return null
+  // Aucun historique de titres datés par rang : si la dernière promotion
+  // est postérieure au mois examiné, ne pas prêter ce titre au mois passé.
+  if (member.rank_achieved_at && String(member.rank_achieved_at).substring(0,7) > period) return null
 
   // Charger tous les rangs par ordre décroissant
   const ranksResult = await db.prepare(
@@ -3098,20 +3685,11 @@ async function checkMonthlyQualification(
   const realRankConfig = ranks.find(r => r.rank_name === realRank)
   if (!realRankConfig) return null
 
-  // ── BV mensuel petite jambe (+ bonus override admin si présent) ─────────
-  const ovRow = await db.prepare(
-    `SELECT bv_left_monthly_bonus, bv_right_monthly_bonus FROM member_overrides WHERE member_id = ?`
-  ).bind(memberId).first() as any
-  const leftBVMonthly  = (member.left_bv_monthly  || 0) + (ovRow?.bv_left_monthly_bonus  || 0)
-  const rightBVMonthly = (member.right_bv_monthly || 0) + (ovRow?.bv_right_monthly_bonus || 0)
-  const smallLegMonthly = Math.min(leftBVMonthly, rightBVMonthly)
-
-  // ── Nouvelles recrues directes ce mois ──────────────────────
-  // = membres dont sponsor_id = memberId ET created_at dans le mois en cours
-  const currentMonthStart = new Date()
-  currentMonthStart.setDate(1)
-  currentMonthStart.setHours(0, 0, 0, 0)
-  const monthStr = currentMonthStart.toISOString().substring(0, 7) // 'YYYY-MM'
+  // Depuis le 1er du mois, y compris le premier mois de bascule (choix 1.B).
+  // Les colonnes members.*_bv_monthly n'ont pas de période fiable et les
+  // overrides mensuels anciens n'ont pas de date d'effet : ne pas les utiliser.
+  const legs = await getPeriodLegBV(db, memberId, period)
+  const smallLegMonthly = Math.min(legs.left, legs.right)
 
   // Rang BV mensuel : rang le plus élevé dont min_monthly_bv_leg ≤ petite jambe mensuelle
   // Si min_monthly_bv_leg = 0 → ce rang est toujours atteint côté BV (non bloquant)
@@ -3120,66 +3698,34 @@ async function checkMonthlyQualification(
     // Ne pas dépasser le rang réel
     if (getRankIndex(rank.rank_name) > getRankIndex(realRank)) continue
     const threshold = rank.min_monthly_bv_leg || 0
-    if (threshold === 0 || smallLegMonthly >= threshold) {
+    if (threshold > 0 && smallLegMonthly >= threshold) {
       bvMonthlyRank = rank.rank_name
       break
     }
   }
 
-  // Rang recrutement mensuel : rang le plus élevé dont min_monthly_directs ≤ recrues ce mois
-  // Filtre sur package ≥ min_monthly_package_value si > 0
-  let recruitMonthlyRank: string = 'none'
-  for (const rank of ranks) {
-    // Ne pas dépasser le rang réel
-    if (getRankIndex(rank.rank_name) > getRankIndex(realRank)) continue
-    const minDir = rank.min_monthly_directs || 0
-    if (minDir === 0) {
-      recruitMonthlyRank = rank.rank_name
-      break
-    }
-    const minPkgVal = rank.min_monthly_package_value || 0
-    // Compter les nouvelles recrues directes ce mois avec package suffisant
-    let recruitsCount = 0
-    if (minPkgVal > 0) {
-      const row = await db.prepare(
-        `SELECT COUNT(DISTINCT m.id) as cnt
-         FROM members m
-         JOIN package_orders po ON po.member_id = m.id
-         JOIN packages p ON p.id = po.package_id
-         WHERE m.sponsor_id = ?
-           AND strftime('%Y-%m', m.created_at) = ?
-           AND po.status = 'validated'
-           AND p.price_usd >= ?`
-      ).bind(memberId, monthStr, minPkgVal).first() as any
-      recruitsCount = row?.cnt || 0
-    } else {
-      const row = await db.prepare(
-        `SELECT COUNT(*) as cnt FROM members
-         WHERE sponsor_id = ? AND strftime('%Y-%m', created_at) = ?`
-      ).bind(memberId, monthStr).first() as any
-      recruitsCount = row?.cnt || 0
-    }
-    if (recruitsCount >= minDir) {
-      recruitMonthlyRank = rank.rank_name
-      break
-    }
-  }
-
-  // Rang effectif = le plus bas des deux critères
-  const bvIdx      = getRankIndex(bvMonthlyRank)
-  const recruitIdx = getRankIndex(recruitMonthlyRank)
-  const effectiveIdx  = Math.min(bvIdx, recruitIdx)
+  // La commission Leadership ne requiert PAS de nouveaux directs ce mois :
+  // min_directs reste un critère du titre à vie, pas de la commission.
+  const effectiveIdx = getRankIndex(bvMonthlyRank)
   const effectiveRank = RANK_ORDER[effectiveIdx] || 'none'
 
   if (effectiveRank === 'none') return null
 
-  // ── Plancher par rang réel ───────────────────────────────────
-  const floorRanks = realRankConfig.monthly_floor_ranks || 0
-  if (floorRanks > 0) {
-    const realIdx  = getRankIndex(realRank)
-    const floorIdx = realIdx - floorRanks  // index minimum accepté
-    if (effectiveIdx < floorIdx) return null  // en dessous du plancher → pas de paiement
+  // Plancher fondé sur le PLUS HAUT rang déjà attribué, même pending (2.A).
+  // Une commission annulée n'est pas considérée payée. Le plafond reste le titre.
+  const history = await db.prepare(`SELECT rank_at_time,description FROM commissions
+    WHERE member_id=? AND type='prime_leadership' AND status NOT IN ('cancelled','rejected')
+      AND period<=?`).bind(memberId,period).all()
+  let highestPaidIdx = 0
+  for (const award of history.results as any[]) {
+    const rank = award.rank_at_time && getRankIndex(award.rank_at_time) > 0
+      ? award.rank_at_time
+      : RANK_ORDER.find(r => r !== 'none' && String(award.description || '').startsWith(`Prime de Leadership ${r}`))
+    highestPaidIdx = Math.max(highestPaidIdx, getRankIndex(rank || 'none'))
   }
+  const highestConfig = ranks.find(r => r.rank_name === RANK_ORDER[highestPaidIdx])
+  const floorRanks = Number(highestConfig?.monthly_floor_ranks ?? realRankConfig.monthly_floor_ranks ?? 2)
+  if (highestPaidIdx > 0 && effectiveIdx < Math.max(1, highestPaidIdx - floorRanks)) return null
 
   return effectiveRank
 }
@@ -3365,18 +3911,9 @@ export async function placeMemberFromHoldingTank(
  * Enregistre la date/heure du reset dans compensation_config.bv_reset_last_at.
  * fast_start_bv intentionnellement NON remis à 0.
  */
-export async function resetMonthlyBV(db: D1Database): Promise<void> {
-  await db.prepare(
-    `UPDATE members SET
-      left_bv_monthly     = 0,
-      right_bv_monthly    = 0,
-      personal_bv_monthly = 0`
-  ).run()
-  // Mémoriser la date/heure exacte du reset (ISO UTC) pour le calcul du prochain cycle
-  await db.prepare(
-    `INSERT OR REPLACE INTO compensation_config (key, value)
-     VALUES ('bv_reset_last_at', datetime('now'))`
-  ).run()
+export async function resetMonthlyBV(_db: D1Database): Promise<void> {
+  // Existing monthly balances span unreconciled periods. Do not destroy them.
+  throw new Error('Reset BV mensuel bloqué : rapprochement historique requis')
 }
 
 /**
@@ -3476,7 +4013,7 @@ async function shouldResetBV(db: D1Database): Promise<boolean> {
  *   - Vérifie si le reset BV mensuel automatique doit tourner (selon config admin)
  *   - Le 1er du mois à 02h : calcule les commissions du mois précédent
  */
-export async function orchestrateur(db: D1Database): Promise<any> {
+export async function orchestrateur(db: D1Database, env?: any): Promise<any> {
   // ⚠️ Cloudflare Workers tourne en UTC — on convertit en heure Maurice (UTC+4)
   const now = new Date()
   const nowMauritius = new Date(now.getTime() + 4 * 60 * 60 * 1000) // UTC+4
@@ -3485,25 +4022,17 @@ export async function orchestrateur(db: D1Database): Promise<any> {
   const bvResult   = await processBVQueue(db)
   const rankResult = await processRankQueue(db)   // W2 — processor rang
   const dailyPaid  = await processDailyPayments(db)
-
-  // ── Reset BV mensuel automatique (configurable admin) ────────
-  let bvResetDone = false
+  let wbcDreamiles = 0
   try {
-    if (await shouldResetBV(db)) {
-      await resetMonthlyBV(db)
-      bvResetDone = true
-      console.log('[orchestrateur] Reset BV mensuel automatique effectué')
-    }
-  } catch (bvResetErr: any) {
-    console.error('[orchestrateur] Reset BV échoué (non bloquant):', bvResetErr?.message || bvResetErr)
+    wbcDreamiles = await processDueWbcDreamiles(db,undefined,100)
+  } catch (err: any) {
+    console.error('[orchestrateur] DreamMiles WBC échoués (non bloquant):',err?.message || err)
   }
 
-  let commResult = null
-  if (isFirstOfMonth && now.getHours() >= 2) {
-    const period = getPreviousMonth()
-    // FIX B7 — verrou interne dans processMonthlyCommissions
-    commResult = await processMonthlyCommissions(db, period)
-  }
+  // Les clôtures et resets mensuels restent désactivés jusqu'au rapprochement
+  // des compteurs historiques. Ne pas les déclencher depuis ce cron monolithique.
+  const bvResetDone = false
+  const commResult = null
 
   // FS-D : vérification périodique Fast Start
   try {
@@ -3542,26 +4071,58 @@ export async function orchestrateur(db: D1Database): Promise<any> {
     console.error('[orchestrateur] Libération RS échouée (non bloquant):', rsErr?.message || rsErr)
   }
 
-  // ── ABONNEMENTS : prélèvement mensuel le 1er du mois ─────────
+  // ── ABONNEMENTS : prélèvement rolling (quotidien) ou fixed (1er du mois) ─────────
   let subscriptionResult: any = null
-  if (isFirstOfMonth) {
-    try {
-      subscriptionResult = await processMonthlySubscriptions(db)
-      console.log(`[orchestrateur] Abonnements traités : ${JSON.stringify(subscriptionResult)}`)
-    } catch (subErr: any) {
-      console.error('[orchestrateur] Abonnements échoué (non bloquant):', subErr?.message || subErr)
+  try {
+    const subBillingCfg = await db.prepare(
+      `SELECT value FROM system_config WHERE key = 'subscription_billing_mode'`
+    ).first() as any
+    const subBillingMode = subBillingCfg?.value || 'fixed'
+    // rolling → s'exécute chaque jour (next_billing_date <= today)
+    // fixed   → s'exécute uniquement le 1er du mois calendaire
+    const shouldRunSubscriptions = subBillingMode === 'rolling' || isFirstOfMonth
+    if (shouldRunSubscriptions) {
+      subscriptionResult = await processMonthlySubscriptions(db, env)
+      console.log(`[orchestrateur] Abonnements traités (mode=${subBillingMode}): ${JSON.stringify(subscriptionResult)}`)
+    } else {
+      console.log(`[orchestrateur] Abonnements ignorés (mode=fixed, pas le 1er du mois)`)
     }
+  } catch (subErr: any) {
+    console.error('[orchestrateur] Abonnements échoué (non bloquant):', subErr?.message || subErr)
   }
 
-  // Tracer le dernier run dans system_config (pour /api/cron/status)
+  // ── RETRIES CB : tentatives de re-débit Stripe pour paiements échoués ─────────
+  // NOTE: le scheduled handler (Workers native cron) ne fonctionne pas sur Pages
+  // → on appelle ces fonctions ici, via cron-job.org → POST /api/cron/orchestrateur
   try {
-    await db.prepare(
-      `INSERT INTO system_config (key, value) VALUES ('cron_last_run', ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`
-    ).bind(new Date().toISOString()).run()
-  } catch {}
+    await processSubscriptionCBRetries(db, env)
+    console.log('[orchestrateur] processSubscriptionCBRetries terminé')
+  } catch (retryErr: any) {
+    console.error('[orchestrateur] processSubscriptionCBRetries échoué (non bloquant):', retryErr?.message)
+  }
 
-  return { bvResult, rankResult, dailyPaid, commResult, ccExpired, rsUnlocked, bvResetDone, subscriptionResult }
+  // ── RAPPELS EMAIL J-N avant prochaine échéance ─────────
+  try {
+    await sendSubscriptionReminderEmails(db)
+    console.log('[orchestrateur] sendSubscriptionReminderEmails terminé')
+  } catch (reminderErr: any) {
+    console.error('[orchestrateur] sendSubscriptionReminderEmails échoué (non bloquant):', reminderErr?.message)
+  }
+
+  // Un run du cron n'est pas nécessairement un traitement d'abonnements réussi.
+  // Conserver les deux informations séparément pour détecter les échecs.
+  try {
+    const completedAt = new Date().toISOString()
+    const billingStatus = subscriptionResult && subscriptionResult.errors === 0 ? 'ok' : 'error'
+    await db.batch([
+      db.prepare(`INSERT INTO system_config (key,value) VALUES ('cron_last_run',?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value`).bind(completedAt),
+      db.prepare(`INSERT INTO system_config (key,value) VALUES ('subscription_last_status',?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value`).bind(`${billingStatus}:${completedAt}`),
+    ])
+  } catch (e: any) { console.error('[orchestrateur] Suivi d’exécution indisponible:',e?.message) }
+
+  return { bvResult, rankResult, dailyPaid, wbcDreamiles, commResult, ccExpired, rsUnlocked, bvResetDone, subscriptionResult }
 }
 
 // ── OPÉRATIONS WALLET ─────────────────────────────────────────
@@ -3737,6 +4298,80 @@ async function getConfigStr(db: D1Database, key: string, defaultVal: string): Pr
  * @param period   Période 'YYYY-MM'
  * @param forceRetro  true = ignorer conditions BV mensuel/parrainage (mode rétroactif forcé)
  */
+/** Compléter les bonus du mois courant lorsqu'un sponsor devient éligible
+ * après l'attribution monétaire d'un de ses descendants. Aucune purge de
+ * commission ni d'échéancier : les montants déjà accordés restent immuables.
+ */
+async function reconcileAwardBonuses(db: D1Database, memberId: string, period: string): Promise<void> {
+  await reconcileImmediateBonuses(db,memberId,period)
+  const sponsor = await db.prepare(`SELECT sponsor_id FROM members WHERE id=?`).bind(memberId).first() as any
+  if (sponsor?.sponsor_id) {
+    const incomplete = await db.prepare(`SELECT 1 FROM leadership_immediate_awards
+      WHERE member_id=? AND period=? AND status!='completed' LIMIT 1`)
+      .bind(sponsor.sponsor_id,period).first()
+    if (!incomplete) await reconcileImmediateBonuses(db,sponsor.sponsor_id,period)
+  }
+}
+
+async function reconcileImmediateBonuses(db: D1Database, memberId: string, period: string): Promise<{ rayonnement: number; influence: number; details: string[] }> {
+  if (period !== getMauritiusDateStr().substring(0,7))
+    throw new Error('Rapprochement immédiat réservé au mois courant')
+  // A partial award from another member cannot freeze the whole month. Source
+  // commissions are visible to bonuses only after their own claim is complete.
+  const ownClaim = await db.prepare(`SELECT 1 FROM leadership_immediate_awards
+    WHERE member_id=? AND period=? AND status!='completed' LIMIT 1`).bind(memberId,period).first()
+  if (ownClaim) throw new Error('Prime immédiate du membre incomplète : rapprochement suspendu')
+  if (!await isProspectiveMember(db,memberId,await leadershipLaunchAt(db)))
+    return {rayonnement:0,influence:0,details:['Avant lancement : aucun nouveau bonus']}
+  const phase = await db.prepare(`SELECT value FROM system_config WHERE key=?`)
+    .bind(`leadership_bonus_phase_${period}`).first() as any
+  if (phase?.value) throw new Error('Bonus de la période déjà clôturés')
+  const member = await db.prepare(`SELECT current_rank FROM members WHERE id=?`).bind(memberId).first() as any
+  if (!member) return { rayonnement: 0, influence: 0, details: ['Membre introuvable'] }
+  const beforeRay = await db.prepare(`SELECT COALESCE(SUM(amount),0) AS total FROM commissions
+    WHERE member_id=? AND period=? AND type='bonus_rayonnement'
+      AND status IN ('pending','approved','paid')`).bind(memberId,period).first() as any
+  if (await isBonusEnabled(db,'rayonnement_enabled')) {
+    const row = await db.prepare(`SELECT
+      COALESCE((SELECT monthly_cap FROM rank_config WHERE rank_name=?),0) AS cap,
+      COALESCE((SELECT SUM(amount) FROM commissions WHERE member_id=? AND period=?
+        AND type IN ('prime_leadership','bonus_influence','bonus_rayonnement')
+        AND status IN ('pending','approved','paid')),0) AS spent`)
+      .bind(member.current_rank,memberId,period).first() as any
+    await calculateRayonnementBonus(db,memberId,period,Math.max(0,Number(row?.cap||0)-Number(row?.spent||0)),false,true)
+  }
+  let influence = 0
+  if (await isBonusEnabled(db,'influence_enabled')) {
+    const sources = await db.prepare(`WITH RECURSIVE downline(id,depth) AS (
+      SELECT id,0 FROM members WHERE id=?
+      UNION ALL SELECT m.id,d.depth+1 FROM members m JOIN downline d ON m.sponsor_id=d.id
+      WHERE d.depth<5
+    ) SELECT c.member_id,COALESCE(SUM(c.amount),0) AS prime,
+      COALESCE((SELECT monthly_cap FROM rank_config WHERE rank_name=m.current_rank),0) AS cap
+      FROM downline d JOIN members m ON m.id=d.id
+      JOIN commissions c ON c.member_id=m.id AND c.period=? AND c.type='prime_leadership'
+        AND c.status IN ('pending','approved','paid') AND c.amount>0
+        AND NOT EXISTS (SELECT 1 FROM leadership_immediate_awards a
+          WHERE a.commission_id=c.id AND a.status!='completed')
+      WHERE d.depth>0 AND datetime(m.created_at)>=datetime(?)
+      GROUP BY c.member_id`).bind(memberId,period,await leadershipLaunchAt(db)).all()
+    for (const row of sources.results as any[]) {
+      const added = await calculateInfluenceBonus(db,row.member_id,Number(row.prime),period,
+        Math.max(0,Number(row.cap)-Number(row.prime)),false,true)
+      if (added) {
+        influence += added
+        await db.prepare(`UPDATE monthly_validations SET influence_bonus=COALESCE(influence_bonus,0)+?
+          WHERE member_id=? AND period=?`).bind(added,row.member_id,period).run()
+      }
+    }
+  }
+  const afterRay = await db.prepare(`SELECT COALESCE(SUM(amount),0) AS total FROM commissions
+    WHERE member_id=? AND period=? AND type='bonus_rayonnement'
+      AND status IN ('pending','approved','paid')`).bind(memberId,period).first() as any
+  return { rayonnement: Math.max(0,Number(afterRay?.total||0)-Number(beforeRay?.total||0)),
+    influence,details:['Compléments périodés sans purge'] }
+}
+
 export async function recalculBonusRetroactif(
   db: D1Database,
   memberId: string,
@@ -3749,6 +4384,18 @@ export async function recalculBonusRetroactif(
   const retroEnabled = forceRetro ??
     (await db.prepare(`SELECT value FROM bonus_config WHERE key = 'retroactivite_intra_mois_enabled'`)
       .first() as any)?.value !== 'false'
+
+  // Les clôtures nouvelles sont immuables : cette voie purge les anciennes
+  // commissions et échéanciers, donc elle ne doit jamais les toucher.
+  const newAwards = await db.prepare(`SELECT member_id FROM leadership_monthly_awards WHERE period=? LIMIT 1`)
+    .bind(period).first()
+  const immediateAwards = await db.prepare(`SELECT 1 FROM leadership_immediate_awards WHERE period=? LIMIT 1`)
+    .bind(period).first()
+  if (newAwards)
+    throw new Error(`Recalcul rétroactif interdit pour ${period} : clôture mensuelle déjà engagée`)
+  const prospectiveStart = await leadershipLaunchAt(db)
+  if (immediateAwards || (prospectiveStart && period >= prospectiveStart.substring(0,7)))
+    return reconcileImmediateBonuses(db,memberId,period)
 
   // Relire le membre avec ses données fraîches
   const member = await db.prepare(`SELECT * FROM members WHERE id = ?`).bind(memberId).first() as any
@@ -4249,7 +4896,36 @@ export async function checkSubscriptionAccess(
   db: D1Database,
   memberId: string,
   packageId?: string   // si null : vérifie N'IMPORTE quel abonnement actif
-): Promise<{ active: boolean; reason: string; renewal?: any }> {
+): Promise<{ active: boolean; reason: string; renewal?: any; coverage?: any }> {
+  const prepaidCoverage = await getActiveWbcLeaderCoverage(db,memberId,packageId)
+  if (prepaidCoverage) return {
+    active: true,
+    reason: prepaidCoverage.funding_source === 'admin_grant'
+      ? 'Accès LEADER offert par l’administration, sans prélèvement'
+      : 'Abonnement LEADER prépayé par Will Be Coaching',
+    coverage: prepaidCoverage,
+  }
+
+  let freeAccess: any = null
+  try {
+    freeAccess = await db.prepare(`SELECT g.* FROM admin_package_grants g
+    JOIN package_orders po ON po.id=g.order_id AND po.member_id=g.member_id
+      AND po.package_id=g.package_id AND po.payment_method='admin_grant'
+    JOIN packages p ON p.id=g.package_id AND p.payment_mode='subscription'
+    WHERE g.member_id=? AND (? IS NULL OR g.package_id=?)
+      AND po.status='validated' AND po.activation_done=1
+      AND datetime(g.effective_at)<=datetime('now')
+      AND (g.expires_at IS NULL OR datetime(g.expires_at)>datetime('now'))
+    ORDER BY g.created_at DESC LIMIT 1`)
+      .bind(memberId,packageId || null,packageId || null).first<any>()
+  } catch (error: any) {
+    // Existing paid subscriptions remain available before schema rollout.
+    if (!/no such table.*admin_package_grants/i.test(String(error?.message || error))) throw error
+  }
+  if (freeAccess) return { active: true, reason: 'Accès offert par l’administration, sans prélèvement',
+    coverage: { ...freeAccess, funding_source: 'admin_grant', starts_at: freeAccess.effective_at,
+      ends_at: freeAccess.expires_at, source_order_id: freeAccess.order_id } }
+
   const currentPeriod = getMauritiusDateStr().substring(0, 7) // 'YYYY-MM'
 
   // Construire la condition package
@@ -4263,15 +4939,15 @@ export async function checkSubscriptionAccess(
 
   // Chercher un package_order abonnement validé ET actif (non suspendu)
   const activeOrder = await db.prepare(
-    `SELECT po.id, po.package_id, po.created_at,
+    `SELECT po.id, po.package_id, po.created_at, po.subscription_next_billing_date,
             p.price_monthly, p.name as pkg_name
      FROM package_orders po
      JOIN packages p ON p.id = po.package_id
      WHERE po.member_id = ?
        AND po.status = 'validated'
        AND po.activation_done = 1
+       AND po.payment_method != 'admin_grant'
        AND p.payment_mode = 'subscription'
-       AND p.pricing_type = 'monthly'
        AND (po.subscription_suspended_at IS NULL)
        ${pkgCondition}
      ORDER BY po.created_at DESC
@@ -4280,6 +4956,29 @@ export async function checkSubscriptionAccess(
 
   if (!activeOrder) {
     return { active: false, reason: 'Aucun abonnement actif trouvé' }
+  }
+
+  // Nouvelle gamme uniquement : les droits suivent l'échéance J+30, non le mois civil.
+  // Les contrats historiques conservent leur ancienne règle d'accès.
+  if (String(activeOrder.package_id).endsWith('-v2') &&
+      String(activeOrder.package_id).startsWith('pkg-leader-')) {
+    const due = activeOrder.subscription_next_billing_date as string | null
+    if (!due) return { active: false, reason: 'Échéance non programmée — intervention requise' }
+    const today = getMauritiusDateStr()
+    if (today < due) return { active: true, reason: 'Abonnement actif jusqu’à la prochaine échéance' }
+    const latest = await db.prepare(`SELECT id,status,grace_expires_at FROM subscription_renewals
+      WHERE package_order_id=? AND billing_date=? ORDER BY created_at DESC LIMIT 1`
+    ).bind(activeOrder.id,due).first() as any
+    if (latest && ['paid_wallet','paid_cb','trio_confirmed'].includes(latest.status)) {
+      return { active: true, reason: 'Paiement reçu, prochaine échéance en cours de mise à jour', renewal: latest }
+    }
+    if (latest && ['suspended','failed'].includes(latest.status)) {
+      return { active: false, reason: 'Abonnement suspendu', renewal: latest }
+    }
+    const grace = latest?.grace_expires_at
+      ? String(latest.grace_expires_at).substring(0,10)
+      : (() => { const d=new Date(due+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+7);return d.toISOString().substring(0,10) })()
+    return { active: today <= grace, reason: today <= grace ? 'Délai de grâce' : 'Échéance impayée', renewal: latest }
   }
 
   // Vérifier le renouvellement du mois en cours
@@ -4328,8 +5027,95 @@ export async function checkSubscriptionAccess(
   return { active: false, reason: 'Abonnement inactif', renewal }
 }
 
+// Attribution idempotente : l'écriture du journal et du solde sont atomiques.
+export async function creditSubscriptionRewards(
+  db: D1Database, renewalId: string, order: any, env?: any
+): Promise<boolean> {
+  if (await db.prepare(`SELECT 1 FROM subscription_renewals sr
+      JOIN package_orders po ON po.id=sr.package_order_id
+      WHERE sr.id=? AND po.payment_method='admin_grant'`).bind(renewalId).first()) return false
+  const memberId = order.member_id
+  const bvAmount = Number(order.bv_per_payment) > 0 ? Number(order.bv_per_payment) : Number(order.bv_value || 0)
+  if (bvAmount > 0) {
+    const legacy = await db.prepare(`SELECT id FROM bv_logs WHERE id IN (?,?) LIMIT 1`)
+      .bind(`bvlog-sub-${renewalId}`,`bvlog-trio-${renewalId}`).first()
+    if (!legacy) {
+      const paid = await db.prepare(`SELECT status FROM subscription_renewals WHERE id=?`).bind(renewalId).first() as any
+      if (!paid || !['paid_wallet','paid_cb','trio_confirmed'].includes(paid.status))
+        throw new Error('Renouvellement non payé : aucun BV attribuable')
+      const eventId = `renewal-${renewalId}`
+      await createBVEvent(db,eventId,memberId,order.id,bvAmount,order.period,renewalId)
+      await processBVEvent(db,eventId)
+    }
+  }
+  const prospectiveReward = await creditNewMemberDreamiles(db, 'renewal', renewalId)
+  const drm = Number(order.dreamiles_per_payment || 0)
+  if (!prospectiveReward && drm > 0) {
+    const idemKey = `sub_renewal_${renewalId}`
+    const existing = await db.prepare(`SELECT id FROM dreamiles_transactions WHERE idempotency_key=?`).bind(idemKey).first()
+    if (!existing) {
+      await db.prepare(`INSERT OR IGNORE INTO dreamiles_wallet (id,member_id)
+        VALUES (lower(hex(randomblob(16))),?)`).bind(memberId).run()
+      const expiry = new Date(); expiry.setMonth(expiry.getMonth() + 24)
+      try {
+        await db.batch([
+          db.prepare(`INSERT INTO dreamiles_transactions
+            (id,member_id,type,dreamiles,usd_amount,description,expires_at,status,idempotency_key)
+            VALUES (lower(hex(randomblob(16))),?,'credit',?,?,?,?,'completed',?)`
+          ).bind(memberId,drm,drm,`Renouvellement abonnement — ${drm} Dreamiles`,expiry.toISOString(),idemKey),
+          db.prepare(`UPDATE dreamiles_wallet SET dreamiles=dreamiles+?,total_earned=total_earned+?,
+            updated_at=datetime('now') WHERE member_id=?`).bind(drm,drm,memberId),
+        ])
+        if (env && order.email) {
+          syncToLuxia(env,order.email,drm,'credit',`Renouvellement abonnement Leader Network — ${order.period}`,idemKey).catch(() => {})
+        }
+      } catch (e) {
+        if (!await db.prepare(`SELECT id FROM dreamiles_transactions WHERE idempotency_key=?`).bind(idemKey).first()) throw e
+      }
+    }
+  }
+  return true
+}
+
+// Le débit et son journal sont une seule transaction D1. Une référence déjà
+// utilisée fait échouer le batch entier ; aucun second débit n'est possible.
+async function debitSubscriptionWallet(
+  db: D1Database, order: any, renewalId: string, claim: string,
+  amount: number, nextDate: string | null, billingDate: string
+): Promise<boolean> {
+  const reference = `sub-wallet-${renewalId}`
+  const statements = [
+    db.prepare(`INSERT INTO wallet_transactions
+      (id,member_id,wallet_type,transaction_type,amount,balance_before,balance_after,description,reference_id,created_at)
+      SELECT lower(hex(randomblob(16))),?,'principal','subscription_renewal',-?,w.balance,w.balance-?,?,?,datetime('now')
+      FROM wallets w WHERE w.member_id=? AND w.balance>=?
+        AND EXISTS (SELECT 1 FROM subscription_renewals sr
+                    WHERE sr.id=? AND sr.status='pending' AND sr.processing_token=?)`
+    ).bind(order.member_id, amount, amount,
+      `Renouvellement abonnement ${order.pkg_name} — ${billingDate}`, reference,
+      order.member_id, amount, renewalId, claim),
+    db.prepare(`UPDATE wallets SET balance=balance-?,total_withdrawn=total_withdrawn+?,updated_at=datetime('now')
+      WHERE member_id=? AND EXISTS (SELECT 1 FROM wallet_transactions WHERE reference_id=?)`
+    ).bind(amount, amount, order.member_id, reference),
+    db.prepare(`UPDATE members SET wallet_balance=wallet_balance-?,updated_at=datetime('now')
+      WHERE id=? AND EXISTS (SELECT 1 FROM wallet_transactions WHERE reference_id=?)`
+    ).bind(amount, order.member_id, reference),
+    db.prepare(`UPDATE subscription_renewals SET status='paid_wallet',payment_method='wallet',
+      wallet_tried_at=datetime('now'),wallet_result='ok',updated_at=datetime('now')
+      WHERE id=? AND status='pending' AND processing_token=?
+        AND EXISTS (SELECT 1 FROM wallet_transactions WHERE reference_id=?)`
+    ).bind(renewalId, claim, reference),
+  ]
+  if (nextDate) statements.push(db.prepare(`UPDATE package_orders
+    SET subscription_next_billing_date=?,subscription_last_billed_date=?,updated_at=datetime('now')
+    WHERE id=? AND EXISTS (SELECT 1 FROM subscription_renewals WHERE id=? AND status='paid_wallet')`
+  ).bind(nextDate, billingDate, order.id, renewalId))
+  const results = await db.batch(statements)
+  return results[0].meta.changes === 1 && results[3].meta.changes === 1
+}
+
 /**
- * processMonthlySubscriptions — Appelé le 1er de chaque mois par l'orchestrateur
+ * processMonthlySubscriptions — Appelé chaque jour en mode rolling par l'orchestrateur
  *
  * Pour chaque package_order abonnement actif :
  *  1. Crée un subscription_renewal pour la période en cours (idempotent)
@@ -4339,7 +5125,7 @@ export async function checkSubscriptionAccess(
  *     Priorité 3 : liste Triomarkets manuel
  *  3. Si J+grace_days sans paiement → suspension
  */
-export async function processMonthlySubscriptions(db: D1Database): Promise<{
+export async function processMonthlySubscriptions(db: D1Database, env?: any): Promise<{
   processed: number
   paid_wallet: number
   paid_cb: number
@@ -4348,8 +5134,8 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
   bv_credited: number
   errors: number
 }> {
-  const period      = getMauritiusDateStr().substring(0, 7) // 'YYYY-MM'
-  const today       = getMauritiusDateStr()
+  const today  = getMauritiusDateStr()           // 'YYYY-MM-DD'
+  const period = today.substring(0, 7)           // 'YYYY-MM' — utilisé en mode fixed
 
   // ── Lire la config complète depuis system_config ─────────────────────────
   const cfgRows = await db.prepare(
@@ -4359,44 +5145,115 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
   const cfg: Record<string, string> = {}
   for (const r of (cfgRows.results || []) as any[]) cfg[r.key] = r.value
 
-  const enabled       = cfg.subscription_enabled !== '0'
+  const enabled      = !['0', 'false'].includes((cfg.subscription_enabled || 'true').toLowerCase())
   if (!enabled) {
     console.log('[processMonthlySubscriptions] Système désactivé via subscription_enabled=0')
     return { processed: 0, paid_wallet: 0, paid_cb: 0, trio_pending: 0, already_done: 0, bv_credited: 0, errors: 0 }
   }
 
-  const graceDays     = parseInt(cfg.subscription_grace_days     || '7', 10)
-  const methodWallet  = cfg.subscription_method_wallet            !== '0'
-  const methodTrio    = cfg.subscription_method_trio              !== '0'
-  // Priorité configurable : 'wallet,cb,trio' — on lit l'ordre
-  const priorityStr   = cfg.subscription_payment_priority         || 'wallet,cb,trio'
-  const priority      = priorityStr.split(',').map(s => s.trim())
+  // ── Mode de facturation ─────────────────────────────────────────────────
+  // 'fixed'   : prélèvement le 1er du mois calendaire pour tous les abonnés
+  // 'rolling' : prélèvement 30 jours après activation, individuellement
+  const billingMode  = cfg.subscription_billing_mode || 'fixed'
 
-  // Date d'expiration de la grâce
-  const graceDate = new Date()
-  graceDate.setDate(graceDate.getDate() + graceDays)
-  const graceExpiry = graceDate.toISOString().replace('T', ' ').substring(0, 19)
+  const graceDays    = parseInt(cfg.subscription_grace_days     || '7', 10)
+  const methodWallet = cfg.subscription_method_wallet            !== '0'
+  const methodCB     = cfg.subscription_method_cb                !== '0'
+  const methodTrio   = cfg.subscription_method_trio              !== '0'
+  const priorityStr  = cfg.subscription_payment_priority         || 'wallet,cb,trio'
+  const priority     = priorityStr.split(',').map(s => s.trim())
 
-  // ── Récupérer tous les abonnements actifs à prélever ─────────────────────
-  const activeOrders = await db.prepare(
-    `SELECT po.id, po.member_id, po.package_id,
-            p.price_monthly, p.bv_per_payment, p.bv_value, p.name as pkg_name,
-            m.first_name, m.last_name, m.email
-     FROM package_orders po
-     JOIN packages p ON p.id = po.package_id
-     JOIN members m  ON m.id = po.member_id
-     WHERE po.status = 'validated'
-       AND po.activation_done = 1
-       AND p.payment_mode = 'subscription'
-       AND p.pricing_type = 'monthly'
-       AND p.price_monthly > 0
-       AND (po.subscription_suspended_at IS NULL)
-       AND po.created_at < date(?) -- pas le mois d'adhésion
-     ORDER BY po.member_id`
-  ).bind(today.substring(0, 7) + '-01').all()
+  // Le délai de grâce se calcule pour chaque échéance depuis sa date due.
+
+  // Rattraper uniquement les attributions des paiements déjà confirmés.
+  // Une panne entre débit et BV/Dreamiles ne doit pas créer une nouvelle charge.
+  const unreconciled = await db.prepare(`SELECT sr.id, sr.member_id, sr.period, sr.billing_mode, sr.billing_date,
+      po.id AS order_id, po.subscription_next_billing_date,
+      p.bv_per_payment, p.bv_value, p.dreamiles_per_payment, m.email
+    FROM subscription_renewals sr
+    JOIN package_orders po ON po.id=sr.package_order_id
+    JOIN packages p ON p.id=sr.package_id
+    JOIN members m ON m.id=sr.member_id
+    WHERE sr.status IN ('paid_wallet','paid_cb','trio_confirmed')
+      AND po.payment_method != 'admin_grant'
+      AND ((sr.billing_mode='rolling' AND po.subscription_next_billing_date<=sr.billing_date)
+        OR ((p.bv_per_payment>0 OR p.bv_value>0) AND NOT EXISTS
+          (SELECT 1 FROM bv_logs b WHERE b.id IN ('bvlog-sub-'||sr.id,'bvlog-trio-'||sr.id))
+          AND NOT EXISTS (SELECT 1 FROM bv_events e WHERE e.id='renewal-'||sr.id))
+        OR (p.dreamiles_per_payment>0
+          AND NOT EXISTS (SELECT 1 FROM dreamiles_new_members nm WHERE nm.member_id=sr.member_id)
+          AND NOT EXISTS (SELECT 1 FROM dreamiles_transactions d WHERE d.idempotency_key='sub_renewal_'||sr.id))
+        OR (EXISTS (SELECT 1 FROM dreamiles_acquisition_candidates ac WHERE ac.source_kind='renewal' AND ac.source_id=sr.id)
+          AND NOT EXISTS (SELECT 1 FROM dreamiles_acquisition_rewards ar WHERE ar.source_kind='renewal' AND ar.source_id=sr.id)))
+    LIMIT 100`).all()
+  for (const r of (unreconciled.results || []) as any[]) {
+    try {
+      if (r.billing_mode==='rolling' && r.billing_date &&
+          r.subscription_next_billing_date<=r.billing_date) {
+        const d=new Date(r.billing_date+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+30)
+        await db.prepare(`UPDATE package_orders SET subscription_next_billing_date=?,
+          subscription_last_billed_date=?,updated_at=datetime('now')
+          WHERE id=? AND subscription_next_billing_date<=?`
+        ).bind(d.toISOString().substring(0,10),r.billing_date,r.order_id,r.billing_date).run()
+      }
+      await creditSubscriptionRewards(db,r.id,{
+        ...r,id:r.order_id,member_id:r.member_id,period:r.period,email:r.email,
+      },env)
+    } catch (err: any) { console.error(`[subscription] Attribution à réconcilier ${r.id}`,err?.message) }
+  }
+
+  // ── Récupérer les abonnements actifs à prélever selon le mode ─────────────
+  let activeOrders: any
+
+  if (billingMode === 'rolling') {
+    // Mode ROLLING : on prélève tous les abonnements dont next_billing_date <= aujourd'hui
+    // (la colonne a été initialisée lors de l'activation par confirmPSPPayment)
+    activeOrders = await db.prepare(
+      `SELECT po.id, po.member_id, po.package_id,
+              po.subscription_next_billing_date,
+              po.subscription_last_billed_date,
+              p.price_monthly, p.bv_per_payment, p.bv_value, p.name as pkg_name,
+              p.dreamiles_per_payment,
+              m.first_name, m.last_name, m.email
+       FROM package_orders po
+       JOIN packages p ON p.id = po.package_id
+       JOIN members m  ON m.id = po.member_id
+       WHERE po.status = 'validated'
+         AND po.activation_done = 1
+         AND po.payment_method != 'admin_grant'
+         AND p.payment_mode = 'subscription'
+         AND p.price_monthly > 0
+         AND po.subscription_suspended_at IS NULL
+         AND po.subscription_next_billing_date IS NOT NULL
+         AND po.subscription_next_billing_date <= date(?)
+       ORDER BY po.subscription_next_billing_date ASC, po.member_id`
+    ).bind(today).all()
+  } else {
+    // Mode FIXED (défaut) : prélèvement le 1er du mois, exclut le mois d'adhésion
+    activeOrders = await db.prepare(
+      `SELECT po.id, po.member_id, po.package_id,
+              NULL as subscription_next_billing_date,
+              NULL as subscription_last_billed_date,
+              p.price_monthly, p.bv_per_payment, p.bv_value, p.name as pkg_name,
+              p.dreamiles_per_payment,
+              m.first_name, m.last_name, m.email
+       FROM package_orders po
+       JOIN packages p ON p.id = po.package_id
+       JOIN members m  ON m.id = po.member_id
+       WHERE po.status = 'validated'
+         AND po.activation_done = 1
+         AND po.payment_method != 'admin_grant'
+         AND p.payment_mode = 'subscription'
+         AND p.id NOT LIKE 'pkg-leader-%-v2' -- jamais facturer la nouvelle gamme au 1er du mois
+         AND p.price_monthly > 0
+         AND po.subscription_suspended_at IS NULL
+         AND po.created_at < date(?) -- pas le mois d'adhésion
+       ORDER BY po.member_id`
+    ).bind(today.substring(0, 7) + '-01').all()
+  }
 
   const orders = (activeOrders.results || []) as any[]
-  console.log(`[processMonthlySubscriptions] ${orders.length} abonnements actifs pour la période ${period}`)
+  console.log(`[processMonthlySubscriptions] mode=${billingMode} ${orders.length} abonnements actifs (today=${today})`)
 
   let processed   = 0
   let paidWallet  = 0
@@ -4412,12 +5269,38 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
     const amountDue = order.price_monthly || 0
     if (amountDue <= 0) continue
 
-    const renewalId = `sren-${memberId.replace(/-/g, '').substring(0, 8)}-${period.replace('-', '')}`
+    // ── Clé d'idempotence & période d'affichage selon le mode ─────────────
+    // Fixed  : sren-{memberId[:8]}-{YYYYMM}   ex: sren-a1b2c3d4-202601
+    // Rolling: sren-{memberId[:8]}-{YYYYMMDD}  ex: sren-a1b2c3d4-20260115
+    //   → La date de facturation rolling est la subscription_next_billing_date de l'ordre
+    const billingDate   = billingMode === 'rolling'
+      ? (order.subscription_next_billing_date || today)   // 'YYYY-MM-DD'
+      : today.substring(0, 7) + '-01'                     // 'YYYY-MM-01' pour affichage
+    const periodKey     = billingMode === 'rolling'
+      ? billingDate.replace(/-/g, '')                     // 'YYYYMMDD'
+      : period.replace('-', '')                           // 'YYYYMM'
+    const displayPeriod = billingMode === 'rolling'
+      ? billingDate.substring(0, 7)                       // 'YYYY-MM'
+      : period                                            // 'YYYY-MM'
+    const graceDate = new Date(billingDate + 'T00:00:00Z')
+    graceDate.setUTCDate(graceDate.getUTCDate() + graceDays)
+    const graceExpiry = graceDate.toISOString().replace('T', ' ').substring(0, 19)
+
+    // La commande et la date complète identifient une échéance, même dans un même mois.
+    const renewalId = `sren-${order.id}-${periodKey}`
+
+    // Prochaine date de facturation rolling = billing_date + 30 jours
+    const nextBillingDateRolling = (() => {
+      if (billingMode !== 'rolling') return null
+      const d = new Date(billingDate + 'T00:00:00Z')
+      d.setUTCDate(d.getUTCDate() + 30)
+      return d.toISOString().substring(0, 10) // 'YYYY-MM-DD'
+    })()
 
     try {
       // ── Idempotence : ne pas retraiter si déjà dans un état final ──────────
       const existing = await db.prepare(
-        `SELECT id, status FROM subscription_renewals WHERE id = ?`
+        `SELECT id, status, grace_expires_at FROM subscription_renewals WHERE id = ?`
       ).bind(renewalId).first() as any
 
       if (existing) {
@@ -4454,8 +5337,8 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
               variables: {
                 prenom:       order.first_name || '',
                 package_nom:  order.pkg_name   || '',
-                periode:      period,
-                dashboard_url:'https://willbeleader.pages.dev',
+                periode:      displayPeriod,
+                dashboard_url:'https://willbeleader.com',
               }
             }).catch((e: any) => console.error('[email] subscription_suspended:', e?.message))
 
@@ -4468,16 +5351,43 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
 
       // ── Créer le renewal s'il n'existe pas encore ───────────────────────────
       if (!existing) {
-        await db.prepare(
+        const inserted = await db.prepare(
           `INSERT OR IGNORE INTO subscription_renewals
              (id, member_id, package_order_id, package_id, period, amount_due,
-              status, grace_expires_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, datetime('now'), datetime('now'))`
-        ).bind(renewalId, memberId, order.id, packageId, period, amountDue, graceExpiry).run()
+              status, grace_expires_at, billing_mode, billing_date,
+              created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?,
+                   datetime('now'), datetime('now'))`
+        ).bind(
+          renewalId, memberId, order.id, packageId,
+          displayPeriod, amountDue, graceExpiry,
+          billingMode,
+          billingDate
+        ).run()
+        // Un INSERT ignoré ne doit JAMAIS être suivi d'un débit.
+        if (inserted.meta.changes !== 1) {
+          console.error(`[subscription] Renouvellement non enregistré : ${renewalId}`)
+          errors++
+          continue
+        }
+      }
+
+      // Réservation atomique : un seul cron traite cette échéance.
+      // Un traitement interrompu exige une réconciliation du paiement avant reprise.
+      const claim = crypto.randomUUID()
+      const reserved = await db.prepare(
+        `UPDATE subscription_renewals
+         SET processing_token=?, processing_started_at=datetime('now'), updated_at=datetime('now')
+         WHERE id=? AND status='pending' AND processing_token IS NULL`
+      ).bind(claim, renewalId).run()
+      if (reserved.meta.changes !== 1) {
+        alreadyDone++
+        continue
       }
 
       processed++
       let paid = false
+      let needsReview = false
 
       // ── Itérer sur la priorité configurée ────────────────────────────────
       for (const method of priority) {
@@ -4496,24 +5406,12 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
              WHERE id=?`
           ).bind(balance >= amountDue ? 'ok' : 'insufficient', renewalId).run()
 
-          if (balance >= amountDue) {
-            // Prélèvement wallet
-            const txId = `sub-wallet-${renewalId}`
-            await walletOperation(db, memberId, amountDue, 'debit',
-              'subscription_renewal',
-              `Renouvellement abonnement ${order.pkg_name} — ${period}`,
-              txId)
-
-            await db.prepare(
-              `UPDATE subscription_renewals
-               SET status='paid_wallet', payment_method='wallet',
-                   updated_at=datetime('now')
-               WHERE id=?`
-            ).bind(renewalId).run()
-
+          if (balance >= amountDue && await debitSubscriptionWallet(
+            db, order, renewalId, claim, amountDue, nextBillingDateRolling, billingDate
+          )) {
             await createNotification(db, memberId,
               ' Abonnement renouvelé',
-              `Votre abonnement ${order.pkg_name} a été renouvelé pour ${period} — ${amountDue}$ prélevés depuis votre wallet.`,
+              `Votre abonnement ${order.pkg_name} a été renouvelé pour ${displayPeriod} — ${amountDue}$ prélevés depuis votre wallet.`,
               'success')
 
             // Email confirmation paiement wallet
@@ -4524,9 +5422,9 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
                 prenom:          order.first_name || '',
                 package_nom:     order.pkg_name   || '',
                 montant:         String(amountDue),
-                periode:         period,
+                periode:         displayPeriod,
                 methode_paiement:'wallet',
-                dashboard_url:   'https://willbeleader.pages.dev',
+                dashboard_url:   'https://willbeleader.com',
               }
             }).catch((e: any) => console.error('[email] subscription_renewed wallet:', e?.message))
 
@@ -4537,14 +5435,14 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
         }
 
         // ── PRIORITÉ 2 : CB (Stripe/Mollie) via member_saved_payments ─────────
-        if (method === 'cb' && !paid) {
+        if (method === 'cb' && methodCB && !paid) {
           try {
             // Chercher une CB Stripe active sauvegardée pour ce membre
             const savedCard = await db.prepare(
               `SELECT stripe_customer_id, stripe_pm_id, card_brand, card_last4
                FROM member_saved_payments
                WHERE member_id = ? AND provider = 'stripe'
-                 AND is_active = 1 AND is_default = 1
+                 AND is_active = 1 AND is_default = 1 AND off_session_consent_at IS NOT NULL
                LIMIT 1`
             ).bind(memberId).first() as any
 
@@ -4581,10 +5479,10 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
                   payment_method:       savedCard.stripe_pm_id,
                   confirm:              'true',
                   off_session:          'true',
-                  description:          `Renouvellement ${order.pkg_name} — ${period}`,
+                  description:          `Renouvellement ${order.pkg_name} — ${displayPeriod}`,
                   'metadata[member_id]':   memberId,
                   'metadata[renewal_id]':  renewalId,
-                  'metadata[period]':      period,
+                  'metadata[period]':      displayPeriod,
                 })
 
                 const stripeRes = await fetch('https://api.stripe.com/v1/payment_intents', {
@@ -4592,11 +5490,19 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
                   headers: {
                     'Authorization': `Bearer ${stripeSecretKey}`,
                     'Content-Type':  'application/x-www-form-urlencoded',
+                    'Idempotency-Key': `leader-sub-${renewalId}`,
                   },
                   body: stripeBody.toString(),
                 })
 
                 const stripeJson = await stripeRes.json() as any
+                // Une réponse HTTP 5xx / non interprétable peut cacher une charge réussie.
+                // Garder la réservation et rapprocher dans Stripe avant tout autre moyen.
+                if (stripeRes.status >= 500 || (!stripeRes.ok && !stripeJson.error?.code) ||
+                    (stripeRes.ok && stripeJson.status !== 'succeeded' &&
+                     stripeJson.status !== 'requires_payment_method' && stripeJson.status !== 'canceled')) {
+                  throw new Error(`Résultat Stripe indéterminé (HTTP ${stripeRes.status})`)
+                }
 
                 if (stripeJson.status === 'succeeded') {
                   // Paiement CB réussi
@@ -4609,9 +5515,20 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
                      WHERE id=?`
                   ).bind(stripeJson.id, renewalId).run()
 
+                  // Rolling : avancer la prochaine date de facturation
+                  if (billingMode === 'rolling' && nextBillingDateRolling) {
+                    await db.prepare(
+                      `UPDATE package_orders
+                       SET subscription_next_billing_date=?,
+                           subscription_last_billed_date=?,
+                           updated_at=datetime('now')
+                       WHERE id=?`
+                    ).bind(nextBillingDateRolling, billingDate, order.id).run()
+                  }
+
                   await createNotification(db, memberId,
                     'Abonnement renouvelé',
-                    `Votre abonnement ${order.pkg_name} a été renouvelé pour ${period} — ${amountDue}$ prélevés sur votre carte ${savedCard.card_brand?.toUpperCase()} **** ${savedCard.card_last4}.`,
+                    `Votre abonnement ${order.pkg_name} a été renouvelé pour ${displayPeriod} — ${amountDue}$ prélevés sur votre carte ${savedCard.card_brand?.toUpperCase()} **** ${savedCard.card_last4}.`,
                     'success')
 
                   // Email confirmation paiement CB
@@ -4622,9 +5539,9 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
                       prenom:          order.first_name || '',
                       package_nom:     order.pkg_name   || '',
                       montant:         String(amountDue),
-                      periode:         period,
+                      periode:         displayPeriod,
                       methode_paiement:`carte ${(savedCard.card_brand || 'CB').toUpperCase()} **** ${savedCard.card_last4 || ''}`,
-                      dashboard_url:   'https://willbeleader.pages.dev',
+                      dashboard_url:   'https://willbeleader.com',
                     }
                   }).catch((e: any) => console.error('[email] subscription_renewed cb:', e?.message))
 
@@ -4649,9 +5566,9 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
                       prenom:       order.first_name || '',
                       package_nom:  order.pkg_name   || '',
                       montant:      String(amountDue),
-                      periode:      period,
+                      periode:      displayPeriod,
                       decline_code: declineCode,
-                      dashboard_url:'https://willbeleader.pages.dev',
+                      dashboard_url:'https://willbeleader.com',
                     }
                   }).catch((e: any) => console.error('[email] subscription_cb_failed:', e?.message))
 
@@ -4660,22 +5577,24 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
               }
             }
           } catch (cbErr: any) {
-            console.error(`[processMonthlySubscriptions] Erreur CB member=${memberId}:`, cbErr?.message)
+            // Timeout réseau = paiement potentiellement accepté par Stripe.
+            // Ne pas tenter un autre moyen avant rapprochement manuel du PaymentIntent.
+            needsReview = true
+            console.error(`[subscription] Stripe à rapprocher avant toute relance : ${renewalId}`, cbErr?.message)
             await db.prepare(
-              `UPDATE subscription_renewals
-               SET cb_tried_at=datetime('now'), cb_result='error',
-                   updated_at=datetime('now')
-               WHERE id=?`
+              `UPDATE subscription_renewals SET cb_tried_at=datetime('now'), cb_result='unknown',
+               notes='Vérification Stripe requise avant reprise', updated_at=datetime('now') WHERE id=?`
             ).bind(renewalId).run()
+            break
           }
         }
 
         // ── PRIORITÉ 3 : Triomarkets manuel ───────────────────────────────
-        if (method === 'trio' && methodTrio && !paid) {
+        if (method === 'trio' && methodTrio && !paid && !needsReview) {
           await db.prepare(
             `UPDATE subscription_renewals
-             SET status='trio_pending', trio_listed_at=datetime('now'),
-                 updated_at=datetime('now')
+                 SET status='trio_pending', trio_listed_at=datetime('now'),
+                     processing_token=NULL, processing_started_at=NULL, updated_at=datetime('now')
              WHERE id=?`
           ).bind(renewalId).run()
 
@@ -4690,7 +5609,7 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
         }
 
         // Si aucune méthode n'a fonctionné après la boucle
-        if (!paid && method === priority[priority.length - 1]) {
+        if (!paid && !needsReview && method === priority[priority.length - 1]) {
           await db.prepare(
             `UPDATE subscription_renewals
              SET status='failed', updated_at=datetime('now')
@@ -4704,36 +5623,15 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
         }
       } // fin for (const method of priority)
 
-      // ── Crédit BV post-paiement (wallet OU CB) ────────────────────────────
-      // On crédite les BV dès que le renouvellement est payé (wallet ou CB).
-      // Pour trio_pending : les BV sont crédités lors de la confirmation admin.
+      // Le statut payé et le journal du paiement déterminent seuls l'attribution.
+      // Une relance peut rappeler ce helper : BV/Dreamiles restent à usage unique.
       if (paid) {
-        const bvAmount = order.bv_per_payment > 0 ? order.bv_per_payment : (order.bv_value || 0)
-        if (bvAmount > 0) {
-          try {
-            await db.prepare(
-              `UPDATE members SET
-                personal_bv_monthly = personal_bv_monthly + ?,
-                personal_bv_total   = COALESCE(personal_bv_total, 0) + ?,
-                updated_at          = datetime('now')
-               WHERE id = ?`
-            ).bind(bvAmount, bvAmount, memberId).run()
-
-            await db.prepare(
-              `INSERT INTO bv_logs
-                 (id, member_id, source_member_id, bv_amount, bv_type, package_order_id, propagated, period)
-               VALUES (?, ?, ?, ?, 'subscription_renewal', ?, 0, ?)`
-            ).bind(
-              `bvlog-sub-${renewalId}`,
-              memberId, memberId, bvAmount,
-              order.id, period
-            ).run()
-
-            bvCredited++
-            console.log(`[processMonthlySubscriptions] BV crédités: member=${memberId} bv=${bvAmount}`)
-          } catch (bvErr: any) {
-            console.error(`[processMonthlySubscriptions] Erreur crédit BV member=${memberId}:`, bvErr?.message)
-          }
+        try {
+          await creditSubscriptionRewards(db, renewalId, { ...order, period: displayPeriod }, env)
+          bvCredited++
+        } catch (rewardErr: any) {
+          console.error(`[subscription] Paiement reçu mais attribution à réconcilier : ${renewalId}`, rewardErr?.message)
+          errors++
         }
       }
 
@@ -4752,6 +5650,7 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
        FROM subscription_renewals sr
        JOIN packages p ON p.id = sr.package_id
        WHERE sr.status = 'trio_pending'
+         AND NOT EXISTS(SELECT 1 FROM package_orders po WHERE po.id=sr.package_order_id AND po.payment_method='admin_grant')
          AND sr.grace_expires_at < datetime('now')`
     ).all()
 
@@ -4783,7 +5682,7 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
             prenom:       srMember.first_name || '',
             package_nom:  sr.pkg_name         || '',
             periode:      sr.period            || '',
-            dashboard_url:'https://willbeleader.pages.dev',
+            dashboard_url:'https://willbeleader.com',
           }
         }).catch((e: any) => console.error('[email] subscription_suspended trio:', e?.message))
       }
@@ -4792,7 +5691,7 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
     console.error('[processMonthlySubscriptions] Vérification suspensions échouée:', suspErr?.message)
   }
 
-  console.log(`[processMonthlySubscriptions] Résultat période ${period}: processed=${processed} paid_wallet=${paidWallet} paid_cb=${paidCB} trio_pending=${trioPending} bv_credited=${bvCredited} already_done=${alreadyDone} errors=${errors}`)
+  console.log(`[processMonthlySubscriptions] Résultat mode=${billingMode} today=${today}: processed=${processed} paid_wallet=${paidWallet} paid_cb=${paidCB} trio_pending=${trioPending} bv_credited=${bvCredited} already_done=${alreadyDone} errors=${errors}`)
   return { processed, paid_wallet: paidWallet, paid_cb: paidCB, trio_pending: trioPending, already_done: alreadyDone, bv_credited: bvCredited, errors }
 }
 
@@ -4805,12 +5704,24 @@ export async function processMonthlySubscriptions(db: D1Database): Promise<{
  * Retraite les subscription_renewals avec cb_result != 'ok'
  * et retry_count < 3, aux jours J+1, J+3, J+5 après l'échec initial.
  */
-export async function processSubscriptionCBRetries(db: D1Database): Promise<{
+export async function processSubscriptionCBRetries(db: D1Database, env?: any): Promise<{
   retried: number
   succeeded: number
   failed: number
 }> {
-  const RETRY_DAYS = [1, 3, 5] // Jours après cb_tried_at pour relancer
+  const enabledRows = await db.prepare(`SELECT key,value FROM system_config
+    WHERE key IN ('subscription_enabled','subscription_method_cb')`).all()
+  const flags = Object.fromEntries(((enabledRows.results || []) as any[]).map(r => [r.key,r.value]))
+  if (['0','false'].includes(String(flags.subscription_enabled || 'true').toLowerCase()) ||
+      ['0','false'].includes(String(flags.subscription_method_cb || '1').toLowerCase())) {
+    return { retried: 0, succeeded: 0, failed: 0 }
+  }
+  // Lire les jours de retry depuis system_config (fallback sur 1,3,5)
+  const retryCfgRow = await db.prepare(
+    `SELECT value FROM system_config WHERE key = 'subscription_retry_days'`
+  ).first() as any
+  const retryDaysStr = retryCfgRow?.value || '1,3,5'
+  const RETRY_DAYS = retryDaysStr.split(',').map((d: string) => parseInt(d.trim(), 10)).filter((n: number) => n > 0)
 
   // Récupérer config Stripe
   const stripeCfg = await db.prepare(
@@ -4828,34 +5739,41 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
   // Sélectionner les renouvellements CB échoués à retraiter
   const toRetry = await db.prepare(
     `SELECT sr.id, sr.member_id, sr.package_id, sr.package_order_id,
-            sr.amount_due, sr.period, sr.cb_tried_at,
+            sr.amount_due, sr.period, sr.cb_tried_at, sr.billing_date,
             COALESCE(sr.cb_retry_count, 0) AS retry_count,
-            p.name AS pkg_name,
+            p.name AS pkg_name, p.bv_per_payment, p.bv_value, p.dreamiles_per_payment,
             m.email, m.first_name, m.last_name
      FROM subscription_renewals sr
      JOIN packages p  ON p.id  = sr.package_id
      JOIN members  m  ON m.id  = sr.member_id
      WHERE sr.status NOT IN ('paid_wallet','paid_cb','trio_confirmed','suspended','failed')
+       AND NOT EXISTS(SELECT 1 FROM package_orders po WHERE po.id=sr.package_order_id AND po.payment_method='admin_grant')
        AND sr.cb_result IS NOT NULL
-       AND sr.cb_result NOT IN ('ok','no_card','no_gateway_config')
+       AND sr.cb_result NOT IN ('ok','no_card','no_gateway_config','unknown')
        AND COALESCE(sr.cb_retry_count, 0) < 3
-       AND sr.cb_tried_at IS NOT NULL`
+       AND sr.cb_tried_at IS NOT NULL
+       AND sr.processing_token IS NULL`
   ).all()
 
   const rows = (toRetry.results || []) as any[]
   let retried = 0, succeeded = 0, failed = 0
 
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+  const today = Date.parse(getMauritiusDateStr() + 'T00:00:00Z')
 
   for (const sr of rows) {
-    const cbTriedAt = new Date(sr.cb_tried_at + (sr.cb_tried_at.includes('Z') ? '' : 'Z'))
-    cbTriedAt.setHours(0, 0, 0, 0)
-    const daysSince = Math.round((today.getTime() - cbTriedAt.getTime()) / 86400000)
+    // J+1/J+3/J+5 de l'ÉCHÉANCE, non de la dernière tentative.
+    const originalDue = sr.billing_date || String(sr.cb_tried_at).substring(0, 10)
+    const daysSince = Math.round((today - Date.parse(originalDue + 'T00:00:00Z')) / 86400000)
 
     // N'effectuer le retry qu'aux jours J+1, J+3, J+5
     if (!RETRY_DAYS.includes(daysSince)) continue
 
+    const claim = crypto.randomUUID()
+    const reserved = await db.prepare(`UPDATE subscription_renewals
+      SET processing_token=?,processing_started_at=datetime('now')
+      WHERE id=? AND status IN ('pending','trio_pending') AND processing_token IS NULL`
+    ).bind(claim,sr.id).run()
+    if (reserved.meta.changes !== 1) continue
     retried++
     const memberId = sr.member_id
 
@@ -4865,7 +5783,7 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
         `SELECT stripe_customer_id, stripe_pm_id, card_brand, card_last4
          FROM member_saved_payments
          WHERE member_id = ? AND provider = 'stripe'
-           AND is_active = 1 AND is_default = 1
+           AND is_active = 1 AND is_default = 1 AND off_session_consent_at IS NOT NULL
          LIMIT 1`
       ).bind(memberId).first() as any
 
@@ -4873,9 +5791,10 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
         // Plus de CB → passer directement en trio_pending
         await db.prepare(
           `UPDATE subscription_renewals
-           SET status='trio_pending', trio_listed_at=datetime('now'), updated_at=datetime('now')
-           WHERE id=?`
-        ).bind(sr.id).run()
+           SET status='trio_pending', trio_listed_at=datetime('now'),
+               processing_token=NULL, processing_started_at=NULL, updated_at=datetime('now')
+           WHERE id=? AND processing_token=?`
+        ).bind(sr.id,claim).run()
         await createNotification(db, memberId,
           'Renouvellement en attente',
           `Aucune carte valide trouvée. Votre abonnement ${sr.pkg_name} sera prélevé sur votre dépôt Triomarkets.`,
@@ -4904,10 +5823,16 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
         headers: {
           'Authorization': `Bearer ${stripeSecretKey}`,
           'Content-Type':  'application/x-www-form-urlencoded',
+          'Idempotency-Key': `leader-sub-${sr.id}-retry-${daysSince}`,
         },
         body: stripeBody.toString(),
       })
       const stripeJson = await stripeRes.json() as any
+      if (stripeRes.status >= 500 || (!stripeRes.ok && !stripeJson.error?.code) ||
+          (stripeRes.ok && stripeJson.status !== 'succeeded' &&
+           stripeJson.status !== 'requires_payment_method' && stripeJson.status !== 'canceled')) {
+        throw new Error(`Résultat Stripe indéterminé (HTTP ${stripeRes.status})`)
+      }
 
       if (stripeJson.status === 'succeeded') {
         // Succès !
@@ -4918,8 +5843,18 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
                cb_charge_id=?,
                cb_retry_count=COALESCE(cb_retry_count,0)+1,
                updated_at=datetime('now')
-           WHERE id=?`
-        ).bind(stripeJson.id, sr.id).run()
+           WHERE id=? AND processing_token=?`
+        ).bind(stripeJson.id, sr.id,claim).run()
+
+        // Garder le cycle J+30 depuis l'échéance initiale (pas depuis la relance).
+        const nextDue = new Date(originalDue + 'T00:00:00Z')
+        nextDue.setUTCDate(nextDue.getUTCDate() + 30)
+        await db.prepare(`UPDATE package_orders SET subscription_next_billing_date=?,
+          subscription_last_billed_date=?,updated_at=datetime('now') WHERE id=?`
+        ).bind(nextDue.toISOString().substring(0,10),originalDue,sr.package_order_id).run()
+        await creditSubscriptionRewards(db,sr.id,{
+          ...sr,id:sr.package_order_id,member_id:memberId,period:sr.period,email:sr.email,
+        },env)
 
         await createNotification(db, memberId,
           'Abonnement renouvelé',
@@ -4935,7 +5870,7 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
             montant:         String(sr.amount_due),
             periode:         sr.period,
             methode_paiement:`carte ${(savedCard.card_brand || 'CB').toUpperCase()} **** ${savedCard.card_last4 || ''} (relance automatique)`,
-            dashboard_url:   'https://willbeleader.pages.dev',
+            dashboard_url:   'https://willbeleader.com',
           }
         }).catch((e: any) => console.error('[email] subscription_renewed retry:', e?.message))
 
@@ -4953,10 +5888,10 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
             `UPDATE subscription_renewals
              SET status='trio_pending', trio_listed_at=datetime('now'),
                  cb_tried_at=datetime('now'), cb_result=?,
-                 cb_retry_count=?,
+                 cb_retry_count=?,processing_token=NULL,processing_started_at=NULL,
                  updated_at=datetime('now')
-             WHERE id=?`
-          ).bind(declineCode, newRetryCount, sr.id).run()
+             WHERE id=? AND processing_token=?`
+          ).bind(declineCode, newRetryCount, sr.id,claim).run()
 
           await createNotification(db, memberId,
             'Renouvellement en attente',
@@ -4972,7 +5907,7 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
               montant:      String(sr.amount_due),
               periode:      sr.period,
               decline_code: `${declineCode} (tentative ${newRetryCount}/3)`,
-              dashboard_url:'https://willbeleader.pages.dev',
+              dashboard_url:'https://willbeleader.com',
             }
           }).catch((e: any) => console.error('[email] subscription_cb_failed retry final:', e?.message))
 
@@ -4981,17 +5916,18 @@ export async function processSubscriptionCBRetries(db: D1Database): Promise<{
           await db.prepare(
             `UPDATE subscription_renewals
              SET cb_tried_at=datetime('now'), cb_result=?,
-                 cb_retry_count=?,
+                 cb_retry_count=?,processing_token=NULL,processing_started_at=NULL,
                  updated_at=datetime('now')
-             WHERE id=?`
-          ).bind(declineCode, newRetryCount, sr.id).run()
+             WHERE id=? AND processing_token=?`
+          ).bind(declineCode, newRetryCount, sr.id,claim).run()
         }
 
         failed++
         console.warn(`[processSubscriptionCBRetries] Échec J+${daysSince}: member=${memberId} code=${declineCode} retry=${newRetryCount}`)
       }
     } catch (err: any) {
-      console.error(`[processSubscriptionCBRetries] Erreur member=${memberId}:`, err?.message)
+      // Le paiement peut avoir abouti malgré un timeout : rapprochement manuel obligatoire.
+      console.error(`[processSubscriptionCBRetries] Rapprochement requis renewal=${sr.id}:`, err?.message)
       failed++
     }
   }
@@ -5017,59 +5953,118 @@ export async function sendSubscriptionReminderEmails(db: D1Database): Promise<{ 
   for (const r of (cfgRows.results || []) as any[]) cfg[r.key] = r.value
 
   const notifyDays = parseInt(cfg.subscription_notify_before_days || '3', 10)
-  const period = getMauritiusDateStr().substring(0, 7) // 'YYYY-MM'
+  const billingMode = cfg.subscription_billing_mode || 'fixed'
 
-  // Calculer la date cible de prélèvement (1er du mois prochain)
-  const now = new Date()
-  const billingDay = parseInt(cfg.subscription_billing_day || '1', 10)
-  const nextBillingDate = new Date(now.getFullYear(), now.getMonth() + 1, billingDay)
-  const daysUntilBilling = Math.round((nextBillingDate.getTime() - now.getTime()) / 86400000)
+  // Heure de Maurice (UTC+4)
+  const nowMauritius = new Date(Date.now() + 4 * 60 * 60 * 1000)
+  const todayStr = nowMauritius.toISOString().substring(0, 10) // 'YYYY-MM-DD'
 
-  // N'envoyer que si on est exactement à J-notifyDays
-  if (daysUntilBilling !== notifyDays) {
-    console.log(`[sendSubscriptionReminderEmails] Pas le bon jour (J-${daysUntilBilling} ≠ J-${notifyDays})`)
-    return { sent: 0 }
+  let toNotify: any[]
+
+  if (billingMode === 'rolling') {
+    // ── Mode ROLLING : chaque commande a sa propre next_billing_date ─────────
+    // On notifie les membres dont next_billing_date est dans exactement notifyDays jours
+    // et qui n'ont pas déjà un renewal paid/pending pour cette date
+    const targetDate = new Date(nowMauritius)
+    targetDate.setUTCDate(targetDate.getUTCDate() + notifyDays)
+    const targetDateStr = targetDate.toISOString().substring(0, 10) // 'YYYY-MM-DD'
+
+    console.log(`[sendSubscriptionReminderEmails] mode=rolling, today=${todayStr}, targetDate=${targetDateStr} (J-${notifyDays})`)
+
+    const result = await db.prepare(
+      `SELECT po.id, po.member_id, po.package_id,
+              po.subscription_next_billing_date,
+              p.price_monthly, p.name AS pkg_name,
+              m.email, m.first_name
+       FROM package_orders po
+       JOIN packages p ON p.id = po.package_id
+       JOIN members  m ON m.id = po.member_id
+       WHERE po.status = 'validated'
+         AND po.activation_done = 1
+         AND po.payment_method != 'admin_grant'
+         AND p.payment_mode = 'subscription'
+         AND p.price_monthly > 0
+         AND po.subscription_suspended_at IS NULL
+         AND po.subscription_next_billing_date = ?
+         AND NOT EXISTS (
+           SELECT 1 FROM subscription_renewals sr
+           WHERE sr.member_id = po.member_id
+             AND sr.package_id = po.package_id
+             AND sr.billing_date = ?
+             AND sr.status IN ('paid_wallet','paid_cb','trio_pending','trio_confirmed')
+         )`
+    ).bind(targetDateStr, targetDateStr).all()
+    toNotify = (result.results || []) as any[]
+
+  } else {
+    // ── Mode FIXED : prélèvement le billingDay du mois prochain ─────────
+    const billingDay = parseInt(cfg.subscription_billing_day || '1', 10)
+    const nextBillingDate = new Date(nowMauritius.getUTCFullYear(), nowMauritius.getUTCMonth() + 1, billingDay)
+    const daysUntilBilling = Math.round((nextBillingDate.getTime() - nowMauritius.getTime()) / 86400000)
+
+    if (daysUntilBilling !== notifyDays) {
+      console.log(`[sendSubscriptionReminderEmails] mode=fixed, pas le bon jour (J-${daysUntilBilling} ≠ J-${notifyDays})`)
+      return { sent: 0 }
+    }
+
+    const period = todayStr.substring(0, 7) // 'YYYY-MM'
+    console.log(`[sendSubscriptionReminderEmails] mode=fixed, period=${period}, J-${notifyDays}`)
+
+    const result = await db.prepare(
+      `SELECT po.id, po.member_id, po.package_id,
+              NULL AS subscription_next_billing_date,
+              p.price_monthly, p.name AS pkg_name,
+              m.email, m.first_name
+       FROM package_orders po
+       JOIN packages p ON p.id = po.package_id
+       JOIN members  m ON m.id = po.member_id
+       WHERE po.status = 'validated'
+         AND po.activation_done = 1
+         AND po.payment_method != 'admin_grant'
+         AND p.payment_mode = 'subscription'
+         AND p.price_monthly > 0
+         AND po.subscription_suspended_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM subscription_renewals sr
+           WHERE sr.member_id = po.member_id
+             AND sr.package_id = po.package_id
+             AND sr.period = ?
+             AND sr.status IN ('paid_wallet','paid_cb','trio_pending','trio_confirmed')
+         )`
+    ).bind(period).all()
+    toNotify = (result.results || []) as any[]
   }
 
-  // Trouver tous les abonnements actifs qui n'ont pas encore de renewal pour ce mois
-  const toNotify = await db.prepare(
-    `SELECT po.id, po.member_id, po.package_id,
-            p.price_monthly, p.name AS pkg_name,
-            m.email, m.first_name
-     FROM package_orders po
-     JOIN packages p ON p.id = po.package_id
-     JOIN members  m ON m.id = po.member_id
-     WHERE po.status = 'validated'
-       AND po.activation_done = 1
-       AND p.payment_mode = 'subscription'
-       AND p.pricing_type = 'monthly'
-       AND p.price_monthly > 0
-       AND po.subscription_suspended_at IS NULL
-       AND NOT EXISTS (
-         SELECT 1 FROM subscription_renewals sr
-         WHERE sr.member_id = po.member_id
-           AND sr.package_id = po.package_id
-           AND sr.period = ?
-           AND sr.status IN ('paid_wallet','paid_cb','trio_pending','trio_confirmed')
-       )`
-  ).bind(period).all()
-
   let sent = 0
-  const nextBillingStr = nextBillingDate.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
 
-  for (const order of (toNotify.results || []) as any[]) {
+  for (const order of toNotify) {
     try {
+      // Date d'échéance lisible selon le mode
+      let dateEcheance: string
+      if (billingMode === 'rolling' && order.subscription_next_billing_date) {
+        const d = new Date(order.subscription_next_billing_date)
+        dateEcheance = d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+      } else {
+        const billingDay = parseInt(cfg.subscription_billing_day || '1', 10)
+        const nextBillingDate = new Date(nowMauritius.getUTCFullYear(), nowMauritius.getUTCMonth() + 1, billingDay)
+        dateEcheance = nextBillingDate.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })
+      }
+
+      const period = order.subscription_next_billing_date
+        ? (order.subscription_next_billing_date as string).substring(0, 7)
+        : todayStr.substring(0, 7)
+
       await sendEmail(db, {
         to: order.email, toName: order.first_name,
         templateId: 'subscription_reminder',
         variables: {
-          prenom:        order.first_name || '',
-          package_nom:   order.pkg_name   || '',
-          montant:       String(order.price_monthly),
-          periode:       period,
-          date_echeance: nextBillingStr,
-          jours_restants:String(notifyDays),
-          dashboard_url: 'https://willbeleader.pages.dev',
+          prenom:         order.first_name || '',
+          package_nom:    order.pkg_name   || '',
+          montant:        String(order.price_monthly),
+          periode:        period,
+          date_echeance:  dateEcheance,
+          jours_restants: String(notifyDays),
+          dashboard_url:  'https://willbeleader.com',
         }
       })
       sent++
@@ -5078,6 +6073,6 @@ export async function sendSubscriptionReminderEmails(db: D1Database): Promise<{ 
     }
   }
 
-  console.log(`[sendSubscriptionReminderEmails] ${sent} rappels J-${notifyDays} envoyés`)
+  console.log(`[sendSubscriptionReminderEmails] ${sent} rappels J-${notifyDays} envoyés (mode=${billingMode})`)
   return { sent }
 }
